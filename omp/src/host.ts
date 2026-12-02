@@ -31,7 +31,7 @@ import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
 import type { Panel } from './controller'
 import { demoSource } from './demo'
-import { panelNode, reviewNode } from './host-views'
+import { panelNode, reviewNode, writeReply } from './host-views'
 import { styleOf } from './theme'
 import type { OmpState } from './state'
 import { useQuestionHistory } from './state'
@@ -322,10 +322,12 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
           )
           .finally(() => stop())
         if (!write || aborted.aborted) return
-        const draft = review.drafts.get(write.id)
-        const initial = draft?.kind === 'text' ? draft.value : ''
-        const value = await ctx.ui.editor(write.ask, initial, { signal: aborted })
-        if (value !== undefined && value !== initial) review.stage(write, 'text', value)
+        await writeReply(
+          review,
+          write,
+          prefill => ctx.ui.editor(write.ask, prefill, { signal: aborted }),
+          note => ctx.ui.notify(note, 'warning'),
+        )
       }
     } catch (error) {
       if (!aborted.aborted) ctx.ui.notify(messageOf(error), 'warning')

@@ -12328,6 +12328,21 @@ function answerView(review, done) {
 }
 
 // src/host-views.ts
+async function writeReply(review, q, edit, warn) {
+  const draft = review.drafts.get(q.id);
+  const initial = draft?.kind === "text" ? draft.value : "";
+  let prefill = initial;
+  for (;; ) {
+    const value = await edit(prefill);
+    if (value === undefined || value === initial || review.stage(q, "text", value))
+      return;
+    if (review.lifetime.signal.aborted || q.revision !== review.current?.revision)
+      return;
+    if (review.notice)
+      warn(review.notice);
+    prefill = value;
+  }
+}
 function frames(tui) {
   const frame = tui.signal(0);
   return { frame, redraw: () => frame.update((n) => n + 1) };
@@ -15180,11 +15195,7 @@ function createInbox(pi, deps = defaultDeps) {
         }, { signal: aborted }).finally(() => stop());
         if (!write || aborted.aborted)
           return;
-        const draft = review.drafts.get(write.id);
-        const initial = draft?.kind === "text" ? draft.value : "";
-        const value = await ctx.ui.editor(write.ask, initial, { signal: aborted });
-        if (value !== undefined && value !== initial)
-          review.stage(write, "text", value);
+        await writeReply(review, write, (prefill) => ctx.ui.editor(write.ask, prefill, { signal: aborted }), (note) => ctx.ui.notify(note, "warning"));
       }
     } catch (error) {
       if (!aborted.aborted)

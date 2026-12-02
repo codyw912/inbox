@@ -3,6 +3,29 @@ import type { DecisionSession, Question } from './decision-session'
 import { answerView, clean } from './decision-view'
 import { fit } from './panel-text'
 
+/**
+ * Writes a reply to `q` in omp's reply editor. `edit` opens it with a text and resolves with what the person kept, or
+ * undefined on Esc. A reply the review cannot stage, such as one over the length limit, opens the editor again with
+ * the rejected text, while `q` is still the current question, so the person can correct it.
+ */
+export async function writeReply(
+  review: DecisionSession,
+  q: Question,
+  edit: (prefill: string) => Promise<string | undefined>,
+  warn: (note: string) => void,
+) {
+  const draft = review.drafts.get(q.id)
+  const initial = draft?.kind === 'text' ? draft.value : ''
+  let prefill = initial
+  for (;;) {
+    const value = await edit(prefill)
+    if (value === undefined || value === initial || review.stage(q, 'text', value)) return
+    if (review.lifetime.signal.aborted || q.revision !== review.current?.revision) return
+    if (review.notice) warn(review.notice)
+    prefill = value
+  }
+}
+
 /** The pi-tui calls the views use. `host.ts` passes omp's own, so this file imports no omp package. */
 type Tui<Node> = {
   jsx(kind: string, props: Record<string, unknown>): Node

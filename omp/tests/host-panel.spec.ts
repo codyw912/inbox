@@ -164,7 +164,8 @@ function painted(node: DrawnNode, width: number): string {
   return typeof paint === 'function' ? paint(width).join('\n') : ''
 }
 
-function tuiCtx() {
+/** `replies` are what omp's reply editor keeps, one per opening; once they run out it closes with Esc. */
+function tuiCtx(replies: string[] = []) {
   const widgets: { key: string; content: unknown; options: unknown }[] = []
   const components: any[] = []
   const edits: { title: string; prefill?: string }[] = []
@@ -185,7 +186,7 @@ function tuiCtx() {
         }),
       editor: async (title: string, prefill?: string) => {
         edits.push({ title, prefill })
-        return undefined
+        return replies.shift()
       },
     },
   }
@@ -433,4 +434,25 @@ test('questions appear passively and review keeps staged replies across leaving 
   await reopened
   band.dispose()
   await settle()
+})
+
+test('a written reply over the length limit opens the editor again with its text, and a shortened one is staged', async () => {
+  createInbox(pi(), deps())
+  const long = 'x'.repeat(16_001)
+  const { ctx, components, edits } = tuiCtx([long, 'Use JSON files'])
+  await call('session_start', {}, ctx)
+  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
+  const open = w.commands.get('ctrl+alt+i').handler(ctx)
+  await until(() => components.length === 1)
+  press(components[0], 'i')
+  await until(() => components.length === 2)
+
+  expect(edits).toEqual([
+    { title: 'Pick a store?', prefill: '' },
+    { title: 'Pick a store?', prefill: long },
+  ])
+  expect(w.notices.at(-1)).toBe('Reply exceeds 16,000 characters.')
+  expect(shownText(components[1])).toContain('✓ Use JSON files')
+  press(components[1], 'q')
+  await open
 })
