@@ -1,6 +1,6 @@
 // Reads the questions of the HTML form omp's `ask` tool takes from omp 18.18.3 on. omp's own parser is not exported
 // from a package root, which is all a compiled omp resolves for an extension, so this reads the form itself. It follows
-// `parseHtmlForm` in `pi-tui/src/html-form/parse.ts` and `fieldQuestions` in `pi-tui/src/html-form/data.ts`, and
+// `parseHtmlForm` in `pi-coding-agent/src/tools/html-form/parse.ts` and `fieldQuestions` in its `data.ts`, and
 // `omp/tests/ask-form.spec.ts` compares the two over a corpus of forms. One difference is on purpose: an option is
 // recommended only when the form preselects it with `selected` or `checked`, where omp also shows a select's first
 // option as chosen when none is.

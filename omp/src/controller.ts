@@ -62,7 +62,7 @@ type PanelDeps = {
   height(): number | undefined
 }
 
-type Panel = {
+export type Panel = {
   render(width: number): string[]
   /** `key` is the parsed key name and `text` the printable text the key types. */
   handleInput(key: string, text?: string): void

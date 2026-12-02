@@ -1,13 +1,13 @@
 # Answering inbox questions in omp
 
-A question appears as a single line above the prompt. Keep typing, switch splits, or press **Ctrl+Alt+I** (**Control+Option+I** on macOS) to answer in place. The transcript stays visible. Leaving review brings back your unfinished prompt. The same extension renders native Tern Surface Protocol components in Tern and terminal rows elsewhere.
+A question appears as a single line above the prompt. Keep typing, switch splits, or press **Ctrl+Alt+I** (**Control+Option+I** on macOS) to answer in place. The transcript stays visible. Leaving review brings back your unfinished prompt. The review is drawn as pi-tui nodes, which Tern draws natively and other terminals paint as rows.
 
 | Key | Action |
 | --- | --- |
 | `j` / `k` | Next / previous question |
 | `h` / `l`, then **Space** | Move to a choice and stage it |
 | `1`–`9` | Stage a numbered choice immediately. ★ marks the recommendation, ✓ your selection |
-| `i`, then **Esc** | Write a reply and keep it. Enter inserts a newline. Ctrl+G cancels this edit |
+| `i` | Write a reply in omp's reply editor, which opens with the reply you staged. Its footer names the key that keeps the reply. Esc leaves the staged reply as it was |
 | `v` | Read the full question, choices and context. Scroll with `j` / `k` and press `v` to return |
 | `x` | Clear the current staged reply |
 | **Enter** | Send the current staged reply |

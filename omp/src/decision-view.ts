@@ -1,32 +1,14 @@
-import type { Component, NativeNode, NativeUiEvent } from './host'
 import type { DecisionSession, Question } from './decision-session'
-import type { Style } from './panel'
-import { fit } from './panel-text'
+import { wrapText } from './panel-text'
 
-type Editor = Component & {
-  focused: boolean
-  setText(text: string): void
-  getExpandedText(): string
-  insertText(text: string): void
-  handleInput(data: string): void
-}
+/** One line of the composer review. `action` makes it clickable, `lines` lets it wrap to that many rows. */
 type Line = { text: string; tone?: 'muted' | 'strong' | 'accent'; action?: string; lines?: number }
-const clean = (text: string) =>
+
+export const clean = (text: string) =>
   text
     .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-const node = (line: Line): NativeNode => ({
-  k: 'text',
-  key: line.action,
-  p: {
-    spans: [{ t: clean(line.text), s: line.tone }],
-    lines: line.lines ?? 1,
-    wrap: line.lines ? 'word' : 'none',
-    truncate: 'end',
-    ...(line.action && { actions: { click: line.action } }),
-  },
-})
 
 export function summaryLine(review: DecisionSession, width: number): string {
   const n = review.questions.length
@@ -35,12 +17,6 @@ export function summaryLine(review: DecisionSession, width: number): string {
   const hint = width < 60 ? '/inbox' : 'Ctrl+Alt+I'
   return `${count}${staged} · ${hint} · ${clean(review.current?.ask ?? '')}`
 }
-
-export const summaryNode = (review: DecisionSession, cols: number): NativeNode =>
-  node({
-    text: summaryLine(review, cols),
-    tone: 'accent',
-  })
 
 const keys = [
   'j/k   Next / previous question',
@@ -53,20 +29,13 @@ const keys = [
   'q or Esc   Return to prompt',
 ]
 
-/** Both renderers consume the same question, cursor, drafts and controls. */
-export function answerComponent(
-  review: DecisionSession,
-  redraw: () => void,
-  done: () => void,
-  parse: (raw: string) => string | undefined,
-  editorFor: () => Editor,
-  style: Style,
-  wrap: (text: string, width: number) => string[],
-) {
-  let edit: { question: Question; editor: Editor; initial: string } | undefined
+/**
+ * The composer review: the lines it shows at a width, what a key does, and what a click on a choice does. `done`
+ * leaves review, with the question to write a reply to when the person pressed `i`.
+ */
+export function answerView(review: DecisionSession, done: (write?: Question) => void) {
   let detail: { revision: string; offset: number } | undefined
   let help = false
-  const stop = review.subscribe(redraw)
 
   function lines(width: number): Line[] {
     const q = review.current
@@ -79,7 +48,7 @@ export function answerComponent(
         ...q.options.flatMap((opt, i) => [`${i + 1}. ${opt}${opt === q.rec ? ' ★' : ''}`, q.descriptions?.[opt]]),
         q.reason,
       ]
-      const full = paragraphs.filter((p): p is string => !!p).flatMap(p => wrap(clean(p), Math.max(1, width)))
+      const full = paragraphs.filter((p): p is string => !!p).flatMap(p => wrapText(clean(p), Math.max(1, width)))
       const page = 5
       detail.offset = Math.max(0, Math.min(detail.offset, full.length - page))
       return [
@@ -88,12 +57,7 @@ export function answerComponent(
       ]
     }
     const rows: Line[] = []
-    if (edit) {
-      rows.push(
-        { text: edit.question.ask, tone: 'strong', lines: 2 },
-        { text: 'Esc keep · Ctrl+G cancel', tone: 'muted' },
-      )
-    } else if (q) {
+    if (q) {
       rows.push({
         text: `Question ${review.index + 1}/${review.questions.length} · ${review.drafts.size} staged`,
         tone: 'muted',
@@ -133,32 +97,18 @@ export function answerComponent(
     review.choice = i
     review.stage(q, 'choice', q.options[i]!)
   }
-  function input(raw: string) {
+
+  /** Applies one key, named as omp names keys: `enter`, `shift+enter`, `escape`, `j`, `?`. */
+  function handleKey(key: string) {
     if (review.lifetime.signal.aborted) return
-    const key = parse(raw)
-    if (edit) {
-      if (key === 'escape' || key === 'ctrl+g') {
-        const old = edit
-        const value = old.editor.getExpandedText()
-        if (
-          key === 'ctrl+g' ||
-          value === old.initial ||
-          review.stage(old.question, 'text', value) ||
-          old.question.revision !== review.current?.revision
-        )
-          edit = undefined
-      } else if (key === 'enter') edit.editor.insertText('\n')
-      else edit.editor.handleInput(raw)
-    } else if (detail && detail.revision === review.current?.revision) {
+    if (detail && detail.revision === review.current?.revision) {
       if (key === 'j' || key === 'k') detail.offset += key === 'j' ? 1 : -1
       else if (key === 'v' || key === 'escape') detail = undefined
       else if (key === 'q') done()
     } else if (help) {
       help = false
-    } else if (key === 'escape' || key === 'q' || key === 'ctrl+alt+i') {
-      done()
-      return
-    } else if (key === '?' || key === 'shift+?') help = true
+    } else if (key === 'escape' || key === 'q' || key === 'ctrl+alt+i') done()
+    else if (key === '?') help = true
     else if (key === 'j' || key === 'k') review.move(key === 'j' ? 1 : -1)
     else if (key === 'enter' || key === 's' || key === 'shift+enter') void review.send(key !== 'enter')
     else if (review.current && !review.busy) {
@@ -167,51 +117,18 @@ export function answerComponent(
       else if (key === 'h' || key === 'l')
         review.choice = Math.max(0, Math.min(q.options.length - 1, review.choice + (key === 'l' ? 1 : -1)))
       else if (key === 'space') choose(q, review.choice)
-      else if (key && /^[1-9]$/.test(key)) choose(q, Number(key) - 1)
+      else if (/^[1-9]$/.test(key)) choose(q, Number(key) - 1)
       else if (key === 'x') review.stage(q, 'text', '')
-      else if (key === 'i') {
-        const editor = editorFor()
-        const draft = review.drafts.get(q.id)
-        const initial = draft?.kind === 'text' ? draft.value : ''
-        editor.setText(initial)
-        editor.focused = true
-        edit = { question: q, editor, initial }
-      }
+      else if (key === 'i') done(q)
     }
-    redraw()
   }
-  return {
-    handleInput: input,
-    handleNativeEvent(event: NativeUiEvent) {
-      if (event.type !== 'action' || !review.current || edit || help || detail || review.lifetime.signal.aborted) return
-      const match = /^stage-([a-f0-9]+)-(\d+)$/.exec(event.act)
-      if (match?.[1] === review.current.revision) choose(review.current, Number(match[2]))
-    },
-    render(width: number) {
-      width = Math.max(1, width)
-      const rows = lines(width).flatMap(line => {
-        const text = clean(line.text)
-        const parts = line.lines ? wrap(text, width) : [text]
-        const limit = line.lines ?? 1
-        return parts.slice(0, limit).map((p, i) => {
-          const value = fit(p + (i === limit - 1 && parts.length > limit ? '…' : ''), width)
-          return line.tone === 'strong'
-            ? style.bold(value)
-            : line.tone === 'muted'
-              ? style.dim(value)
-              : line.tone === 'accent'
-                ? style.tone('accent', value)
-                : value
-        })
-      })
-      return [...rows, ...(edit?.editor.render(width) ?? [])]
-    },
-    describe({ cols }: { cols: number }): NativeNode {
-      return { k: 'col', p: { role: 'inbox.questions' }, c: [...lines(cols).map(node), ...(edit ? [edit.editor] : [])] }
-    },
-    invalidate() {
-      edit?.editor.invalidate?.()
-    },
-    dispose: stop,
+
+  /** A click on a choice line stages that choice, while the current question still has that revision. */
+  function act(action: string) {
+    if (!review.current || help || detail || review.lifetime.signal.aborted) return
+    const match = /^stage-([a-f0-9]+)-(\d+)$/.exec(action)
+    if (match?.[1] === review.current.revision) choose(review.current, Number(match[2]))
   }
+
+  return { lines, handleKey, act }
 }

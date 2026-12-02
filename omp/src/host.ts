@@ -10,6 +10,7 @@ import { version } from '../package.json'
 
 import type { AssistantMessage, Context, Model } from '@oh-my-pi/pi-ai'
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
+import { jsx, signal } from '@oh-my-pi/pi-tui'
 
 import { TIMED_OUT_CODE, UNSTARTABLE_CODE } from '../../hooks/gh'
 import { herdrReporter, herdrTarget } from '../../hooks/herdr'
@@ -28,17 +29,16 @@ import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
+import type { Panel } from './controller'
 import { demoSource } from './demo'
-import { wrapText } from './panel-text'
+import { panelNode, reviewNode } from './host-views'
 import { styleOf } from './theme'
 import type { OmpState } from './state'
 import { useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
 import type { HistoryPlace } from '../../hooks/history-store'
 import { decisionSessions } from './decision-session'
-import { answerComponent } from './decision-view'
-export type { Component } from '@oh-my-pi/pi-tui'
-export type { NativeNode, NativeUiEvent } from '@oh-my-pi/pi-tui/native/node'
+import type { Question } from './decision-session'
 import { OMP, TOOL_LABELS } from './texts'
 import { activityHandlers } from './host-activity'
 import { isUnattended, sessionIdOf } from './host-context'
@@ -143,6 +143,9 @@ function inboxModel(ctx: ExtensionContext): Model | null {
 
   return ctx.models.resolve('@inbox') ?? sonnet ?? ctx.models.resolve('@smol') ?? null
 }
+
+/** omp's own pi-tui calls, which `host-views.ts` draws with. */
+const tui = { jsx, signal }
 
 export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inbox {
   const dir = deps.stateDir(pi)
@@ -298,25 +301,34 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     if (!review || review.open) return
     review.open = true
     review.redraw()
+    const { signal: aborted } = review.lifetime
     try {
-      const { Editor, parseKey, wrapTextWithAnsi } = await import('@oh-my-pi/pi-tui')
-      const { getEditorTheme } = await import('@oh-my-pi/pi-tui/theme')
-      if (review.lifetime.signal.aborted) return
-      await ctx.ui.custom(
-        (tui, theme, _keys, done) =>
-          answerComponent(
-            review,
-            () => tui.requestRender(),
-            () => done(null),
-            parseKey,
-            () => new Editor(getEditorTheme()),
-            styleOf(theme),
-            wrapTextWithAnsi,
-          ),
-        { signal: review.lifetime.signal },
-      )
+      // `i` leaves review for omp's reply editor, and review opens again once the editor closes.
+      for (;;) {
+        let stop = () => {}
+        const write = await ctx.ui
+          .custom<Question | null>(
+            (ui, _theme, _keys, done) => {
+              const view = reviewNode(
+                tui,
+                review,
+                () => ui.size().columns,
+                w => done(w ?? null),
+              )
+              stop = view.stop
+              return view.node
+            },
+            { signal: aborted },
+          )
+          .finally(() => stop())
+        if (!write || aborted.aborted) return
+        const draft = review.drafts.get(write.id)
+        const initial = draft?.kind === 'text' ? draft.value : ''
+        const value = await ctx.ui.editor(write.ask, initial, { signal: aborted })
+        if (value !== undefined && value !== initial) review.stage(write, 'text', value)
+      }
     } catch (error) {
-      if (!review.lifetime.signal.aborted) ctx.ui.notify(messageOf(error), 'warning')
+      if (!aborted.aborted) ctx.ui.notify(messageOf(error), 'warning')
     } finally {
       review.open = false
       review.redraw()
@@ -389,18 +401,10 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
 
         return { content: [{ type: 'text', text: answer.result }], details }
       },
-      renderResult: (result, _options, theme) => {
+      renderResult: result => {
         const line = shownLine(result)
 
-        return {
-          render: width => (line === null ? [] : wrapText(line, width).map(l => theme.fg('toolOutput', l))),
-          invalidate: () => {},
-        }
-      },
-      describeResult: result => {
-        const line = shownLine(result)
-
-        return { tool: {}, body: line === null ? undefined : [{ k: 'text', p: { text: line } }] }
+        return line === null ? undefined : jsx('text', { spans: [{ t: line, s: 'toolOutput' }], wrap: 'word' })
       },
     })
   }
@@ -423,7 +427,6 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
 
   async function openPanelUi(ctx: ExtensionContext, isDemo: boolean): Promise<void> {
     const openedAt = deps.now()
-    const { parseKey, extractPrintableText, truncateToWidth } = await import('@oh-my-pi/pi-tui')
     const source = isDemo
       ? demoSource({
           now: deps.now,
@@ -437,31 +440,27 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
       : liveSource(ctx)
     hideBand(ctx)
     if (!isDemo) await inbox.openPanel(ctx, openedAt)
+    let panel: Panel | undefined
     try {
-      await ctx.ui.custom<null>((tui, theme, _keybindings, done) => {
-        const panel = createPanel({
-          source,
-          style: styleOf(theme),
-          now: deps.now,
-          openedAt,
-          requestRender: () => tui.requestRender(),
-          close: () => done(null),
-          timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: handle => ctx.clearTimer(handle as never) },
-          height: () => Math.max(10, tui.terminal.rows - 4),
-        })
+      await ctx.ui.custom<null>((ui, theme, _keybindings, done) => {
+        const view = panelNode(tui, requestRender =>
+          createPanel({
+            source,
+            style: styleOf(theme),
+            now: deps.now,
+            openedAt,
+            requestRender,
+            close: () => done(null),
+            timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: handle => ctx.clearTimer(handle as never) },
+            height: () => Math.max(10, ui.size().rows - 4),
+          }),
+        )
+        panel = view.panel
         void panel.start()
-
-        return {
-          render: width => panel.render(width).map(line => truncateToWidth(line, width)),
-          handleInput: raw => {
-            const key = parseKey(raw) ?? ''
-            panel.handleInput(key, extractPrintableText(raw))
-          },
-          invalidate: () => {},
-          dispose: () => panel.dispose(),
-        }
+        return view.node
       })
     } finally {
+      panel?.dispose()
       if (!isDemo) inbox.closePanel(ctx)
       showBand(ctx)
     }

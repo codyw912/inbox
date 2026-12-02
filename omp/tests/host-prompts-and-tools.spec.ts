@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { guidanceText } from '../../hooks/model-text'
 import { createInbox } from '../src/host'
 import { OMP } from '../src/texts'
-import { call, deps, endWorld, makeCtx, pi, prompt, record, startWorld, state, w } from './host-harness'
+import { call, deps, endWorld, makeCtx, pi, prompt, record, spansText, startWorld, state, w } from './host-harness'
+import type { DrawnNode } from './host-harness'
 
 beforeEach(startWorld)
 afterEach(endWorld)
@@ -85,30 +86,27 @@ test('a close call closes the recorded item', async () => {
 
 test("record and close draw the person's line under the call while the agent reads its own text", async () => {
   createInbox(pi(), deps())
-  const theme = { fg: (_color: string, text: string) => text }
-  const drawn = (name: string, result: unknown) =>
-    w.tools.get(name).renderResult(result, { expanded: false, isPartial: false }, theme).render(80)
+  const drawn = (name: string, result: unknown) => {
+    const node: DrawnNode | undefined = w.tools.get(name).renderResult(result)
+    return node ? spansText(node) : null
+  }
   const close = (args: Record<string, unknown>) =>
     w.tools.get('close').execute('call', args, undefined, undefined, makeCtx())
 
   const recorded = await record({ kind: 'task', ask: 'Try the CLI by hand', steps: ['node greet.mjs'] })
   expect(recorded.content[0].text).toBe('Recorded. The user sees it in the /inbox panel.')
-  expect(drawn('record', recorded)).toEqual(['Task: Try the CLI by hand'])
-  expect(w.tools.get('record').describeResult(recorded).body).toEqual([
-    { k: 'text', p: { text: 'Task: Try the CLI by hand' } },
-  ])
+  expect(drawn('record', recorded)).toBe('Task: Try the CLI by hand')
   const again = await record({ kind: 'task', ask: 'Try the CLI by hand', steps: ['node greet.mjs'] })
-  expect(drawn('record', again)).toEqual([])
-  expect(w.tools.get('record').describeResult(again).body).toBeUndefined()
+  expect(drawn('record', again)).toBeNull()
 
   const closed = await close({ id: state().ledger.items[0].id, reason: 'done by the agent' })
   expect(closed.content[0].text).toStartWith('Closed. The user sees it in the /inbox panel')
-  expect(drawn('close', closed)).toEqual(['Closed: Try the CLI by hand'])
+  expect(drawn('close', closed)).toBe('Closed: Try the CLI by hand')
 
   const failed = { content: [{ type: 'text', text: 'Could not save the inbox.' }], isError: true }
-  expect(drawn('record', failed)).toEqual(['Could not save the inbox.'])
+  expect(drawn('record', failed)).toBe('Could not save the inbox.')
   const savedBeforeDetails = { content: [{ type: 'text', text: 'Recorded. The user sees it in the /inbox panel.' }] }
-  expect(drawn('record', savedBeforeDetails)).toEqual([])
+  expect(drawn('record', savedBeforeDetails)).toBeNull()
 })
 
 test('only bash, edit and write calls that ran become turn activity', async () => {

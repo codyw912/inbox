@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 
-import { fieldQuestions } from '../node_modules/@oh-my-pi/pi-tui/src/html-form/data'
-import { parseHtmlForm, spansText } from '../node_modules/@oh-my-pi/pi-tui/src/html-form/parse'
+import { fieldQuestions } from '../node_modules/@oh-my-pi/pi-coding-agent/src/tools/html-form/data'
+import { parseHtmlForm, spansText } from '../node_modules/@oh-my-pi/pi-coding-agent/src/tools/html-form/parse'
 
 import { formQuestions } from '../src/ask-form'
 

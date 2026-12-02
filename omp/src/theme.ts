@@ -11,7 +11,7 @@ import type { Style, Tone } from './panel'
 
 /** The slice of omp's theme the panel's style uses. */
 type OmpTheme = {
-  isLight: boolean
+  dark: boolean
   bold(text: string): string
   inverse(text: string): string
   underline(text: string): string
@@ -34,9 +34,9 @@ function truecolorFill(hex: string, text: string): string {
 
 /** Maps the panel's styles onto omp's theme. The separator and the accent follow the theme; the tones follow `hooks/tones.ts`. */
 export function styleOf(theme: OmpTheme): Style {
-  const tones = theme.isLight ? LIGHT_TONES : DARK_TONES
-  const mode = theme.isLight ? 'light' : 'dark'
-  const tints = theme.isLight ? LIGHT_BANNER_TINTS : DARK_BANNER_TINTS
+  const tones = theme.dark ? DARK_TONES : LIGHT_TONES
+  const mode = theme.dark ? 'dark' : 'light'
+  const tints = theme.dark ? DARK_BANNER_TINTS : LIGHT_BANNER_TINTS
 
   return {
     bold: theme.bold.bind(theme),

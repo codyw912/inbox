@@ -6,7 +6,21 @@ import { isSubjectSeen, LOOK_MIN_MS } from '../../hooks/status-children'
 import { EMPTY_SESSION_STATUS } from '../../hooks/status-limits'
 import { NO_HOLDS } from '../../hooks/timing'
 import { createInbox } from '../src/host'
-import { call, deps, endWorld, makeCtx, pi, prompt, record, settle, startWorld, state, w } from './host-harness'
+import {
+  call,
+  deps,
+  endWorld,
+  makeCtx,
+  pi,
+  prompt,
+  record,
+  settle,
+  spansText,
+  startWorld,
+  state,
+  w,
+} from './host-harness'
+import type { DrawnNode } from './host-harness'
 
 beforeEach(startWorld)
 afterEach(endWorld)
@@ -129,16 +143,31 @@ test('the /inbox command reports the counts, and /inbox demo reports the demo co
 })
 
 const theme = {
-  isLight: false,
+  dark: true,
   bold: (s: string) => s,
   inverse: (s: string) => s,
   underline: (s: string) => s,
   fg: (_color: string, s: string) => s,
 }
 
+/** Presses keys on a pi-tui node, as omp names them. */
+function press(node: DrawnNode, ...ids: string[]) {
+  for (const id of ids) node.handlers.onKey?.({ id, kind: 'press', raw: id, ...(id.length === 1 ? { text: id } : {}) })
+}
+
+/** The text of the review's lines. */
+const shownText = (node: DrawnNode): string => node.children().map(spansText).join(' ')
+
+/** The rows a canvas node paints at `width`. */
+function painted(node: DrawnNode, width: number): string {
+  const { paint } = node.props()
+  return typeof paint === 'function' ? paint(width).join('\n') : ''
+}
+
 function tuiCtx() {
   const widgets: { key: string; content: unknown; options: unknown }[] = []
   const components: any[] = []
+  const edits: { title: string; prefill?: string }[] = []
   const renders = { count: 0 }
   const base = makeCtx() as any
   const ctx = {
@@ -151,13 +180,17 @@ function tuiCtx() {
       setWidget: (key: string, content: unknown, options: unknown) => widgets.push({ key, content, options }),
       custom: (factory: any) =>
         new Promise(resolve => {
-          const tui = { requestRender: () => renders.count++, terminal: { rows: 40 } }
-          Promise.resolve(factory(tui, theme, {}, resolve)).then(component => components.push(component))
+          const ui = { requestRender: () => renders.count++, size: () => ({ columns: 32, rows: 40 }) }
+          Promise.resolve(factory(ui, theme, {}, resolve)).then(component => components.push(component))
         }),
+      editor: async (title: string, prefill?: string) => {
+        edits.push({ title, prefill })
+        return undefined
+      },
     },
   }
 
-  return { ctx, widgets, components, renders }
+  return { ctx, widgets, components, edits, renders }
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5))
@@ -197,14 +230,13 @@ test('/inbox full hides the band while the panel shows, draws the session, press
   await until(() => components.length > 0)
   expect(widgets.at(-1)).toMatchObject({ key: 'inbox-band', content: undefined })
   const panel = components[0]
-  await until(() => panel.render(80).join('\n').includes('Try the CLI by hand'))
-  expect(panel.render(80).join('\n')).toContain('Try the CLI by hand')
-  panel.handleInput('d')
+  await until(() => painted(panel, 80).includes('Try the CLI by hand'))
+  expect(painted(panel, 80)).toContain('Try the CLI by hand')
+  press(panel, 'd')
   await until(() => state().ledger.closed.length > 0)
   expect(state().ledger.closed.map((c: { ask: string }) => c.ask)).toEqual(['Try the CLI by hand'])
-  panel.handleInput('\x1b')
+  press(panel, 'escape')
   await opened
-  panel.dispose()
   expect(widgets.at(-1)!.content).toBeInstanceOf(Function)
 })
 
@@ -215,13 +247,12 @@ test('/inbox demo draws the shared demo data and sends nothing', async () => {
   await until(() => components.length > 0)
   await tick()
   const panel = components[0]
-  expect(panel.render(100).join('\n')).toContain('Buttons here send nothing.')
-  panel.handleInput('enter')
+  expect(painted(panel, 100)).toContain('Buttons here send nothing.')
+  press(panel, 'enter')
   await tick()
   expect(w.sent).toEqual([])
-  panel.handleInput('\x1b')
+  press(panel, 'escape')
   await opened
-  panel.dispose()
 })
 
 test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal and no omp panel, and opens its own panel when Herdr refuses the split', async () => {
@@ -255,11 +286,10 @@ test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal 
   split = { code: 1, stdout: '{"error":"unknown mod inbox"}' }
   const opened = w.commands.get('inbox').handler('', ctx)
   await until(() => components.length > 0)
-  await until(() => components[0].render(80).join('\n').includes('Nothing needed'))
+  await until(() => painted(components[0], 80).includes('Nothing needed'))
   expect(w.notices.at(-1)).toBe('Opened the inbox here, since Herdr did not split the pane: unknown mod inbox.')
-  components[0].handleInput('\x1b')
+  press(components[0], 'escape')
   await opened
-  components[0].dispose()
 })
 
 test('a look starts when the panel shows the Status and ends on another tab or when the panel closes, counts once it lasted five seconds, and each new tab saves the showing the panel started', async () => {
@@ -369,42 +399,38 @@ test('a Status saved while the panel already shows the Status page starts a look
 
 test('questions appear passively and review keeps staged replies across leaving and reopening the composer', async () => {
   createInbox(pi(), deps())
-  const { ctx, widgets, components } = tuiCtx()
+  const { ctx, widgets, components, edits } = tuiCtx()
   await call('session_start', {}, ctx)
   const band = (widgets[0]!.content as any)({ requestRender() {} }, theme)
   await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
   await record({ kind: 'question', ask: 'When to refresh?', options: ['Now', 'Later'], rec: 'Now' }, ctx)
   expect(components).toHaveLength(0)
   expect(band.render(80)).toHaveLength(1)
-  expect(band.describe({ cols: 32 }).p.spans[0].t).toContain('Pick a store?')
+  expect(band.render(80)[0]).toContain('Pick a store?')
   const open = w.commands.get('ctrl+alt+i').handler(ctx)
   await until(() => components.length === 1)
   const review = components[0]
   expect(band.render(32)).toEqual([])
-  expect(review.describe({ cols: 32 }).p.role).toBe('inbox.questions')
-  review.handleInput('2')
-  review.handleInput('i')
-  review.handleInput('\x1b')
-  review.handleInput('j')
-  review.handleInput('1')
-  review.handleInput('v')
-  expect(review.render(32).join(' ')).toContain('scroll')
-  review.handleInput('v')
-  review.handleInput('q')
+  expect(review.props().role).toBe('inbox.questions')
+  press(review, '2', 'i')
+  // `i` opens omp's reply editor, and closing it with nothing written keeps the staged choice and reopens review.
+  await until(() => components.length === 2)
+  expect(edits).toEqual([{ title: 'Pick a store?', prefill: '' }])
+  const after = components[1]
+  press(after, 'j', '1', 'v')
+  expect(shownText(after)).toContain('scroll')
+  press(after, 'v', 'q')
   await open
-  review.dispose()
   expect(band.render(32)[0]).toContain('2 staged')
   expect(w.sent).toHaveLength(0)
   const reopened = w.commands.get('inbox').handler('', ctx)
-  await until(() => components.length === 2)
-  const again = components[1]
-  again.handleInput('s')
-  again.handleInput('s')
-  await until(() => again.render(32).join(' ').includes('Sent 2 replies'))
+  await until(() => components.length === 3)
+  const again = components[2]
+  press(again, 's', 's')
+  await until(() => shownText(again).includes('Sent 2 replies'))
   expect(w.sent.map(m => m.text)).toEqual(['Re "Pick a store?": JSON\n\nRe "When to refresh?": Now'])
-  again.handleInput('q')
+  press(again, 'q')
   await reopened
-  again.dispose()
   band.dispose()
   await settle()
 })

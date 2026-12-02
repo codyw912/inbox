@@ -193,3 +193,16 @@ export const endAgent = (text: string, extra: Record<string, unknown> = {}, ctx:
     { type: 'agent_end', messages: [{ role: 'assistant', content: [{ type: 'text', text }] }], ...extra },
     ctx,
   )
+
+/** A pi-tui node as the tests read it, without importing omp's packages. */
+export type DrawnNode = {
+  handlers: { onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean }
+  props(): Record<string, unknown>
+  children(): DrawnNode[]
+}
+
+/** The text of a `text` node's spans. */
+export function spansText(node: DrawnNode): string {
+  const { spans } = node.props()
+  return Array.isArray(spans) ? spans.map(s => s.t).join('') : ''
+}

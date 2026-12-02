@@ -1486,6 +1486,9 @@ import { fileURLToPath as fileURLToPath2 } from "url";
 // package.json
 var version = "0.5.0";
 
+// src/host.ts
+import { jsx, signal } from "@oh-my-pi/pi-tui";
+
 // ../hooks/press-labels.ts
 function actionId(p) {
   return p.action === "step" ? `step-${p.step}` : p.action;
@@ -12196,6 +12199,186 @@ function demoSource(deps) {
   };
 }
 
+// src/decision-view.ts
+var clean = (text) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
+function summaryLine(review, width) {
+  const n = review.questions.length;
+  const count = width < 45 ? `${n} ask${n === 1 ? "" : "s"}` : `${n} question${n === 1 ? "" : "s"}`;
+  const staged = review.drafts.size ? ` \xB7 ${review.drafts.size} staged` : "";
+  const hint = width < 60 ? "/inbox" : "Ctrl+Alt+I";
+  return `${count}${staged} \xB7 ${hint} \xB7 ${clean(review.current?.ask ?? "")}`;
+}
+var keys = [
+  "j/k   Next / previous question",
+  "h/l   Move between choices",
+  "Space or 1\u20139   Stage choice",
+  "i   Write reply \xB7 x   Clear",
+  "v   Read the full question and choices",
+  "Enter   Send current reply",
+  "s or Shift+Enter   Send staged",
+  "q or Esc   Return to prompt"
+];
+function answerView(review, done) {
+  let detail;
+  let help = false;
+  function lines(width) {
+    const q = review.current;
+    if (help)
+      return [...keys, "?   Close help"].map((text) => ({ text }));
+    if (detail && detail.revision !== q?.revision)
+      detail = undefined;
+    if (q && detail) {
+      const paragraphs = [
+        q.ask,
+        q.context,
+        ...q.options.flatMap((opt, i) => [`${i + 1}. ${opt}${opt === q.rec ? " \u2605" : ""}`, q.descriptions?.[opt]]),
+        q.reason
+      ];
+      const full = paragraphs.filter((p) => !!p).flatMap((p) => wrapText(clean(p), Math.max(1, width)));
+      const page = 5;
+      detail.offset = Math.max(0, Math.min(detail.offset, full.length - page));
+      return [
+        ...full.slice(detail.offset, detail.offset + page).map((text) => ({ text })),
+        { text: "j/k scroll \xB7 v back", tone: "muted" }
+      ];
+    }
+    const rows = [];
+    if (q) {
+      rows.push({
+        text: `Question ${review.index + 1}/${review.questions.length} \xB7 ${review.drafts.size} staged`,
+        tone: "muted"
+      });
+      rows.push({ text: q.ask, tone: "strong", lines: 3 });
+      const draft = review.drafts.get(q.id);
+      const first = Math.max(0, Math.min(review.choice - 1, q.options.length - 3));
+      for (let i = first;i < Math.min(q.options.length, first + 3); i++) {
+        const option = q.options[i];
+        const staged = draft?.kind === "choice" && draft.value === option;
+        rows.push({
+          text: `${i === review.choice ? "\u203A" : "\xB7"} ${i + 1} ${staged ? "\u2713 " : ""}${option}${option === q.rec ? " \u2605" : ""}`,
+          tone: i === review.choice ? "accent" : undefined,
+          action: `stage-${q.revision}-${i}`
+        });
+      }
+      const selected = q.options[review.choice];
+      const detail = draft?.kind === "text" ? `\u2713 ${draft.value}` : selected && q.descriptions?.[selected] || selected === q.rec && q.reason || q.context;
+      if (detail)
+        rows.push({ text: detail, tone: "muted", lines: 2 });
+      rows.push({
+        text: width < 45 ? "i write \xB7 s send staged \xB7 ? keys" : "1\u20139 stage \xB7 i write \xB7 Enter send \xB7 s send staged \xB7 ? keys",
+        tone: "muted"
+      });
+    } else {
+      rows.push({ text: "No open questions." }, { text: "Esc back \xB7 /inbox full for all items", tone: "muted" });
+    }
+    if (review.notice)
+      rows.push({ text: review.notice, tone: "accent", lines: 2 });
+    return rows;
+  }
+  function choose(q, i) {
+    if (review.busy || !q.options[i])
+      return;
+    review.choice = i;
+    review.stage(q, "choice", q.options[i]);
+  }
+  function handleKey(key) {
+    if (review.lifetime.signal.aborted)
+      return;
+    if (detail && detail.revision === review.current?.revision) {
+      if (key === "j" || key === "k")
+        detail.offset += key === "j" ? 1 : -1;
+      else if (key === "v" || key === "escape")
+        detail = undefined;
+      else if (key === "q")
+        done();
+    } else if (help) {
+      help = false;
+    } else if (key === "escape" || key === "q" || key === "ctrl+alt+i")
+      done();
+    else if (key === "?")
+      help = true;
+    else if (key === "j" || key === "k")
+      review.move(key === "j" ? 1 : -1);
+    else if (key === "enter" || key === "s" || key === "shift+enter")
+      review.send(key !== "enter");
+    else if (review.current && !review.busy) {
+      const q = review.current;
+      if (key === "v")
+        detail = { revision: q.revision, offset: 0 };
+      else if (key === "h" || key === "l")
+        review.choice = Math.max(0, Math.min(q.options.length - 1, review.choice + (key === "l" ? 1 : -1)));
+      else if (key === "space")
+        choose(q, review.choice);
+      else if (/^[1-9]$/.test(key))
+        choose(q, Number(key) - 1);
+      else if (key === "x")
+        review.stage(q, "text", "");
+      else if (key === "i")
+        done(q);
+    }
+  }
+  function act(action) {
+    if (!review.current || help || detail || review.lifetime.signal.aborted)
+      return;
+    const match = /^stage-([a-f0-9]+)-(\d+)$/.exec(action);
+    if (match?.[1] === review.current.revision)
+      choose(review.current, Number(match[2]));
+  }
+  return { lines, handleKey, act };
+}
+
+// src/host-views.ts
+function frames(tui) {
+  const frame = tui.signal(0);
+  return { frame, redraw: () => frame.update((n) => n + 1) };
+}
+function reviewNode(tui, review, columns, done) {
+  const view = answerView(review, done);
+  const { frame, redraw } = frames(tui);
+  const node = tui.jsx("col", {
+    role: "inbox.questions",
+    onKey: (key) => {
+      if (key.kind !== "release")
+        view.handleKey(key.id);
+      redraw();
+      return true;
+    },
+    onAction: (act) => {
+      view.act(act);
+      redraw();
+    },
+    children: () => {
+      frame();
+      return view.lines(columns()).map((line) => tui.jsx("text", {
+        key: line.action,
+        spans: [{ t: clean(line.text), s: line.tone }],
+        lines: line.lines ?? 1,
+        wrap: line.lines ? "word" : "none",
+        truncate: "end",
+        ...line.action && { actions: { click: line.action } }
+      }));
+    }
+  });
+  return { node, stop: review.subscribe(redraw) };
+}
+function panelNode(tui, open) {
+  const { frame, redraw } = frames(tui);
+  const panel = open(redraw);
+  const input = (key, text) => {
+    panel.handleInput(key, text);
+    return true;
+  };
+  const node = tui.jsx("canvas", {
+    paint: (width) => {
+      frame();
+      return panel.render(width).map((line) => fit(line, width));
+    },
+    onKey: (key) => key.kind === "release" || input(key.id, key.text ?? ""),
+    onPaste: (paste) => input("", paste.text)
+  });
+  return { node, panel };
+}
+
 // ../hooks/tones.ts
 var DARK_ORANGE = "#ffae42";
 var DARK_TONES = {
@@ -12261,9 +12444,9 @@ function truecolorFill(hex, text) {
   return `${ESC}48;2;${rgbOf(hex)}m${text}${ESC}49m`;
 }
 function styleOf(theme) {
-  const tones = theme.isLight ? LIGHT_TONES : DARK_TONES;
-  const mode = theme.isLight ? "light" : "dark";
-  const tints = theme.isLight ? LIGHT_BANNER_TINTS : DARK_BANNER_TINTS;
+  const tones = theme.dark ? DARK_TONES : LIGHT_TONES;
+  const mode = theme.dark ? "dark" : "light";
+  const tints = theme.dark ? DARK_BANNER_TINTS : LIGHT_BANNER_TINTS;
   return {
     bold: theme.bold.bind(theme),
     dim: (text) => `${ESC}2m${text}${ESC}22m`,
@@ -12574,195 +12757,6 @@ function decisionSessions(hostFor) {
       active.review.lifetime.abort();
       active = undefined;
     }
-  };
-}
-
-// src/decision-view.ts
-var clean = (text) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
-var node = (line) => ({
-  k: "text",
-  key: line.action,
-  p: {
-    spans: [{ t: clean(line.text), s: line.tone }],
-    lines: line.lines ?? 1,
-    wrap: line.lines ? "word" : "none",
-    truncate: "end",
-    ...line.action && { actions: { click: line.action } }
-  }
-});
-function summaryLine(review, width) {
-  const n = review.questions.length;
-  const count = width < 45 ? `${n} ask${n === 1 ? "" : "s"}` : `${n} question${n === 1 ? "" : "s"}`;
-  const staged = review.drafts.size ? ` \xB7 ${review.drafts.size} staged` : "";
-  const hint = width < 60 ? "/inbox" : "Ctrl+Alt+I";
-  return `${count}${staged} \xB7 ${hint} \xB7 ${clean(review.current?.ask ?? "")}`;
-}
-var summaryNode = (review, cols) => node({
-  text: summaryLine(review, cols),
-  tone: "accent"
-});
-var keys = [
-  "j/k   Next / previous question",
-  "h/l   Move between choices",
-  "Space or 1\u20139   Stage choice",
-  "i   Write reply \xB7 x   Clear",
-  "v   Read the full question and choices",
-  "Enter   Send current reply",
-  "s or Shift+Enter   Send staged",
-  "q or Esc   Return to prompt"
-];
-function answerComponent(review, redraw, done, parse, editorFor, style, wrap) {
-  let edit;
-  let detail;
-  let help = false;
-  const stop = review.subscribe(redraw);
-  function lines(width) {
-    const q = review.current;
-    if (help)
-      return [...keys, "?   Close help"].map((text) => ({ text }));
-    if (detail && detail.revision !== q?.revision)
-      detail = undefined;
-    if (q && detail) {
-      const paragraphs = [
-        q.ask,
-        q.context,
-        ...q.options.flatMap((opt, i) => [`${i + 1}. ${opt}${opt === q.rec ? " \u2605" : ""}`, q.descriptions?.[opt]]),
-        q.reason
-      ];
-      const full = paragraphs.filter((p) => !!p).flatMap((p) => wrap(clean(p), Math.max(1, width)));
-      const page = 5;
-      detail.offset = Math.max(0, Math.min(detail.offset, full.length - page));
-      return [
-        ...full.slice(detail.offset, detail.offset + page).map((text) => ({ text })),
-        { text: "j/k scroll \xB7 v back", tone: "muted" }
-      ];
-    }
-    const rows = [];
-    if (edit) {
-      rows.push({ text: edit.question.ask, tone: "strong", lines: 2 }, { text: "Esc keep \xB7 Ctrl+G cancel", tone: "muted" });
-    } else if (q) {
-      rows.push({
-        text: `Question ${review.index + 1}/${review.questions.length} \xB7 ${review.drafts.size} staged`,
-        tone: "muted"
-      });
-      rows.push({ text: q.ask, tone: "strong", lines: 3 });
-      const draft = review.drafts.get(q.id);
-      const first = Math.max(0, Math.min(review.choice - 1, q.options.length - 3));
-      for (let i = first;i < Math.min(q.options.length, first + 3); i++) {
-        const option = q.options[i];
-        const staged = draft?.kind === "choice" && draft.value === option;
-        rows.push({
-          text: `${i === review.choice ? "\u203A" : "\xB7"} ${i + 1} ${staged ? "\u2713 " : ""}${option}${option === q.rec ? " \u2605" : ""}`,
-          tone: i === review.choice ? "accent" : undefined,
-          action: `stage-${q.revision}-${i}`
-        });
-      }
-      const selected = q.options[review.choice];
-      const detail = draft?.kind === "text" ? `\u2713 ${draft.value}` : selected && q.descriptions?.[selected] || selected === q.rec && q.reason || q.context;
-      if (detail)
-        rows.push({ text: detail, tone: "muted", lines: 2 });
-      rows.push({
-        text: width < 45 ? "i write \xB7 s send staged \xB7 ? keys" : "1\u20139 stage \xB7 i write \xB7 Enter send \xB7 s send staged \xB7 ? keys",
-        tone: "muted"
-      });
-    } else {
-      rows.push({ text: "No open questions." }, { text: "Esc back \xB7 /inbox full for all items", tone: "muted" });
-    }
-    if (review.notice)
-      rows.push({ text: review.notice, tone: "accent", lines: 2 });
-    return rows;
-  }
-  function choose(q, i) {
-    if (review.busy || !q.options[i])
-      return;
-    review.choice = i;
-    review.stage(q, "choice", q.options[i]);
-  }
-  function input(raw) {
-    if (review.lifetime.signal.aborted)
-      return;
-    const key = parse(raw);
-    if (edit) {
-      if (key === "escape" || key === "ctrl+g") {
-        const old = edit;
-        const value = old.editor.getExpandedText();
-        if (key === "ctrl+g" || value === old.initial || review.stage(old.question, "text", value) || old.question.revision !== review.current?.revision)
-          edit = undefined;
-      } else if (key === "enter")
-        edit.editor.insertText(`
-`);
-      else
-        edit.editor.handleInput(raw);
-    } else if (detail && detail.revision === review.current?.revision) {
-      if (key === "j" || key === "k")
-        detail.offset += key === "j" ? 1 : -1;
-      else if (key === "v" || key === "escape")
-        detail = undefined;
-      else if (key === "q")
-        done();
-    } else if (help) {
-      help = false;
-    } else if (key === "escape" || key === "q" || key === "ctrl+alt+i") {
-      done();
-      return;
-    } else if (key === "?" || key === "shift+?")
-      help = true;
-    else if (key === "j" || key === "k")
-      review.move(key === "j" ? 1 : -1);
-    else if (key === "enter" || key === "s" || key === "shift+enter")
-      review.send(key !== "enter");
-    else if (review.current && !review.busy) {
-      const q = review.current;
-      if (key === "v")
-        detail = { revision: q.revision, offset: 0 };
-      else if (key === "h" || key === "l")
-        review.choice = Math.max(0, Math.min(q.options.length - 1, review.choice + (key === "l" ? 1 : -1)));
-      else if (key === "space")
-        choose(q, review.choice);
-      else if (key && /^[1-9]$/.test(key))
-        choose(q, Number(key) - 1);
-      else if (key === "x")
-        review.stage(q, "text", "");
-      else if (key === "i") {
-        const editor = editorFor();
-        const draft = review.drafts.get(q.id);
-        const initial = draft?.kind === "text" ? draft.value : "";
-        editor.setText(initial);
-        editor.focused = true;
-        edit = { question: q, editor, initial };
-      }
-    }
-    redraw();
-  }
-  return {
-    handleInput: input,
-    handleNativeEvent(event) {
-      if (event.type !== "action" || !review.current || edit || help || detail || review.lifetime.signal.aborted)
-        return;
-      const match = /^stage-([a-f0-9]+)-(\d+)$/.exec(event.act);
-      if (match?.[1] === review.current.revision)
-        choose(review.current, Number(match[2]));
-    },
-    render(width) {
-      width = Math.max(1, width);
-      const rows = lines(width).flatMap((line) => {
-        const text = clean(line.text);
-        const parts = line.lines ? wrap(text, width) : [text];
-        const limit = line.lines ?? 1;
-        return parts.slice(0, limit).map((p, i) => {
-          const value = fit(p + (i === limit - 1 && parts.length > limit ? "\u2026" : ""), width);
-          return line.tone === "strong" ? style.bold(value) : line.tone === "muted" ? style.dim(value) : line.tone === "accent" ? style.tone("accent", value) : value;
-        });
-      });
-      return [...rows, ...edit?.editor.render(width) ?? []];
-    },
-    describe({ cols }) {
-      return { k: "col", p: { role: "inbox.questions" }, c: [...lines(cols).map(node), ...edit ? [edit.editor] : []] };
-    },
-    invalidate() {
-      edit?.editor.invalidate?.();
-    },
-    dispose: stop
   };
 }
 
@@ -14525,7 +14519,6 @@ function bandWidget(ctx, inbox, tui, style, now, review) {
   const stop = inbox.onChange(ctx, () => void refresh());
   const unsubscribe = review?.subscribe(() => tui.requestRender());
   return {
-    describe: ({ cols }) => review && !review.open && review.current && !screen?.stop ? summaryNode(review, cols) : null,
     render: (width) => {
       const band = screen ? bandLines(screen, width, now(), style, "/inbox full to open ") : [];
       if (review?.open)
@@ -14534,7 +14527,6 @@ function bandWidget(ctx, inbox, tui, style, now, review) {
         return band;
       return [fit(style.tone("accent", summaryLine(review, width)), width), ...band.slice(1)];
     },
-    invalidate: () => {},
     dispose() {
       stop();
       unsubscribe?.();
@@ -15049,6 +15041,7 @@ function inboxModel(ctx) {
   const sonnet = sonnets.find((m) => m.provider === "anthropic") ?? sonnets[0];
   return ctx.models.resolve("@inbox") ?? sonnet ?? ctx.models.resolve("@smol") ?? null;
 }
+var tui = { jsx, signal };
 function createInbox(pi, deps = defaultDeps) {
   const dir = deps.stateDir(pi);
   useQuestionHistory(deps.questionHistory?.(dir) ?? null);
@@ -15176,14 +15169,25 @@ function createInbox(pi, deps = defaultDeps) {
       return;
     review.open = true;
     review.redraw();
+    const { signal: aborted } = review.lifetime;
     try {
-      const { Editor, parseKey, wrapTextWithAnsi } = await import("@oh-my-pi/pi-tui");
-      const { getEditorTheme } = await import("@oh-my-pi/pi-tui/theme");
-      if (review.lifetime.signal.aborted)
-        return;
-      await ctx.ui.custom((tui, theme, _keys, done) => answerComponent(review, () => tui.requestRender(), () => done(null), parseKey, () => new Editor(getEditorTheme()), styleOf(theme), wrapTextWithAnsi), { signal: review.lifetime.signal });
+      for (;; ) {
+        let stop = () => {};
+        const write = await ctx.ui.custom((ui, _theme, _keys, done) => {
+          const view = reviewNode(tui, review, () => ui.size().columns, (w) => done(w ?? null));
+          stop = view.stop;
+          return view.node;
+        }, { signal: aborted }).finally(() => stop());
+        if (!write || aborted.aborted)
+          return;
+        const draft = review.drafts.get(write.id);
+        const initial = draft?.kind === "text" ? draft.value : "";
+        const value = await ctx.ui.editor(write.ask, initial, { signal: aborted });
+        if (value !== undefined && value !== initial)
+          review.stage(write, "text", value);
+      }
     } catch (error) {
-      if (!review.lifetime.signal.aborted)
+      if (!aborted.aborted)
         ctx.ui.notify(messageOf(error), "warning");
     } finally {
       review.open = false;
@@ -15253,16 +15257,9 @@ function createInbox(pi, deps = defaultDeps) {
         const details = { personLine: answer.personLine };
         return { content: [{ type: "text", text: answer.result }], details };
       },
-      renderResult: (result, _options, theme) => {
+      renderResult: (result) => {
         const line = shownLine(result);
-        return {
-          render: (width) => line === null ? [] : wrapText(line, width).map((l) => theme.fg("toolOutput", l)),
-          invalidate: () => {}
-        };
-      },
-      describeResult: (result) => {
-        const line = shownLine(result);
-        return { tool: {}, body: line === null ? undefined : [{ k: "text", p: { text: line } }] };
+        return line === null ? undefined : jsx("text", { spans: [{ t: line, s: "toolOutput" }], wrap: "word" });
       }
     });
   };
@@ -15279,7 +15276,6 @@ function createInbox(pi, deps = defaultDeps) {
   }
   async function openPanelUi(ctx, isDemo) {
     const openedAt = deps.now();
-    const { parseKey, extractPrintableText, truncateToWidth } = await import("@oh-my-pi/pi-tui");
     const source = isDemo ? demoSource({
       now: deps.now,
       after: (fn, ms) => void ctx.setTimeout(fn, ms),
@@ -15292,30 +15288,25 @@ function createInbox(pi, deps = defaultDeps) {
     hideBand(ctx);
     if (!isDemo)
       await inbox.openPanel(ctx, openedAt);
+    let panel;
     try {
-      await ctx.ui.custom((tui, theme, _keybindings, done) => {
-        const panel = createPanel({
+      await ctx.ui.custom((ui, theme, _keybindings, done) => {
+        const view = panelNode(tui, (requestRender) => createPanel({
           source,
           style: styleOf(theme),
           now: deps.now,
           openedAt,
-          requestRender: () => tui.requestRender(),
+          requestRender,
           close: () => done(null),
           timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: (handle) => ctx.clearTimer(handle) },
-          height: () => Math.max(10, tui.terminal.rows - 4)
-        });
+          height: () => Math.max(10, ui.size().rows - 4)
+        }));
+        panel = view.panel;
         panel.start();
-        return {
-          render: (width) => panel.render(width).map((line) => truncateToWidth(line, width)),
-          handleInput: (raw) => {
-            const key = parseKey(raw) ?? "";
-            panel.handleInput(key, extractPrintableText(raw));
-          },
-          invalidate: () => {},
-          dispose: () => panel.dispose()
-        };
+        return view.node;
       });
     } finally {
+      panel?.dispose();
       if (!isDemo)
         inbox.closePanel(ctx);
       showBand(ctx);
