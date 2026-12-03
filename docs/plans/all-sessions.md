@@ -6,7 +6,7 @@ Today each session has its own inbox. A person who runs five sessions has five i
 
 It changes the settled tradeoff "One session at a time" in `docs/principles.md`. The person decided it: "an inbox where all questions, tasks, todos for operator, etc go to a common place that can be quickly seen by the operator."
 
-The person asked for omp first: it must work in omp in any terminal, and draw natively in Tern, as omp itself does there. The other looks come later.
+The person chose "Across sessions, every host", and is most interested in omp: it must work in omp in any terminal, and draw natively in Tern, as omp itself does there. So omp is built first, and every other look follows in this same build. None is left for later.
 
 ## What the person sees in omp
 
@@ -14,9 +14,13 @@ The person asked for omp first: it must work in omp in any terminal, and draw na
 - **One card for everything.** Ctrl+Alt+I, `/inbox` or Answer opens omp's ask card on this session's open questions, tasks and findings, then every other running session's. Each item from another session carries that session in its header, as "inbox · tern-inbox · Inbox plugin", so the person knows whose agent hears the answer. The card folds every item but the open one, so many sessions still scan at a glance.
 - **Answers reach their own session.** An answer to another session's item goes to that session, which applies it and tells its agent, as it would for an answer made there. The notice after the card says where each went, as "Sent to inbox · tern-inbox", and the row there shows the press's own feedback.
 - **Ended sessions.** A session whose omp has quit keeps its items for 7 days. The card leaves them out, since no agent is there to hear an answer, and `/inbox full` lists them with Open session, which switches omp to that session.
-- **Sessions of other hosts.** Claude Code and Codex sessions show too once those hosts write the shared files (phase 5). Until then the card shows omp sessions only.
+- **Sessions of other hosts.** Claude Code and Codex sessions show too once those hosts write the shared files (phase 5).
 
 This session's own items come first and show once.
+
+## What the person sees in the other looks
+
+The terminal and desktop looks, the Codex tab and the Herdr look each show the same thing in their own controls (phase 6): a count of what waits in other sessions, and a list of those sessions' open items, grouped by session with its label, whose presses go to the owning session. Where a look already has a band or tab badges, the count goes there. `docs/looks` records each look's form, and `hooks/clients.ts` marks `all-sessions` `full` for every client once its look draws it.
 
 ## Data shape
 
@@ -37,7 +41,8 @@ Each phase lands on its own, with `./scripts/check.sh` green.
 2. **omp publishes and applies.** omp writes its sessions to the shared home on each save, with `pid` and `reopen`, and drains its press folder there, in any terminal. Tests with two omp hosts on one home: one presses, the other applies and delivers.
 3. **The card and band.** The card lists other sessions' items after this session's, and sends their answers as press files. The band adds the other-sessions count. Terminal and Tern both, checked live in each with two omp sessions.
 4. **Ended sessions and Open session.** `/inbox full` lists ended sessions with Open session, which calls omp's `switchSession`.
-5. **Claude Code and Codex publish.** Each writes its sessions to the shared home and drains its presses there, so their items show in omp's card. Their own looks draw nothing new yet.
+5. **Claude Code and Codex publish.** Each writes its sessions to the shared home and drains its presses there, so their items show in omp's card.
+6. **The other looks draw it.** The terminal and desktop looks in `hooks/register.tsx`, the Codex tab, and the Herdr look show the count and the grouped list from `hooks/all-sessions-view.ts`, with presses sent by `sendPress`. Each is checked live in its own app where this machine can run it, and the rest is said.
 
 ## Risks
 
