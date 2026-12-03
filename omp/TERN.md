@@ -10,7 +10,7 @@ Use `/inbox` if your terminal reserves the shortcut. In a configured Herdr app t
 
 In Tern, the band and `/inbox full` draw as native text in Tern's own colors. In `/inbox full`, click a tab to show it, a row's title to select it, a closed group to open it, or a button to press it. The Status page's buttons take keys only.
 
-A choice closes the question. A typed answer keeps it open for more discussion. A busy agent receives the replies as one follow-up. If the agent changes a question while the card is open, that batch is not sent and the card says why.
+A choice closes the question, and a note on it goes to the agent with it. A typed answer keeps the question open for more discussion, and a note goes with it too. A busy agent receives the replies as one follow-up. If the agent changes a question while the card is open, that batch is not sent and the card says why.
 
 From this checkout, try the bundled extension in either terminal:
 

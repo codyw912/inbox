@@ -12291,13 +12291,16 @@ function answersOf2({ questions, rows }, answers) {
   const result = { replies: [], presses: [] };
   for (const a of answers) {
     const option = a.selectedOptions[0];
+    const typed = [a.customInput, a.note].filter((t) => t?.trim()).join(`
+
+`);
     const q = questions.find((x) => `q:${x.id}` === a.id);
     if (q) {
-      const text = a.customInput ?? (a.note && option ? `${option}: ${a.note}` : undefined);
-      if (text?.trim())
-        result.replies.push({ id: q.id, revision: q.revision, kind: "text", value: text });
+      const reply = { id: q.id, revision: q.revision };
+      if (a.customInput?.trim())
+        result.replies.push({ ...reply, kind: "text", value: typed });
       else if (option)
-        result.replies.push({ id: q.id, revision: q.revision, kind: "choice", value: option });
+        result.replies.push({ ...reply, kind: "choice", value: option, ...a.note?.trim() ? { note: a.note } : {} });
       continue;
     }
     const row = rows.find((x) => `r:${x.id}` === a.id);
@@ -12306,9 +12309,8 @@ function answersOf2({ questions, rows }, answers) {
     const action = rowActions(row).find((x) => x.label === option);
     if (action)
       result.presses.push(action);
-    const text = a.customInput ?? a.note;
-    if (text?.trim())
-      result.presses.push({ press: { action: "type", id: row.id, text }, label: "Sent your reply" });
+    if (typed)
+      result.presses.push({ press: { action: "type", id: row.id, text: typed }, label: "Sent your reply" });
   }
   return result;
 }
@@ -12658,7 +12660,7 @@ function isReply(value) {
   if (!value || typeof value !== "object")
     return false;
   const r = value;
-  return typeof r.id === "string" && typeof r.revision === "string" && (r.kind === "choice" || r.kind === "text") && typeof r.value === "string" && !!r.value.trim() && r.value.length <= 16000;
+  return typeof r.id === "string" && typeof r.revision === "string" && (r.kind === "choice" || r.kind === "text") && typeof r.value === "string" && !!r.value.trim() && r.value.length <= 16000 && (r.note === undefined || r.kind === "choice" && typeof r.note === "string" && r.note.length <= 16000);
 }
 async function sendReplies(host, input) {
   if (!Array.isArray(input) || !input.length || input.length > 128 || !input.every(isReply) || new Set(input.map((r) => r.id)).size !== input.length)
@@ -12691,7 +12693,8 @@ async function sendReplies(host, input) {
       const words = held?.state === "held" ? held.message : send?.text;
       if (!words)
         throw new Error("This reply is no longer available.");
-      parts.push(words);
+      parts.push(r.note?.trim() ? `${words}
+Note: ${r.note.trim()}` : words);
       lastActions[r.id] = result.last;
       ledger = result.ledger;
     }

@@ -89,27 +89,28 @@ export function askOf({ questions, rows }: Asked): AskQuestion[] {
 }
 
 /**
- * The answers as replies and presses. A choice answers a question, a typed answer replies to it, and a note goes with
- * the choice it is on. On a task or finding a choice presses that action, and a typed answer or a note replies.
- * Questions left unanswered are left as they are.
+ * The answers as replies and presses. A choice answers a question, with its note when it has one, and a typed answer
+ * replies to it, followed by its note. On a task or finding a choice presses that action, and a typed answer and a
+ * note reply. Questions left unanswered are left as they are.
  */
 export function answersOf({ questions, rows }: Asked, answers: AskAnswer[]): Answers {
   const result: Answers = { replies: [], presses: [] }
   for (const a of answers) {
     const option = a.selectedOptions[0]
+    const typed = [a.customInput, a.note].filter(t => t?.trim()).join('\n\n')
     const q = questions.find(x => `q:${x.id}` === a.id)
     if (q) {
-      const text = a.customInput ?? (a.note && option ? `${option}: ${a.note}` : undefined)
-      if (text?.trim()) result.replies.push({ id: q.id, revision: q.revision, kind: 'text', value: text })
-      else if (option) result.replies.push({ id: q.id, revision: q.revision, kind: 'choice', value: option })
+      const reply = { id: q.id, revision: q.revision }
+      if (a.customInput?.trim()) result.replies.push({ ...reply, kind: 'text', value: typed })
+      else if (option)
+        result.replies.push({ ...reply, kind: 'choice', value: option, ...(a.note?.trim() ? { note: a.note } : {}) })
       continue
     }
     const row = rows.find(x => `r:${x.id}` === a.id)
     if (!row) continue
     const action = rowActions(row).find(x => x.label === option)
     if (action) result.presses.push(action)
-    const text = a.customInput ?? a.note
-    if (text?.trim()) result.presses.push({ press: { action: 'type', id: row.id, text }, label: 'Sent your reply' })
+    if (typed) result.presses.push({ press: { action: 'type', id: row.id, text: typed }, label: 'Sent your reply' })
   }
   return result
 }

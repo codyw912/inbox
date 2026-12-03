@@ -11,7 +11,8 @@ export type ReplyHost = Pick<
   'read' | 'update' | 'now' | 'newId' | 'deliver' | 'comparePage' | 'compareInBackground' | 'answerMessage'
 >
 
-export type Reply = { id: string; revision: string; kind: 'choice' | 'text'; value: string }
+/** A reply to a question: a choice, which closes it, or typed text, which keeps it open. A choice may carry a note. */
+export type Reply = { id: string; revision: string; kind: 'choice' | 'text'; value: string; note?: string }
 
 function revision(item: Item, last?: LastAction) {
   const sent = last?.delivery?.state === 'failed' ? null : last?.at
@@ -44,7 +45,8 @@ function isReply(value: unknown): value is Reply {
     (r.kind === 'choice' || r.kind === 'text') &&
     typeof r.value === 'string' &&
     !!r.value.trim() &&
-    r.value.length <= 16000
+    r.value.length <= 16000 &&
+    (r.note === undefined || (r.kind === 'choice' && typeof r.note === 'string' && r.note.length <= 16000))
   )
 }
 
@@ -87,7 +89,7 @@ export async function sendReplies(host: ReplyHost, input: unknown): Promise<void
       const send = result.effects.find(e => e.kind === 'send')
       const words = held?.state === 'held' ? held.message : send?.text
       if (!words) throw new Error('This reply is no longer available.')
-      parts.push(words)
+      parts.push(r.note?.trim() ? `${words}\nNote: ${r.note.trim()}` : words)
       lastActions[r.id] = result.last
       ledger = result.ledger
     }

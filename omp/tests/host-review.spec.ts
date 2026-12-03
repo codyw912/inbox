@@ -92,6 +92,34 @@ test('tasks and findings follow the questions with their actions, and a choice p
   expect(w.notices.at(-1)).toBe('✓ Done · ✓ Sent your reply')
 })
 
+test('a note goes with a choice, which still closes its question, and with a typed answer', async () => {
+  createInbox(pi(), deps())
+  const { ctx } = askingCtx(questions => [
+    { id: questions[0]!.id, selectedOptions: ['JSON'], note: 'Keep it diffable' },
+    { id: questions[1]!.id, selectedOptions: [], customInput: 'After the deploy', note: 'Ask ops first' },
+    { id: questions[2]!.id, selectedOptions: [], customInput: 'Set a one-hour expiry', note: 'Log each eviction' },
+  ])
+  await call('session_start', {}, ctx)
+  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
+  await record({ kind: 'question', ask: 'When to refresh?', options: ['Now', 'Later'], rec: 'Now' }, ctx)
+  await record(
+    { kind: 'finding', title: 'The cache never expires', detail: 'Entries live forever.', finding_kind: 'issue' },
+    ctx,
+  )
+  await settle()
+
+  await w.commands.get('ctrl+alt+i').handler(ctx)
+
+  await until(() => w.sent.length > 1)
+  expect(state().ledger.closed.map((c: { ask: string; outcome: string }) => [c.ask, c.outcome])).toEqual([
+    ['Pick a store?', 'JSON'],
+  ])
+  expect(w.sent[0]!.text).toBe(
+    'Re "Pick a store?": JSON\nNote: Keep it diffable\n\nRe "When to refresh?": After the deploy\n\nAsk ops first',
+  )
+  expect(w.sent[1]!.text).toContain('Set a one-hour expiry\n\nLog each eviction')
+})
+
 test('running through the card with Enter leaves tasks and findings as they are', async () => {
   createInbox(pi(), deps())
   const { ctx } = askingCtx(questions =>
