@@ -549,10 +549,7 @@ var CLIENTS = {
         reason: "The engine binds a hotkey by its letter and ignores Shift, so the terminal folds every fold or opens them all with the w key. The desktop pane takes no keys, so it reads an Option-click on a fold: the Claude app reports `alt` on a click, which a VM run showed. The engine types say the pointer event of a Client carries the modifier keys the terminal reported held, and no terminal run has shown an Option-click folding all there."
       },
       "suggested-goal": { kind: "full" },
-      "all-sessions": {
-        kind: "unsupported",
-        reason: "The person asked for omp first. Claude Code publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md."
-      }
+      "all-sessions": { kind: "full" }
     }
   },
   codex: {
@@ -704,10 +701,7 @@ var CLIENTS = {
         kind: "different",
         reason: "Clicks only, as for the goal: the Codex Status has no row selection."
       },
-      "all-sessions": {
-        kind: "unsupported",
-        reason: "The person asked for omp first. Codex publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md."
-      }
+      "all-sessions": { kind: "full" }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -5617,16 +5611,6 @@ function herdrEnvelope(source, session, isTrimmed = false) {
     session: shared
   };
 }
-function publishedSessionsFolder(appHome) {
-  return `${appHome}/inbox/sessions`;
-}
-function publishedSessionPath(appHome, sessionId) {
-  return `${publishedSessionsFolder(appHome)}/${sessionFile(sessionId)}`;
-}
-function pressFolder(appHome, sessionId) {
-  sessionFile(sessionId);
-  return `${appHome}/inbox/presses/${sessionId}`;
-}
 
 // ../hooks/herdr-open.ts
 var HERDR_APP_TIMEOUT_MS = 5000;
@@ -8226,6 +8210,313 @@ function foldAllOn(view, tab, open, isOpening) {
   return foldAll(folds, state, isOpening ?? !isAnyFoldOpen(folds, state));
 }
 
+// ../hooks/herdr-press-file.ts
+var isLookFile = (file) => ("look" in file);
+var isPressFile = (file) => ("press" in file);
+var fileTime = (file) => isLookFile(file) ? file.look.endedAt : isPressFile(file) ? file.pressedAt : file.collapse.at;
+var PRESS_TARGETS = {
+  answer: "id",
+  type: "id",
+  explain: "id",
+  compare: "id",
+  done: "id",
+  dismiss: "id",
+  address: "id",
+  issue: "id",
+  discuss: "id",
+  undo: "id",
+  discard: "id",
+  step: "id",
+  "remove-goal": "id",
+  "restore-goal": "id",
+  "take-goal": "id",
+  "thread-address": "ref",
+  "thread-draft": "ref",
+  "thread-discuss": "ref",
+  "thread-open": "ref",
+  "pr-conflicts": "ref",
+  "pr-address-all": "ref",
+  "pr-merge": "ref",
+  "pr-open": "ref",
+  "pr-dismiss": "ref",
+  "pr-undo": "ref",
+  "check-fix": "ref",
+  "check-rerun": "ref",
+  log: "ref",
+  "pr-rank-again": null,
+  "pr-refresh": null,
+  "pr-clear-finished": null
+};
+var isRecord = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+var isTimes = (x) => isRecord(x) && Object.values(x).every((at) => typeof at === "number");
+function pressProblem(press) {
+  if (!isRecord(press) || typeof press.action !== "string")
+    return "press has no action";
+  if (!Object.hasOwn(PRESS_TARGETS, press.action))
+    return `unknown action ${press.action}`;
+  const target = PRESS_TARGETS[press.action];
+  return target === null || typeof press[target] === "string" ? null : `${press.action} has no ${target}`;
+}
+function holdsProblem(holds) {
+  if (!isRecord(holds))
+    return "no holds";
+  if (!isTimes(holds.replies) || !isTimes(holds.discarded))
+    return "holds without replies or discarded times";
+  return holds.shownSince === null || typeof holds.shownSince === "number" ? null : "holds without shownSince";
+}
+function resultProblem(result) {
+  if (result === undefined)
+    return null;
+  return isRecord(result) && (result.error === null || typeof result.error === "string") ? null : "result without error";
+}
+var isTime = (x) => typeof x === "number" && Number.isFinite(x);
+function lookProblem(look) {
+  if (!isRecord(look) || !isTime(look.startedAt) || !isTime(look.endedAt))
+    return "look without its times";
+  if (look.endedAt < look.startedAt)
+    return "look ends before it starts";
+  if (!isTime(look.drawnWrittenAt))
+    return "look without when its Status was written";
+  return isTimes(look.shown) ? null : "look without shown rows";
+}
+function pressFile(text) {
+  let file;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "not JSON" };
+  }
+  if (!isRecord(file))
+    return { ok: false, reason: "not an object" };
+  if (file.format !== HERDR_FORMAT)
+    return { ok: false, reason: `unknown format ${String(file.format)}` };
+  if (typeof file.id !== "string" || file.id === "")
+    return { ok: false, reason: "no id" };
+  if ("look" in file) {
+    const reason = lookProblem(file.look);
+    return reason ? { ok: false, reason } : { ok: true, file };
+  }
+  if ("collapse" in file) {
+    const c = file.collapse;
+    const isCollapse = isRecord(c) && typeof c.row === "string" && typeof c.isCollapsed === "boolean" && isTime(c.at);
+    return isCollapse ? { ok: true, file } : { ok: false, reason: "collapse without row or time" };
+  }
+  if (typeof file.pressedAt !== "number" || !Number.isFinite(file.pressedAt))
+    return { ok: false, reason: "no pressedAt" };
+  const reason = pressProblem(file.press) ?? holdsProblem(file.holds) ?? resultProblem(file.result);
+  if (reason)
+    return { ok: false, reason };
+  const read = file;
+  return { ok: true, file: { ...read, holds: { ...read.holds, listInput: listInputOf(read.holds.listInput) } } };
+}
+
+// ../hooks/question-history.ts
+var HISTORY_VERSION = 1;
+var DAY_MS3 = 24 * 60 * 60000;
+var HISTORY_KEEP_MS = 180 * DAY_MS3;
+var BASELINE_MS = 7 * DAY_MS3;
+var NOT_AN_ANSWER2 = new RegExp(`^(?:done:|fix sent for |(?:closed by \\w+: )?(?:${OVERTAKEN_OUTCOMES}))`, "i");
+function historyFileName(host, session) {
+  return `${host}-${session.replace(/[^\w.-]/g, "_")}.json`;
+}
+function isAnswer(c) {
+  if (c.kind !== "question")
+    return false;
+  if (c.how === "answered")
+    return true;
+  return c.how === "update" && !NOT_AN_ANSWER2.test(c.outcome.trim());
+}
+var keyOf2 = (q) => `${q.id}@${q.askedAt ?? ""}`;
+var sameAnswer = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+function questionHistory(previous, s, place, now) {
+  const answered = s.ledger.closed.filter(isAnswer).map((c) => ({
+    id: c.id,
+    ask: c.ask,
+    options: c.item?.options ?? [],
+    askedAt: c.item?.at ?? null,
+    answer: c.outcome,
+    answeredAt: c.at,
+    how: c.how,
+    isAfterReply: c.how === "update" && s.lastActions[c.id]?.action === "type",
+    earlier: c.item?.earlier ?? null,
+    isAnsweredWithEarlier: c.item?.earlier ? sameAnswer(c.outcome, c.item.earlier.answer) : false
+  }));
+  const open = new Set(s.ledger.items.map((i) => keyOf2({ id: i.id, askedAt: i.at })));
+  const byKey = new Map((previous?.questions ?? []).map((q) => [keyOf2(q), q]));
+  for (const q of answered)
+    byKey.set(keyOf2(q), q);
+  const questions = [...byKey.values()].filter((q) => !open.has(keyOf2(q)) && now - q.answeredAt <= HISTORY_KEEP_MS).sort((a, b) => a.answeredAt - b.answeredAt);
+  return {
+    version: HISTORY_VERSION,
+    host: place.host,
+    session: place.session,
+    repo: place.repo ?? previous?.repo ?? null,
+    created: previous?.created ?? now,
+    savedAt: now,
+    questions
+  };
+}
+function isHistoryChanged(previous, next) {
+  if (!previous)
+    return next.questions.length > 0;
+  const said = (f) => JSON.stringify([f.repo, f.questions]);
+  return said(previous) !== said(next);
+}
+function upgradeHistoryFile(raw) {
+  if (!raw || typeof raw !== "object")
+    return null;
+  const f = raw;
+  if (f.version !== HISTORY_VERSION || !Array.isArray(f.questions) || typeof f.session !== "string")
+    return null;
+  return f;
+}
+function historyDocs(files, now) {
+  return files.flatMap((f) => f.questions.filter((q) => now - q.answeredAt <= HISTORY_KEEP_MS).map((q) => ({
+    key: answerKey(f.host, f.session, q.id),
+    ask: q.ask,
+    answer: q.answer,
+    at: q.answeredAt,
+    repo: f.repo
+  })));
+}
+function answerKey(host, session, id) {
+  return `${host}:${session}:${id}`;
+}
+function historyStart(files, now) {
+  return files.reduce((start, f) => Math.min(start, f.created), now);
+}
+function isEarlierShown(start, now) {
+  return now - start >= BASELINE_MS;
+}
+function stateFolder(env) {
+  const state = env.XDG_STATE_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.local/state` : "");
+  return state ? state.replace(/\/+$/, "") : null;
+}
+function historyFolder(env) {
+  const state = stateFolder(env);
+  return state === null ? null : `${state}/inbox/questions`;
+}
+
+// ../hooks/publish-home.ts
+var SHARED_HOSTS = ["claude-code", "codex", "omp"];
+function sessionKey(home, sessionId) {
+  sessionFile(sessionId);
+  if (typeof home === "string")
+    return sessionId;
+  if (!SHARED_HOSTS.includes(home.host))
+    throw new Error(`Not a host: ${home.host}`);
+  return `${home.host}-${sessionId}`;
+}
+var folderOf = (home) => typeof home === "string" ? home : home.shared;
+function publishedSessionsFolder(home) {
+  return `${folderOf(home)}/inbox/sessions`;
+}
+function publishedSessionPath(home, sessionId) {
+  return `${publishedSessionsFolder(home)}/${sessionKey(home, sessionId)}.json`;
+}
+function pressFolder(home, sessionId) {
+  return `${folderOf(home)}/inbox/presses/${sessionKey(home, sessionId)}`;
+}
+
+// ../hooks/all-sessions.ts
+var ENDED_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+function sharedHome(env) {
+  const folder = stateFolder(env);
+  return folder?.startsWith("/") ? folder : null;
+}
+var isRunning = (envelope, isAlive) => envelope.pid !== undefined && isAlive(envelope.pid);
+var isSameSession = (a, b) => b !== null && a.host === b.host && a.sessionId === b.sessionId;
+var sharedHomeOf = (home, host) => ({ shared: home, host });
+function sharedEnvelope(text, ref) {
+  try {
+    const e = JSON.parse(text);
+    if (!isRecord(e) || e.format !== HERDR_FORMAT || e.sessionId !== ref.sessionId || e.host !== ref.host)
+      return null;
+    if (typeof e.agent !== "string")
+      return null;
+    if (typeof e.writtenAt !== "number" || !Number.isFinite(e.writtenAt) || !isRecord(e.session))
+      return null;
+    const { pid, ...rest } = e;
+    const session = upgradeSession(e.session);
+    return { ...rest, ...Number.isSafeInteger(pid) && pid > 0 && { pid }, session };
+  } catch {
+    return null;
+  }
+}
+function sharedFileSession(name) {
+  const host = SHARED_HOSTS.find((h) => name.startsWith(`${h}-`));
+  const rest = host && name.slice(host.length + 1);
+  return host && rest && isSessionFile(rest) ? { host, sessionId: rest.slice(0, -".json".length) } : null;
+}
+var isSharedFile = (name) => sharedFileSession(name) !== null;
+function envelopeIn(read, name) {
+  const ref = sharedFileSession(name);
+  return (ref && read.find((e) => isSameSession(e, ref))) ?? null;
+}
+async function sharedFiles(files, home) {
+  const folder = publishedSessionsFolder(home);
+  const names = await files.list(folder).catch(() => []);
+  const read = await Promise.all(names.map(async (name) => {
+    const ref = sharedFileSession(name);
+    const legacy = isSessionFile(name) ? name.slice(0, -".json".length) : null;
+    if (!ref && legacy === null)
+      return null;
+    const text = await files.read(`${folder}/${name}`).catch(() => null);
+    if (text === null)
+      return null;
+    const envelope = ref && sharedEnvelope(text, ref) || legacy !== null && SHARED_HOSTS.map((host) => sharedEnvelope(text, { host, sessionId: legacy })).find(Boolean);
+    if (!envelope)
+      return null;
+    const isLegacy = !ref || envelope.sessionId !== ref.sessionId || envelope.host !== ref.host;
+    const at = isLegacy ? home : sharedHomeOf(home, envelope.host);
+    return {
+      envelope,
+      path: `${folder}/${name}`,
+      presses: pressFolder(at, envelope.sessionId),
+      legacy: isLegacy
+    };
+  }));
+  return read.filter((f) => f !== null);
+}
+async function sharedSessions(files, home) {
+  return (await sharedFiles(files, home)).flatMap((f) => f.legacy ? [] : [f.envelope]);
+}
+async function pressTime(files, path) {
+  const read = await files.read(path).then(pressFile, () => null);
+  return read?.ok ? fileTime(read.file) : files.modifiedAt(path);
+}
+async function sweepShared(files, home, isAlive, now) {
+  const isOld = (time) => time !== null && now - time > ENDED_KEPT_MS;
+  const ended = (await sharedFiles(files, home)).filter((f) => !isRunning(f.envelope, isAlive) && isOld(f.envelope.writtenAt));
+  const removed = [];
+  for (const { envelope, path, presses } of ended) {
+    const again = await files.read(path).then((text) => sharedEnvelope(text, envelope), () => null);
+    if (!again || isRunning(again, isAlive) || again.writtenAt !== envelope.writtenAt)
+      continue;
+    await files.remove(path);
+    removed.push(path.slice(path.lastIndexOf("/") + 1, -".json".length));
+    for (const name of await files.list(presses).catch(() => [])) {
+      if (isOld(await pressTime(files, `${presses}/${name}`)))
+        await files.remove(`${presses}/${name}`);
+    }
+    await files.removeEmptyFolder(presses);
+  }
+  return removed;
+}
+async function sendPress(files, home, ref, file) {
+  const path = `${pressFolder(sharedHomeOf(home, ref.host), ref.sessionId)}/${file.id}.json`;
+  const temporary = `${path}.tmp`;
+  try {
+    await files.write(temporary, JSON.stringify(file));
+    await files.move(temporary, path);
+  } catch (err) {
+    await files.remove(temporary).catch(() => {
+      return;
+    });
+    throw err;
+  }
+}
+
 // ../hooks/others-presses.ts
 var OTHERS_PRESS_WAIT_MS = 60000;
 var SENDING_TEXT = "Sending\u2026";
@@ -8236,6 +8527,7 @@ function pressOthers(pending, target, action, now, pressId) {
     return null;
   const press = {
     pressId,
+    host: target.host,
     sessionId: target.sessionId,
     rowId: target.id,
     itemId: target.itemId,
@@ -8255,7 +8547,7 @@ function settleOthers(pending, envelopes, now) {
   return pending.flatMap((p) => {
     if (p.outcome)
       return now - p.outcome.at > SETTLED_MS ? [] : [p];
-    const e = envelopes.find((x) => x.sessionId === p.sessionId);
+    const e = envelopes.find((x) => isSameSession(x, p));
     if (!e)
       return [];
     const last = e.lastPress;
@@ -8266,6 +8558,9 @@ function settleOthers(pending, envelopes, now) {
     return [p];
   });
 }
+function failOthers(pending, pressId, why, now) {
+  return pending.map((p) => p.pressId === pressId ? { ...p, outcome: { is: "failed", why, at: now } } : p);
+}
 var done = (p) => doneLabel({ action: p.action, text: p.label });
 function othersFeedback(p, own, now) {
   const { outcome } = p;
@@ -8274,6 +8569,8 @@ function othersFeedback(p, own, now) {
       return { is: "queued", label: `${done(p)} once that session opens again`, at: p.at };
     return now - p.at < OTHERS_PRESS_WAIT_MS ? { is: "sending", label: SENDING_TEXT, at: p.at } : { is: "unconfirmed", label: NOT_DELIVERED_TEXT, at: p.at };
   }
+  if (outcome.is === "failed")
+    return { is: "notSent", reason: outcome.why, retry: null };
   if (outcome.is === "stale")
     return { is: "note", note: "stale", at: outcome.at };
   if (outcome.is === "passed")
@@ -10912,93 +11209,6 @@ async function runSends(host, effects, rowId, rows, at) {
 import { mkdir, readdir, readFile, rename, stat as stat2, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 
-// ../hooks/question-history.ts
-var HISTORY_VERSION = 1;
-var DAY_MS3 = 24 * 60 * 60000;
-var HISTORY_KEEP_MS = 180 * DAY_MS3;
-var BASELINE_MS = 7 * DAY_MS3;
-var NOT_AN_ANSWER2 = new RegExp(`^(?:done:|fix sent for |(?:closed by \\w+: )?(?:${OVERTAKEN_OUTCOMES}))`, "i");
-function historyFileName(host, session) {
-  return `${host}-${session.replace(/[^\w.-]/g, "_")}.json`;
-}
-function isAnswer(c) {
-  if (c.kind !== "question")
-    return false;
-  if (c.how === "answered")
-    return true;
-  return c.how === "update" && !NOT_AN_ANSWER2.test(c.outcome.trim());
-}
-var keyOf2 = (q) => `${q.id}@${q.askedAt ?? ""}`;
-var sameAnswer = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-function questionHistory(previous, s, place, now) {
-  const answered = s.ledger.closed.filter(isAnswer).map((c) => ({
-    id: c.id,
-    ask: c.ask,
-    options: c.item?.options ?? [],
-    askedAt: c.item?.at ?? null,
-    answer: c.outcome,
-    answeredAt: c.at,
-    how: c.how,
-    isAfterReply: c.how === "update" && s.lastActions[c.id]?.action === "type",
-    earlier: c.item?.earlier ?? null,
-    isAnsweredWithEarlier: c.item?.earlier ? sameAnswer(c.outcome, c.item.earlier.answer) : false
-  }));
-  const open = new Set(s.ledger.items.map((i) => keyOf2({ id: i.id, askedAt: i.at })));
-  const byKey = new Map((previous?.questions ?? []).map((q) => [keyOf2(q), q]));
-  for (const q of answered)
-    byKey.set(keyOf2(q), q);
-  const questions = [...byKey.values()].filter((q) => !open.has(keyOf2(q)) && now - q.answeredAt <= HISTORY_KEEP_MS).sort((a, b) => a.answeredAt - b.answeredAt);
-  return {
-    version: HISTORY_VERSION,
-    host: place.host,
-    session: place.session,
-    repo: place.repo ?? previous?.repo ?? null,
-    created: previous?.created ?? now,
-    savedAt: now,
-    questions
-  };
-}
-function isHistoryChanged(previous, next) {
-  if (!previous)
-    return next.questions.length > 0;
-  const said = (f) => JSON.stringify([f.repo, f.questions]);
-  return said(previous) !== said(next);
-}
-function upgradeHistoryFile(raw) {
-  if (!raw || typeof raw !== "object")
-    return null;
-  const f = raw;
-  if (f.version !== HISTORY_VERSION || !Array.isArray(f.questions) || typeof f.session !== "string")
-    return null;
-  return f;
-}
-function historyDocs(files, now) {
-  return files.flatMap((f) => f.questions.filter((q) => now - q.answeredAt <= HISTORY_KEEP_MS).map((q) => ({
-    key: answerKey(f.host, f.session, q.id),
-    ask: q.ask,
-    answer: q.answer,
-    at: q.answeredAt,
-    repo: f.repo
-  })));
-}
-function answerKey(host, session, id) {
-  return `${host}:${session}:${id}`;
-}
-function historyStart(files, now) {
-  return files.reduce((start, f) => Math.min(start, f.created), now);
-}
-function isEarlierShown(start, now) {
-  return now - start >= BASELINE_MS;
-}
-function stateFolder(env) {
-  const state = env.XDG_STATE_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.local/state` : "");
-  return state ? state.replace(/\/+$/, "") : null;
-}
-function historyFolder(env) {
-  const state = stateFolder(env);
-  return state === null ? null : `${state}/inbox/questions`;
-}
-
 // ../hooks/history-store.ts
 var caches = new Map;
 var repos = new Map;
@@ -12412,177 +12622,6 @@ function demoSource(deps) {
   };
 }
 
-// ../hooks/herdr-press-file.ts
-var isLookFile = (file) => ("look" in file);
-var isPressFile = (file) => ("press" in file);
-var fileTime = (file) => isLookFile(file) ? file.look.endedAt : isPressFile(file) ? file.pressedAt : file.collapse.at;
-var PRESS_TARGETS = {
-  answer: "id",
-  type: "id",
-  explain: "id",
-  compare: "id",
-  done: "id",
-  dismiss: "id",
-  address: "id",
-  issue: "id",
-  discuss: "id",
-  undo: "id",
-  discard: "id",
-  step: "id",
-  "remove-goal": "id",
-  "restore-goal": "id",
-  "take-goal": "id",
-  "thread-address": "ref",
-  "thread-draft": "ref",
-  "thread-discuss": "ref",
-  "thread-open": "ref",
-  "pr-conflicts": "ref",
-  "pr-address-all": "ref",
-  "pr-merge": "ref",
-  "pr-open": "ref",
-  "pr-dismiss": "ref",
-  "pr-undo": "ref",
-  "check-fix": "ref",
-  "check-rerun": "ref",
-  log: "ref",
-  "pr-rank-again": null,
-  "pr-refresh": null,
-  "pr-clear-finished": null
-};
-var isRecord = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
-var isTimes = (x) => isRecord(x) && Object.values(x).every((at) => typeof at === "number");
-function pressProblem(press) {
-  if (!isRecord(press) || typeof press.action !== "string")
-    return "press has no action";
-  if (!Object.hasOwn(PRESS_TARGETS, press.action))
-    return `unknown action ${press.action}`;
-  const target = PRESS_TARGETS[press.action];
-  return target === null || typeof press[target] === "string" ? null : `${press.action} has no ${target}`;
-}
-function holdsProblem(holds) {
-  if (!isRecord(holds))
-    return "no holds";
-  if (!isTimes(holds.replies) || !isTimes(holds.discarded))
-    return "holds without replies or discarded times";
-  return holds.shownSince === null || typeof holds.shownSince === "number" ? null : "holds without shownSince";
-}
-function resultProblem(result) {
-  if (result === undefined)
-    return null;
-  return isRecord(result) && (result.error === null || typeof result.error === "string") ? null : "result without error";
-}
-var isTime = (x) => typeof x === "number" && Number.isFinite(x);
-function lookProblem(look) {
-  if (!isRecord(look) || !isTime(look.startedAt) || !isTime(look.endedAt))
-    return "look without its times";
-  if (look.endedAt < look.startedAt)
-    return "look ends before it starts";
-  if (!isTime(look.drawnWrittenAt))
-    return "look without when its Status was written";
-  return isTimes(look.shown) ? null : "look without shown rows";
-}
-function pressFile(text) {
-  let file;
-  try {
-    file = JSON.parse(text);
-  } catch {
-    return { ok: false, reason: "not JSON" };
-  }
-  if (!isRecord(file))
-    return { ok: false, reason: "not an object" };
-  if (file.format !== HERDR_FORMAT)
-    return { ok: false, reason: `unknown format ${String(file.format)}` };
-  if (typeof file.id !== "string" || file.id === "")
-    return { ok: false, reason: "no id" };
-  if ("look" in file) {
-    const reason = lookProblem(file.look);
-    return reason ? { ok: false, reason } : { ok: true, file };
-  }
-  if ("collapse" in file) {
-    const c = file.collapse;
-    const isCollapse = isRecord(c) && typeof c.row === "string" && typeof c.isCollapsed === "boolean" && isTime(c.at);
-    return isCollapse ? { ok: true, file } : { ok: false, reason: "collapse without row or time" };
-  }
-  if (typeof file.pressedAt !== "number" || !Number.isFinite(file.pressedAt))
-    return { ok: false, reason: "no pressedAt" };
-  const reason = pressProblem(file.press) ?? holdsProblem(file.holds) ?? resultProblem(file.result);
-  if (reason)
-    return { ok: false, reason };
-  const read = file;
-  return { ok: true, file: { ...read, holds: { ...read.holds, listInput: listInputOf(read.holds.listInput) } } };
-}
-
-// ../hooks/all-sessions.ts
-var ENDED_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
-function sharedHome(env) {
-  const folder = stateFolder(env);
-  return folder?.startsWith("/") ? folder : null;
-}
-var isRunning = (envelope, isAlive) => envelope.pid !== undefined && isAlive(envelope.pid);
-var HOSTS = ["claude-code", "codex", "omp"];
-function sharedEnvelope(text, sessionId) {
-  try {
-    const e = JSON.parse(text);
-    if (!isRecord(e) || e.format !== HERDR_FORMAT || e.sessionId !== sessionId)
-      return null;
-    if (!HOSTS.includes(e.host) || typeof e.agent !== "string")
-      return null;
-    if (typeof e.writtenAt !== "number" || !Number.isFinite(e.writtenAt) || !isRecord(e.session))
-      return null;
-    const { pid, ...rest } = e;
-    const session = upgradeSession(e.session);
-    return { ...rest, ...Number.isSafeInteger(pid) && pid > 0 && { pid }, session };
-  } catch {
-    return null;
-  }
-}
-async function sharedSessions(files, home) {
-  const folder = publishedSessionsFolder(home);
-  const names = (await files.list(folder).catch(() => [])).filter(isSessionFile);
-  const read = await Promise.all(names.map(async (name) => {
-    const text = await files.read(`${folder}/${name}`).catch(() => null);
-    return text === null ? null : sharedEnvelope(text, name.slice(0, -".json".length));
-  }));
-  return read.filter((e) => e !== null);
-}
-async function pressTime(files, path) {
-  const read = await files.read(path).then(pressFile, () => null);
-  return read?.ok ? fileTime(read.file) : files.modifiedAt(path);
-}
-async function sweepShared(files, home, isAlive, now) {
-  const isOld = (time) => time !== null && now - time > ENDED_KEPT_MS;
-  const ended = (await sharedSessions(files, home)).filter((e) => !isRunning(e, isAlive) && isOld(e.writtenAt));
-  const removed = [];
-  for (const { sessionId, writtenAt } of ended) {
-    const path = publishedSessionPath(home, sessionId);
-    const again = await files.read(path).then((text) => sharedEnvelope(text, sessionId), () => null);
-    if (!again || isRunning(again, isAlive) || again.writtenAt !== writtenAt)
-      continue;
-    await files.remove(path);
-    removed.push(sessionId);
-    const folder = pressFolder(home, sessionId);
-    for (const name of await files.list(folder).catch(() => [])) {
-      if (isOld(await pressTime(files, `${folder}/${name}`)))
-        await files.remove(`${folder}/${name}`);
-    }
-    await files.removeEmptyFolder(folder);
-  }
-  return removed;
-}
-async function sendPress(files, home, sessionId, file) {
-  const path = `${pressFolder(home, sessionId)}/${file.id}.json`;
-  const temporary = `${path}.tmp`;
-  try {
-    await files.write(temporary, JSON.stringify(file));
-    await files.move(temporary, path);
-  } catch (err) {
-    await files.remove(temporary).catch(() => {
-      return;
-    });
-    throw err;
-  }
-}
-
 // ../hooks/all-sessions-view.ts
 var oneLine = (text) => text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
 function placeParts(e) {
@@ -12599,14 +12638,14 @@ function placeLabel(e) {
   const parts = placeParts(e);
   return parts.length > 0 ? parts.join(" \xB7 ") : sessionLabel(e);
 }
-function otherSessions(envelopes, thisId, isAlive, now, settleWindowMs) {
-  return envelopes.filter((e) => e.sessionId !== thisId && isRunning(e, isAlive)).toSorted((a, b) => b.writtenAt - a.writtenAt).flatMap((e) => {
+function otherSessions(envelopes, thisSession, isAlive, now, settleWindowMs) {
+  return envelopes.filter((e) => !isSameSession(e, thisSession) && isRunning(e, isAlive)).toSorted((a, b) => b.writtenAt - a.writtenAt).flatMap((e) => {
     const { needsYou, findings } = sessionView(e.session, now, settleWindowMs);
     const questions = e.session.ledger.items.filter((i) => i.kind === "question");
     const rows = [...needsYou.tasks, ...findings.rows].filter((r) => r.state.is !== "settled");
     if (questions.length === 0 && rows.length === 0)
       return [];
-    return [{ id: e.sessionId, host: e.host, label: sessionLabel(e), place: placeLabel(e), questions, rows }];
+    return [{ host: e.host, sessionId: e.sessionId, label: sessionLabel(e), place: placeLabel(e), questions, rows }];
   });
 }
 var openCount = (groups) => groups.reduce((n, g) => n + g.questions.length + g.rows.length, 0);
@@ -12660,14 +12699,14 @@ var rowAsk = (id, row, label) => ({
     ...rowActions(row).map((a) => ({ label: a.label }))
   ]
 });
-var otherQuestionId = (session, id) => `o:${session}:q:${id}`;
-var otherRowId = (session, id) => `o:${session}:r:${id}`;
+var otherQuestionId = (g, id) => `o:${g.host}:${g.sessionId}:q:${id}`;
+var otherRowId = (g, id) => `o:${g.host}:${g.sessionId}:r:${id}`;
 function askOf({ questions, rows, others }) {
   return [
     ...questions.map((q) => questionAsk(`q:${q.id}`, q)),
     ...rows.map((row) => rowAsk(`r:${row.id}`, row)),
     ...others.flatMap((g) => [
-      ...g.questions.map((i) => questionAsk(otherQuestionId(g.id, i.id), {
+      ...g.questions.map((i) => questionAsk(otherQuestionId(g, i.id), {
         ask: i.ask,
         options: i.options,
         rec: i.rec,
@@ -12675,15 +12714,15 @@ function askOf({ questions, rows, others }) {
         context: i.context,
         descriptions: i.optionDescriptions
       }, g.label)),
-      ...g.rows.map((row) => rowAsk(otherRowId(g.id, row.id), row, g.label))
+      ...g.rows.map((row) => rowAsk(otherRowId(g, row.id), row, g.label))
     ])
   ];
 }
 function otherPresses(others, a, typed) {
   const option = a.selectedOptions[0];
   for (const g of others) {
-    const to = (press) => ({ session: g.id, place: g.place, press });
-    const q = g.questions.find((x) => otherQuestionId(g.id, x.id) === a.id);
+    const to = (press) => ({ session: { host: g.host, sessionId: g.sessionId }, place: g.place, press });
+    const q = g.questions.find((x) => otherQuestionId(g, x.id) === a.id);
     if (q) {
       if (a.customInput?.trim())
         return [to({ action: "type", id: q.id, text: typed })];
@@ -12692,7 +12731,7 @@ function otherPresses(others, a, typed) {
       const note = a.note?.trim() ? [to({ action: "type", id: q.id, text: a.note })] : [];
       return [to({ action: "answer", id: q.id, option }), ...note];
     }
-    const row = g.rows.find((x) => otherRowId(g.id, x.id) === a.id);
+    const row = g.rows.find((x) => otherRowId(g, x.id) === a.id);
     if (row) {
       const action = rowActions(row).find((x) => x.label === option);
       return [
@@ -13223,15 +13262,16 @@ class DecisionSession {
   async send(sent) {
     const said = new Map;
     for (const { session, place, press } of sent) {
-      if (said.get(session)?.isFailed)
+      const key = `${session.host}:${session.sessionId}`;
+      if (said.get(key)?.isFailed)
         continue;
       try {
         await this.host.shared.send(session, press);
-        if (!said.has(session))
-          said.set(session, { text: `Sent to ${place}`, isFailed: false });
+        if (!said.has(key))
+          said.set(key, { text: `Sent to ${place}`, isFailed: false });
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
-        said.set(session, { text: `Not sent to ${place}: ${why}`, isFailed: true });
+        said.set(key, { text: `Not sent to ${place}: ${why}`, isFailed: true });
       }
     }
     return [...said.values()].map((s) => s.text);
@@ -14754,7 +14794,7 @@ function ompPresses(target, shared, apply, log) {
     });
   if (shared)
     places.push({
-      home: shared.home,
+      home: sharedHomeOf(shared.home, "omp"),
       owner: { host: "omp", pid: shared.pid },
       makeFolder: (folder) => privateFolder(shared.home, folder)
     });
@@ -14889,6 +14929,7 @@ import { randomBytes } from "crypto";
 // ../hooks/others-tab.ts
 var ENDED_TITLE = "Ended sessions";
 var ENDED_HINT = "No agent runs these now, so only Dismiss is sent. Open session to answer there.";
+var othersGroupId = (s) => `${s.host}:${s.sessionId}`;
 var TYPE_ORDER = ["question", "task", "finding"];
 function withKept(rows, kept) {
   const out = [...rows];
@@ -14903,10 +14944,12 @@ function groupOf(e, input) {
   const running = isRunning(e, input.isAlive);
   const view = sessionView(e.session, now, input.settleWindowMs);
   const own = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows].filter((r) => r.state.is !== "settled");
-  const presses = input.presses.filter((p) => p.sessionId === e.sessionId).toSorted((a, b) => a.at - b.at);
+  const presses = input.presses.filter((p) => isSameSession(p, e)).toSorted((a, b) => a.at - b.at);
+  const groupId = othersGroupId(e);
   const openSession = running ? null : openSessionEffect(e);
   const othersRow = (id, itemId, row) => ({
     id,
+    host: e.host,
     sessionId: e.sessionId,
     itemId,
     isRunning: running,
@@ -14914,7 +14957,7 @@ function groupOf(e, input) {
     openSession
   });
   const rows = own.map((r) => {
-    const o = othersRow(`${e.sessionId}/${r.id}`, r.id, r);
+    const o = othersRow(`${groupId}/${r.id}`, r.id, r);
     const onRow = presses.filter((p) => p.rowId === o.id);
     const last = onRow.at(-1);
     const actions = (running ? r.actions : r.actions.filter((a) => a.press.action === "dismiss")).map((a) => ({
@@ -14933,13 +14976,21 @@ function groupOf(e, input) {
   if (all.length === 0)
     return null;
   const at = Math.max(0, ...own.map((r) => r.at ?? 0)) || e.writtenAt;
-  const group = { id: e.sessionId, host: e.host, label: sessionLabel(e), place: placeLabel(e), isRunning: running, at };
+  const group = {
+    id: groupId,
+    host: e.host,
+    sessionId: e.sessionId,
+    label: sessionLabel(e),
+    place: placeLabel(e),
+    isRunning: running,
+    at
+  };
   return { group: { ...group, rows: all }, open: own.length };
 }
 function othersTab(input) {
-  const built = input.envelopes.filter((e) => e.sessionId !== input.thisId).flatMap((e) => groupOf(e, input) ?? []);
+  const built = input.envelopes.filter((e) => !isSameSession(e, input.thisSession)).flatMap((e) => groupOf(e, input) ?? []);
   const running = built.filter((b) => b.group.isRunning).toSorted((a, b) => b.group.at - a.group.at);
-  const ended = input.envelopes.filter((e) => built.some((b) => !b.group.isRunning && b.group.id === e.sessionId)).toSorted((a, b) => b.writtenAt - a.writtenAt).map((e) => built.find((b) => b.group.id === e.sessionId).group);
+  const ended = input.envelopes.filter((e) => built.some((b) => !b.group.isRunning && isSameSession(b.group, e))).toSorted((a, b) => b.writtenAt - a.writtenAt).map((e) => built.find((b) => isSameSession(b.group, e)).group);
   return {
     running: running.map((b) => b.group),
     ended: ended.length > 0 ? { title: ENDED_TITLE, hint: ENDED_HINT, count: ended.reduce((n, g) => n + g.rows.length, 0), groups: ended } : null,
@@ -14961,7 +15012,7 @@ function followEnvelopes(home, signal, show) {
   let reading = null;
   let isAgain = false;
   async function readOnce() {
-    const names = (await readdir4(folder).catch(() => [])).filter(isSessionFile);
+    const names = (await readdir4(folder).catch(() => [])).filter(isSharedFile);
     const times = await Promise.all(names.map((n) => stat6(`${folder}/${n}`).then((s) => s.mtimeMs, () => null)));
     for (const name of known.keys())
       if (!names.includes(name))
@@ -14969,7 +15020,7 @@ function followEnvelopes(home, signal, show) {
     const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i]);
     const read = await sharedSessions({ list: async () => changed, read: (path) => readFile4(path, "utf8") }, home);
     for (const name of changed) {
-      const envelope = read.find((e) => `${e.sessionId}.json` === name) ?? null;
+      const envelope = envelopeIn(read, name);
       known.set(name, { changedAt: times[names.indexOf(name)], envelope });
     }
     if (!signal.aborted)
@@ -15019,7 +15070,7 @@ function sharedReview({ shared, now, settleWindowMs }) {
       follow: (id, show, signal) => {
         let shown = "";
         followEnvelopes(home, signal, (envelopes) => {
-          const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs);
+          const others = otherSessions(envelopes, { host: "omp", sessionId: id }, isAlive, now(), settleWindowMs);
           const text = JSON.stringify(others);
           if (text === shown)
             return;
@@ -15027,9 +15078,9 @@ function sharedReview({ shared, now, settleWindowMs }) {
           show(others);
         });
       },
-      send: (sessionId, press) => {
+      send: (session, press) => {
         const { id, pressedAt } = pressStamp(now());
-        return sendPress(files, home, sessionId, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS });
+        return sendPress(files, home, session, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS });
       }
     }
   };
@@ -15046,7 +15097,8 @@ function othersPanel({ shared, now, settleWindowMs }, copy) {
     const at = now();
     pending = settleOthers(pending, envelopes, at);
     opened = Object.fromEntries(Object.entries(opened).filter(([, r]) => r.state === "pending" || at - r.at <= SETTLED_MS));
-    const others = othersTab({ envelopes, thisId, isAlive, now: at, settleWindowMs, presses: pending, opened });
+    const thisSession = { host: "omp", sessionId: thisId };
+    const others = othersTab({ envelopes, thisSession, isAlive, now: at, settleWindowMs, presses: pending, opened });
     const isMoving = pending.some((p) => p.outcome !== null || p.isRunning && at - p.at < OTHERS_PRESS_WAIT_MS) || Object.keys(opened).length > 0;
     return { others, isMoving };
   };
@@ -15060,7 +15112,7 @@ function othersPanel({ shared, now, settleWindowMs }, copy) {
       followEnvelopes(home, signal, (read) => {
         envelopes = read;
         pending = settleOthers(pending, read, now());
-        const text = JSON.stringify(read.map((e) => [e.sessionId, e.writtenAt, isRunning(e, isAlive)]));
+        const text = JSON.stringify(read.map((e) => [e.host, e.sessionId, e.writtenAt, isRunning(e, isAlive)]));
         if (text === shown)
           return;
         shown = text;
@@ -15078,9 +15130,10 @@ function othersPanel({ shared, now, settleWindowMs }, copy) {
       if (!made)
         return Promise.resolve(null);
       pending = made.pending;
-      return sendPress(files, home, row.sessionId, made.file).then(() => null, (err) => {
-        pending = pending.filter((x) => x.pressId !== id);
-        return err instanceof Error ? err.message : String(err);
+      return sendPress(files, home, row, made.file).then(() => null, (err) => {
+        const why = err instanceof Error ? err.message : String(err);
+        pending = failOthers(pending, id, why, now());
+        return why;
       });
     },
     open: (thisId, id, changed) => {
@@ -15406,7 +15459,7 @@ function sessionCalls(context) {
     sharedTail = sharedTail.then(async () => {
       const s = await readState(dir, id);
       const written = { ...source, writtenAt: deps.now(), isFetchingPrs: prFetches.isFetching(id) };
-      await publishedSession(sharedFiles, shared.home, written, s, context.logHerdr);
+      await publishedSession(sharedFiles, sharedHomeOf(shared.home, "omp"), written, s, context.logHerdr);
     }).catch(() => {
       return;
     });

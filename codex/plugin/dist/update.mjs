@@ -1785,10 +1785,7 @@ var CLIENTS = {
         reason: "The engine binds a hotkey by its letter and ignores Shift, so the terminal folds every fold or opens them all with the w key. The desktop pane takes no keys, so it reads an Option-click on a fold: the Claude app reports `alt` on a click, which a VM run showed. The engine types say the pointer event of a Client carries the modifier keys the terminal reported held, and no terminal run has shown an Option-click folding all there."
       },
       "suggested-goal": { kind: "full" },
-      "all-sessions": {
-        kind: "unsupported",
-        reason: "The person asked for omp first. Claude Code publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md."
-      }
+      "all-sessions": { kind: "full" }
     }
   },
   codex: {
@@ -1940,10 +1937,7 @@ var CLIENTS = {
         kind: "different",
         reason: "Clicks only, as for the goal: the Codex Status has no row selection."
       },
-      "all-sessions": {
-        kind: "unsupported",
-        reason: "The person asked for omp first. Codex publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md."
-      }
+      "all-sessions": { kind: "full" }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -6669,16 +6663,6 @@ function herdrEnvelope(source, session, isTrimmed = false) {
     session: shared
   };
 }
-function publishedSessionsFolder(appHome) {
-  return `${appHome}/inbox/sessions`;
-}
-function publishedSessionPath(appHome, sessionId) {
-  return `${publishedSessionsFolder(appHome)}/${sessionFile(sessionId)}`;
-}
-function pressFolder(appHome, sessionId) {
-  sessionFile(sessionId);
-  return `${appHome}/inbox/presses/${sessionId}`;
-}
 
 // ../hooks/herdr-press-file.ts
 var isLookFile = (file) => "look" in file;
@@ -6768,12 +6752,32 @@ function pressFile(text2) {
   return { ok: true, file: { ...read, holds: { ...read.holds, listInput: listInputOf(read.holds.listInput) } } };
 }
 
+// ../hooks/publish-home.ts
+var SHARED_HOSTS = ["claude-code", "codex", "omp"];
+function sessionKey(home, sessionId) {
+  sessionFile(sessionId);
+  if (typeof home === "string") return sessionId;
+  if (!SHARED_HOSTS.includes(home.host)) throw new Error(`Not a host: ${home.host}`);
+  return `${home.host}-${sessionId}`;
+}
+var folderOf = (home) => typeof home === "string" ? home : home.shared;
+function publishedSessionsFolder(home) {
+  return `${folderOf(home)}/inbox/sessions`;
+}
+function publishedSessionPath(home, sessionId) {
+  return `${publishedSessionsFolder(home)}/${sessionKey(home, sessionId)}.json`;
+}
+function pressFolder(home, sessionId) {
+  return `${folderOf(home)}/inbox/presses/${sessionKey(home, sessionId)}`;
+}
+
 // ../hooks/all-sessions.ts
 var ENDED_KEPT_MS = 7 * 24 * 60 * 60 * 1e3;
 function sharedHome(env) {
   const folder = stateFolder(env);
   return folder?.startsWith("/") ? folder : null;
 }
+var sharedHomeOf = (home, host) => ({ shared: home, host });
 
 // ../hooks/press-effects.ts
 function finishedResult(pending, errors, at) {
@@ -7502,7 +7506,7 @@ function sharedOnWrite(env, dir, now, log) {
         ...codexPid !== void 0 && isProcessRunning(codexPid) && { pid: codexPid },
         reopen: { kind: "command", argv: ["codex", "resume", id] }
       };
-      await publishedSession(sharedFiles(home), home, source, s, log);
+      await publishedSession(sharedFiles(home), sharedHomeOf(home, "codex"), source, s, log);
     }).catch(() => void 0);
   };
 }
@@ -9224,7 +9228,7 @@ async function drainSharedOnce(env, dir, id, deps) {
     },
     log
   );
-  await drain(home, id);
+  await drain(sharedHomeOf(home, "codex"), id);
   await wakeAfterSettle(hostFor(id));
 }
 
