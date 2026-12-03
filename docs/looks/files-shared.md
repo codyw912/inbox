@@ -56,6 +56,7 @@ Part of [the look map](../looks.md#files).
 | `hooks/clients.ts` | Shared module. The parity record: how each host supports each feature, and why where it does not. |
 | `hooks/clients-omp.ts` | Shared module. omp's entry in the parity record, split out of `hooks/clients.ts` to keep it under the size limit. |
 | `hooks/client-features.ts` | Shared module. `FeatureId`, every feature the parity record in `hooks/clients.ts` covers. |
+| `hooks/client-names.ts` | Shared module. `CLIENT_NAMES`, each host's name as a look shows it, as beside another session's label in the Others tab. |
 | `hooks/session-host.ts` | Shared module. The `SessionHost` and `UpdateHost` types a host supplies, and the update flows that run on a host's store: `runUpdates`, `askOverConversation` and `reconcileUpdateStatus`. It also holds `exclusiveKeys` and `orderedKeys`, which keep runs of one key apart in a process. |
 | `hooks/host-press.ts` | Shared module. `press` and `startPress`, which run a press on a host's store, and `wakeAfterSettle`, which sends what waited for the settle window: held answers and Fixes, then the Done message. |
 | `hooks/held-sends.ts` | Shared module. `releaseHeldSends`, which sends each answer and Fix whose Undo window has passed, and marks one the host refused Not sent. |

@@ -8276,6 +8276,324 @@ function emptyTab(view, look) {
   return { title, hint, under: null };
 }
 
+// ../hooks/client-names.ts
+var CLIENT_NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  omp: "omp"
+};
+
+// ../hooks/others-presses.ts
+var OTHERS_PRESS_WAIT_MS = 60000;
+var SENDING_TEXT = "Sending\u2026";
+var NOT_DELIVERED_TEXT = "Not delivered yet: that session may be busy";
+function pressOthers(pending, target, action, now, pressId) {
+  const id = actionId(action.press);
+  if (pending.some((p) => p.rowId === target.id && p.action === id && p.outcome === null))
+    return null;
+  const press = {
+    pressId,
+    sessionId: target.sessionId,
+    rowId: target.id,
+    itemId: target.itemId,
+    action: id,
+    label: action.label,
+    kind: action.kind,
+    isRunning: target.isRunning,
+    at: now,
+    row: target.row,
+    outcome: null
+  };
+  const sent = { ...action.press, id: target.itemId };
+  const file = { format: HERDR_FORMAT, id: pressId, pressedAt: now, press: sent, holds: NO_HOLDS };
+  return { file, pending: [...pending, press] };
+}
+function settleOthers(pending, envelopes, now) {
+  return pending.flatMap((p) => {
+    if (p.outcome)
+      return now - p.outcome.at > SETTLED_MS ? [] : [p];
+    const e = envelopes.find((x) => x.sessionId === p.sessionId);
+    if (!e)
+      return [];
+    const last = e.lastPress;
+    if (last?.id === p.pressId)
+      return [{ ...p, outcome: { is: last.outcome, at: now } }];
+    if (last && last.id > p.pressId)
+      return [{ ...p, outcome: { is: "passed", at: now } }];
+    return [p];
+  });
+}
+var done = (p) => doneLabel({ action: p.action, text: p.label });
+function othersFeedback(p, own, now) {
+  const { outcome } = p;
+  if (!outcome) {
+    if (!p.isRunning)
+      return { is: "queued", label: `${done(p)} once that session opens again`, at: p.at };
+    return now - p.at < OTHERS_PRESS_WAIT_MS ? { is: "sending", label: SENDING_TEXT, at: p.at } : { is: "unconfirmed", label: NOT_DELIVERED_TEXT, at: p.at };
+  }
+  if (outcome.is === "stale")
+    return { is: "note", note: "stale", at: outcome.at };
+  if (outcome.is === "passed")
+    return { is: "unconfirmed", label: `Not confirmed: ${p.label}`, at: outcome.at };
+  return own ?? { is: "done", label: done(p), at: outcome.at };
+}
+var OPEN_SESSION = { label: "Open session", hotkey: "o" };
+var shellWord = (word) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+function openSessionEffect(e) {
+  const { reopen } = e;
+  if (!reopen)
+    return null;
+  if (reopen.kind === "omp-session")
+    return { is: "switch", file: reopen.file };
+  const command = reopen.argv.map(shellWord).join(" ");
+  return { is: "copy", text: e.projectFolder ? `cd ${shellWord(e.projectFolder)} && ${command}` : command };
+}
+function openSessionResult(effect, at, error) {
+  const part = effect.is === "switch" ? { kind: "open", name: "the session", isCommand: false } : { kind: "copy", name: "the command that opens it", isCommand: true };
+  const state = error === undefined ? "pending" : error === null ? "done" : "failed";
+  return { state, parts: [{ ...part, error: error ?? null }], at };
+}
+
+// src/panel-lines.ts
+var AGENT = "omp";
+var INDENT = 7;
+var UNLED_INDENT = INDENT - 3;
+var STOP_ID = "stop";
+var HERDR_ASK_ID = "herdr-ask";
+var blankLine = (id) => ({
+  id,
+  depth: 0,
+  lead: { text: "", tone: null },
+  mark: null,
+  title: "",
+  titleTone: null,
+  isDim: false,
+  status: null,
+  age: null,
+  detail: null,
+  file: null,
+  feedback: null,
+  settled: null,
+  buttons: [],
+  row: null,
+  fold: null,
+  earlierOf: null,
+  body: null,
+  isStatic: false,
+  isWaiting: true,
+  isDetailShown: false,
+  isFolded: false,
+  isTabButtons: false
+});
+function feedbackTone(f) {
+  if (isFailure(f))
+    return "error";
+  if (f.is === "done" || f.is === "local" && f.result.state === "done" || f.is === "closed")
+    return "done";
+  return null;
+}
+function rowButtons(row, isAllShown) {
+  const { keys, more } = rowKeyPlan(row, isAllShown);
+  const recommended = row.item?.rec;
+  return [...keys, ...more].flatMap((k) => {
+    if (k.slot === "allOptions")
+      return [
+        {
+          label: k.label,
+          key: null,
+          press: { action: "all-options", id: row.id },
+          isRecommended: false,
+          isFollowUp: false,
+          isQuiet: true
+        }
+      ];
+    if (k.slot === "retry")
+      return [{ label: k.label, key: null, press: k.press, isRecommended: false, isFollowUp: false }];
+    const { press } = k.action;
+    const key = k.hotkey ?? null;
+    return [
+      {
+        label: k.action.label,
+        key,
+        press,
+        isRecommended: k.slot === "choice" && press.action === "answer" && press.option === recommended,
+        isFollowUp: k.slot === "action" && k.action.isFollowUp,
+        isOut: k.action.isOut
+      }
+    ];
+  });
+}
+function prButtons(actions) {
+  return actions.map((a) => ({
+    label: a.label,
+    key: a.hotkey ?? null,
+    press: a.press,
+    isRecommended: false,
+    isFollowUp: a.isFollowUp === true,
+    isOut: a.isOut
+  }));
+}
+function lineOfRow(row, isAllShown) {
+  const feedbackLabel = rowFeedbackText(row, AGENT);
+  const f = row.feedback;
+  const state = row.state;
+  const undo = row.actions.find((a) => a.press.action === "undo");
+  return {
+    ...blankLine(row.id),
+    lead: row.type === "finding" ? null : row.state.is === "open" ? { text: ASK_MARK.text, tone: ASK_MARK.tone ?? null } : { text: "", tone: null },
+    mark: rowResultMark(row),
+    title: rowTitle(row, AGENT),
+    isDim: state.is === "settled",
+    age: f?.is === "done" ? f.at : row.at,
+    detail: row.detail,
+    file: row.fileName,
+    feedback: feedbackLabel && f ? { text: feedbackLabel, tone: feedbackTone(f), source: f } : null,
+    settled: state.is === "settled" ? {
+      label: settledLabel(state.label, state.delivery, state.reply),
+      tone: settledTone(state),
+      tint: closedTitleTone(state) === "muted" ? null : closedTitleTone(state),
+      undo: undo ? undo.press : null,
+      at: state.at
+    } : null,
+    buttons: state.is === "settled" ? [] : rowButtons(row, isAllShown),
+    row,
+    isWaiting: isWaitingRow(row),
+    isFolded: state.is === "handedOff"
+  };
+}
+var settledIn = (g) => new Set(g.rows.filter((r) => r.state.is === "settled").map((r) => r.id));
+var isGroupEmpty = (g) => g.rows.length === 0 && closedTotal(g.closed, settledIn(g)) === 0;
+var closedId = (id) => `closed ${id}`;
+var foldId = (kind) => `fold ${kind}`;
+function closedLines(d) {
+  const action = closedLineAction(d);
+  const buttons = action ? [{ label: action.label, key: null, press: action.press, isRecommended: false, isFollowUp: false }] : [];
+  return {
+    ...blankLine(closedId(d.id)),
+    depth: 1,
+    lead: null,
+    mark: d.mark,
+    title: d.title,
+    isDim: true,
+    age: d.at,
+    feedback: { text: settledLabel(d.outcomeLabel, d.delivery), tone: null, source: null },
+    buttons,
+    isStatic: buttons.length === 0,
+    isWaiting: false
+  };
+}
+function groupEntries(g, { unfolded, closedAll, optionsShown }) {
+  const settled = settledIn(g);
+  const total = closedTotal(g.closed, settled);
+  const out = [
+    { kind: "heading", text: g.title, count: waitingCount(g.rows), ...g.mark ? { mark: g.mark } : {} }
+  ];
+  out.push(...g.rows.map((row) => ({ kind: "row", line: lineOfRow(row, optionsShown.includes(row.id)) })));
+  if (g.rows.length === 0)
+    out.push({ kind: "note", text: groupEmptyText(g.title), indent: 3 });
+  if (total === 0)
+    return out;
+  const isUnfolded = unfolded.includes(g.kind);
+  out.push({
+    kind: "row",
+    line: {
+      ...blankLine(foldId(g.kind)),
+      lead: g.mark ? null : { text: "", tone: null },
+      title: `${foldLabel(total)} ${foldGlyph(isUnfolded)}`,
+      isDim: true,
+      fold: g.kind,
+      isWaiting: false
+    }
+  });
+  if (!isUnfolded)
+    return out;
+  const shown = closedShown(g.closed, settled, closedAll.includes(g.kind));
+  out.push(...shown.map((d) => ({ kind: "row", line: closedLines(d) })));
+  const earlier = earlierLabel(total, shown.length);
+  if (earlier)
+    out.push({
+      kind: "row",
+      line: {
+        ...blankLine(`earlier ${g.kind}`),
+        depth: 1,
+        title: earlier,
+        isDim: true,
+        earlierOf: g.kind,
+        isWaiting: false
+      }
+    });
+  return out;
+}
+function pressFeedback(screen, id, now, isMarkDone = false) {
+  const f = feedbackOf(id, screen.view.lastActions[id], undefined, screen.view.turns, now);
+  return f ? { text: markedFeedbackText(f, isMarkDone, AGENT), tone: feedbackTone(f), source: f } : null;
+}
+var doneAt = (f) => f?.source?.is === "done" ? f.source.at : null;
+var linesOf = (entries) => entries.flatMap((e) => e.kind === "row" ? [e.line] : []);
+var waitsOf = (lines) => lines.map((l) => ({ id: l.id, isWaiting: isSelectable(l) && l.isWaiting, isCollapsed: l.isCollapsed === true }));
+var isSelectable = (line) => line.settled === null && !line.isStatic;
+function emptyEntries(empty, under = []) {
+  return [
+    { kind: "note", text: empty.title, isStrong: true },
+    ...empty.hint ? [{ kind: "note", text: empty.hint, isWhole: true }] : [],
+    ...under
+  ];
+}
+var isShut = (line, ui) => line.isFolded && ui.opened !== line.id;
+
+// src/panel-others.ts
+var isListedTab2 = (tab) => isRowTab(tab) || tab === "others";
+function groupEntries2(g, ui) {
+  const rows = g.rows.map((r) => {
+    const actions = r.row.actions.map((a) => ({ ...a, press: { ...a.press, id: r.id } }));
+    const line = lineOfRow({ ...r.row, actions }, ui.optionsShown.includes(r.id));
+    const f = r.row.feedback;
+    const open = r.openSession && line.settled === null ? [
+      {
+        label: OPEN_SESSION.label,
+        key: OPEN_SESSION.hotkey,
+        press: { action: "open-session", id: r.id },
+        isRecommended: false,
+        isFollowUp: false,
+        isOut: f?.is === "local" && f.result.state === "pending"
+      }
+    ] : [];
+    return { kind: "row", line: { ...line, buttons: [...line.buttons, ...open] } };
+  });
+  const count = waitingCount(g.rows.map((r) => r.row));
+  return [{ kind: "heading", text: g.label, count, aside: CLIENT_NAMES[g.host] }, ...rows];
+}
+function othersEntries(screen, ui) {
+  const { others } = screen;
+  if (!others)
+    return [];
+  const { running, ended } = others;
+  const empty = emptyTab(screen.view, { tab: "others", drawn: running.length + (ended ? 1 : 0) });
+  if (empty)
+    return emptyEntries(empty);
+  const out = running.flatMap((g) => groupEntries2(g, ui));
+  if (!ended)
+    return out;
+  const fold = {
+    kind: "row",
+    line: {
+      ...blankLine("others ended"),
+      title: `${ended.title} \xB7 ${ended.count} ${foldGlyph(ui.isEndedShown)}`,
+      isDim: true,
+      isOthersFold: true,
+      isWaiting: false
+    }
+  };
+  if (!ui.isEndedShown)
+    return [...out, fold];
+  return [
+    ...out,
+    fold,
+    { kind: "note", text: ended.hint, indent: 3 },
+    ...ended.groups.flatMap((g) => groupEntries2(g, ui))
+  ];
+}
+
 // src/panel-page.ts
 var TREE_ARMS = {
   mid: { first: "\u251C\u2500", rest: "\u2502" },
@@ -8789,186 +9107,6 @@ async function askHerdrAgain(files, appHome, home) {
   return ask;
 }
 
-// src/panel-lines.ts
-var AGENT = "omp";
-var INDENT = 7;
-var UNLED_INDENT = INDENT - 3;
-var STOP_ID = "stop";
-var HERDR_ASK_ID = "herdr-ask";
-var blankLine = (id) => ({
-  id,
-  depth: 0,
-  lead: { text: "", tone: null },
-  mark: null,
-  title: "",
-  titleTone: null,
-  isDim: false,
-  status: null,
-  age: null,
-  detail: null,
-  file: null,
-  feedback: null,
-  settled: null,
-  buttons: [],
-  row: null,
-  fold: null,
-  earlierOf: null,
-  body: null,
-  isStatic: false,
-  isWaiting: true,
-  isDetailShown: false,
-  isFolded: false,
-  isTabButtons: false
-});
-function feedbackTone(f) {
-  if (isFailure(f))
-    return "error";
-  if (f.is === "done" || f.is === "local" && f.result.state === "done" || f.is === "closed")
-    return "done";
-  return null;
-}
-function rowButtons(row, isAllShown) {
-  const { keys, more } = rowKeyPlan(row, isAllShown);
-  const recommended = row.item?.rec;
-  return [...keys, ...more].flatMap((k) => {
-    if (k.slot === "allOptions")
-      return [
-        {
-          label: k.label,
-          key: null,
-          press: { action: "all-options", id: row.id },
-          isRecommended: false,
-          isFollowUp: false,
-          isQuiet: true
-        }
-      ];
-    if (k.slot === "retry")
-      return [{ label: k.label, key: null, press: k.press, isRecommended: false, isFollowUp: false }];
-    const { press } = k.action;
-    const key = k.hotkey ?? null;
-    return [
-      {
-        label: k.action.label,
-        key,
-        press,
-        isRecommended: k.slot === "choice" && press.action === "answer" && press.option === recommended,
-        isFollowUp: k.slot === "action" && k.action.isFollowUp,
-        isOut: k.action.isOut
-      }
-    ];
-  });
-}
-function prButtons(actions) {
-  return actions.map((a) => ({
-    label: a.label,
-    key: a.hotkey ?? null,
-    press: a.press,
-    isRecommended: false,
-    isFollowUp: a.isFollowUp === true,
-    isOut: a.isOut
-  }));
-}
-function lineOfRow(row, isAllShown) {
-  const feedbackLabel = rowFeedbackText(row, AGENT);
-  const f = row.feedback;
-  const state = row.state;
-  const undo = row.actions.find((a) => a.press.action === "undo");
-  return {
-    ...blankLine(row.id),
-    lead: row.type === "finding" ? null : row.state.is === "open" ? { text: ASK_MARK.text, tone: ASK_MARK.tone ?? null } : { text: "", tone: null },
-    mark: rowResultMark(row),
-    title: rowTitle(row, AGENT),
-    isDim: state.is === "settled",
-    age: f?.is === "done" ? f.at : row.at,
-    detail: row.detail,
-    file: row.fileName,
-    feedback: feedbackLabel && f ? { text: feedbackLabel, tone: feedbackTone(f), source: f } : null,
-    settled: state.is === "settled" ? {
-      label: settledLabel(state.label, state.delivery, state.reply),
-      tone: settledTone(state),
-      tint: closedTitleTone(state) === "muted" ? null : closedTitleTone(state),
-      undo: undo ? undo.press : null,
-      at: state.at
-    } : null,
-    buttons: state.is === "settled" ? [] : rowButtons(row, isAllShown),
-    row,
-    isWaiting: isWaitingRow(row),
-    isFolded: state.is === "handedOff"
-  };
-}
-var settledIn = (g) => new Set(g.rows.filter((r) => r.state.is === "settled").map((r) => r.id));
-var isGroupEmpty = (g) => g.rows.length === 0 && closedTotal(g.closed, settledIn(g)) === 0;
-var closedId = (id) => `closed ${id}`;
-var foldId = (kind) => `fold ${kind}`;
-function closedLines(d) {
-  const action = closedLineAction(d);
-  const buttons = action ? [{ label: action.label, key: null, press: action.press, isRecommended: false, isFollowUp: false }] : [];
-  return {
-    ...blankLine(closedId(d.id)),
-    depth: 1,
-    lead: null,
-    mark: d.mark,
-    title: d.title,
-    isDim: true,
-    age: d.at,
-    feedback: { text: settledLabel(d.outcomeLabel, d.delivery), tone: null, source: null },
-    buttons,
-    isStatic: buttons.length === 0,
-    isWaiting: false
-  };
-}
-function groupEntries(g, { unfolded, closedAll, optionsShown }) {
-  const settled = settledIn(g);
-  const total = closedTotal(g.closed, settled);
-  const out = [
-    { kind: "heading", text: g.title, count: waitingCount(g.rows), ...g.mark ? { mark: g.mark } : {} }
-  ];
-  out.push(...g.rows.map((row) => ({ kind: "row", line: lineOfRow(row, optionsShown.includes(row.id)) })));
-  if (g.rows.length === 0)
-    out.push({ kind: "note", text: groupEmptyText(g.title), indent: 3 });
-  if (total === 0)
-    return out;
-  const isUnfolded = unfolded.includes(g.kind);
-  out.push({
-    kind: "row",
-    line: {
-      ...blankLine(foldId(g.kind)),
-      lead: g.mark ? null : { text: "", tone: null },
-      title: `${foldLabel(total)} ${foldGlyph(isUnfolded)}`,
-      isDim: true,
-      fold: g.kind,
-      isWaiting: false
-    }
-  });
-  if (!isUnfolded)
-    return out;
-  const shown = closedShown(g.closed, settled, closedAll.includes(g.kind));
-  out.push(...shown.map((d) => ({ kind: "row", line: closedLines(d) })));
-  const earlier = earlierLabel(total, shown.length);
-  if (earlier)
-    out.push({
-      kind: "row",
-      line: {
-        ...blankLine(`earlier ${g.kind}`),
-        depth: 1,
-        title: earlier,
-        isDim: true,
-        earlierOf: g.kind,
-        isWaiting: false
-      }
-    });
-  return out;
-}
-function pressFeedback(screen, id, now, isMarkDone = false) {
-  const f = feedbackOf(id, screen.view.lastActions[id], undefined, screen.view.turns, now);
-  return f ? { text: markedFeedbackText(f, isMarkDone, AGENT), tone: feedbackTone(f), source: f } : null;
-}
-var doneAt = (f) => f?.source?.is === "done" ? f.source.at : null;
-var linesOf = (entries) => entries.flatMap((e) => e.kind === "row" ? [e.line] : []);
-var waitsOf = (lines) => lines.map((l) => ({ id: l.id, isWaiting: isSelectable(l) && l.isWaiting, isCollapsed: l.isCollapsed === true }));
-var isSelectable = (line) => line.settled === null && !line.isStatic;
-var isShut = (line, ui) => line.isFolded && ui.opened !== line.id;
-
 // src/panel-entries.ts
 function herdrAskEntries(screen) {
   const banner = herdrAskBanner(screen.herdrAsk ?? null);
@@ -9029,13 +9167,6 @@ function stopEntries(screen, ui) {
         isDetailShown: true
       }
     }
-  ];
-}
-function emptyEntries(empty, under = []) {
-  return [
-    { kind: "note", text: empty.title, isStrong: true },
-    ...empty.hint ? [{ kind: "note", text: empty.hint, isWhole: true }] : [],
-    ...under
   ];
 }
 function rowEntries(screen, ui, tab) {
@@ -9288,10 +9419,10 @@ function helpEntries(screen) {
 function entriesOf(screen, ui, tab, now) {
   if (ui.isHelpShown && tab === ui.tab)
     return helpEntries(screen);
-  if (!isRowTab(tab))
+  if (tab === "overview")
     return pageEntries(screen.view, ui.typing, (id) => ui.statusUnfolded.includes(id));
   const collapsed = new Set(screen.view.collapsed);
-  const entries = tab === "prs" ? prEntries(screen, ui, now) : rowEntries(screen, ui, tab);
+  const entries = tab === "others" ? othersEntries(screen, ui) : tab === "prs" ? prEntries(screen, ui, now) : rowEntries(screen, ui, tab);
   return entries.map((e) => e.kind === "row" && collapsed.has(e.line.id) ? { ...e, line: { ...e.line, isCollapsed: true } } : e);
 }
 
@@ -9316,7 +9447,7 @@ var withTab = (ui, tab, now) => ({
   ...withSelection(ui, null),
   tab,
   pageTop: 0,
-  pageReveal: isRowTab(tab) ? null : true,
+  pageReveal: isListedTab2(tab) ? null : true,
   shownSince: tab === ui.tab ? ui.shownSince : now,
   isHelpShown: false
 });
@@ -9348,7 +9479,8 @@ function activate(screen, ui, line, button, now) {
       return { ui };
     return { ui: { ...ui, focus: null, resuming: { stopAt: stop.at, is: "sending" } }, press };
   }
-  if (press.action === "herdr-ask" || press.action === "collapse" || press.action === "collapse-all")
+  const isPanelOnly = press.action === "herdr-ask" || press.action === "collapse" || press.action === "collapse-all";
+  if (isPanelOnly || press.action === "open-session")
     return { ui: { ...ui, focus: null }, press };
   if (!isPrPress(press) && press.action === "type") {
     const draft = ui.drafts[line.id] ?? { text: "", since: now };
@@ -9382,11 +9514,11 @@ function typingKey(ui, id, key, now, text) {
 function handleKey(screen, ui, key, now, text) {
   const lines = linesOf(entriesOf(screen, ui, ui.tab, now));
   const selected = resolveSelected(lines, ui.selectedId);
-  const isPage = !isRowTab(ui.tab);
+  const isPage = !isListedTab2(ui.tab);
   const base = isPage ? ui : { ...ui, selectedId: selected?.id ?? null };
   if (base.typing !== null)
     return typingKey(base, base.typing, key, now, text);
-  const shown = shownTabs();
+  const shown = shownTabs(screen.others != null);
   const isTabKey = key === "tab" || key === "shift+tab" || shown.some((t) => t.hotkey === key);
   if (key === "?" || base.isHelpShown && key === "escape")
     return { ui: { ...base, isHelpShown: key === "?" && !base.isHelpShown, pageTop: 0 } };
@@ -9443,6 +9575,8 @@ function handleKey(screen, ui, key, now, text) {
   }
   if (selected?.earlierOf && key === "enter")
     return { ui: { ...base, closedAll: [...base.closedAll, selected.earlierOf] } };
+  if (selected?.isOthersFold && key === "enter")
+    return { ui: { ...base, isEndedShown: !base.isEndedShown } };
   if (selected && isShut(selected, base))
     return key === "enter" ? { ui: { ...base, opened: selected.id } } : { ui: base };
   if (!selected || selected.buttons.length === 0 || isGuarded(base.openedAt, now))
@@ -9461,14 +9595,14 @@ function handleClick(screen, ui, target, now) {
   const [kind = "", id = "", index] = target.split(":");
   if (kind === "tab")
     return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now);
-  if (ui.isHelpShown || !isRowTab(ui.tab))
+  if (ui.isHelpShown || !isListedTab2(ui.tab))
     return { ui };
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find((l) => l.id === decodeURIComponent(id));
   if (!line || !isSelectable(line))
     return { ui };
   const selected = { ...ui, typing: null };
   if (kind === "row") {
-    if (line.fold !== null || line.earlierOf !== null)
+    if (line.fold !== null || line.earlierOf !== null || line.isOthersFold)
       return handleKey(screen, withSelection(selected, line.id), "enter", now);
     return ui.selectedId === line.id && isShut(line, ui) ? handleKey(screen, selected, "enter", now) : { ui: withSelection(selected, line.id) };
   }
@@ -9725,10 +9859,10 @@ function tabBar(d) {
     findings: screen.view.findings.count,
     prs: screen.view.prs.count
   };
-  const tabs = shownTabs().map((t) => ({
+  const tabs = shownTabs(screen.others != null).map((t) => ({
     ...t,
     tone: isRowTab(t.id) ? t.id : null,
-    badge: tabBadge(t.id, counts),
+    badge: tabBadge(t.id, { ...counts, others: screen.others?.count ?? 0 }),
     isShown: t.id === ui.tab
   }));
   const lineOf = (naming, form) => ` ${tabs.map((t) => tabCell(t, tabName(t, naming), form, s)).join(" ")}`;
@@ -9741,7 +9875,7 @@ function footer(d, isPageScrolling) {
   const hints = ui.typing !== null ? [
     `\u21B5 ${ui.typing === GOAL_KEYS_ID ? goalSubmitLabel(screen.view.statusPage) : ROW_COPY.send}`,
     `esc ${ROW_COPY.cancel}`
-  ] : ui.isHelpShown ? [...isPageScrolling ? ["\u2191\u2193 scroll"] : [], "esc close help"] : isRowTab(ui.tab) ? ["\u2190\u2192 pick", "\u21B5 press", "\u2191\u2193 move", "tab switch", "? help"] : [
+  ] : ui.isHelpShown ? [...isPageScrolling ? ["\u2191\u2193 scroll"] : [], "esc close help"] : isListedTab2(ui.tab) ? ["\u2190\u2192 pick", "\u21B5 press", "\u2191\u2193 move", "tab switch", "? help"] : [
     ...statusHints(screen.view.statusPage, ui.selectedId, (id) => ui.statusUnfolded.includes(id), collapsedIn(screen.view)),
     ...isPageScrolling ? ["\u2191\u2193 scroll"] : [],
     "tab switch",
@@ -9820,7 +9954,8 @@ var INITIAL_UI = {
   isHelpShown: false,
   listInput: null,
   newRows: new Map,
-  closedSeen: new Map
+  closedSeen: new Map,
+  isEndedShown: false
 };
 function holdsOf(ui) {
   return {
@@ -9838,7 +9973,7 @@ function isAnimating(screen, ui, now) {
   const settled = [...rows, ...view.prs.drawn].flatMap((r) => r.state.is === "settled" ? [r.state] : []);
   const placing = { lastTypedMessageAt: null, listInput: ui.listInput, now, settleWindowMs: SETTLED_MS };
   const isFoldComing = nextFoldAt(settled, placing) !== null;
-  return isFoldComing || isPressMoving || isNoticeShown;
+  return isFoldComing || isPressMoving || isNoticeShown || screen.isOthersMoving === true;
 }
 function noticeFor(outcome, now) {
   const text = outcome.error ?? (outcome.note ? noteText() : null);
@@ -9862,7 +9997,7 @@ function drawPanel(screen, ui, width, now, style, height, minHeight = 0) {
   ];
   const body = [];
   let selectedAt = [0, 0];
-  const pageSelected = isRowTab(ui.tab) || ui.typing !== null ? null : statusSelected(screen.view.statusPage, ui.selectedId, (id) => ui.statusUnfolded.includes(id), collapsedIn(screen.view));
+  const pageSelected = isListedTab2(ui.tab) || ui.typing !== null ? null : statusSelected(screen.view.statusPage, ui.selectedId, (id) => ui.statusUnfolded.includes(id), collapsedIn(screen.view));
   let pageSelectedAt = null;
   const subjectAt = [];
   for (const e of entries) {
@@ -9900,7 +10035,7 @@ function drawPanel(screen, ui, width, now, style, height, minHeight = 0) {
     }
   }
   const roomBeside = (foot) => height === undefined ? Infinity : Math.max(6, height - head.length - foot.length);
-  const isPage = ui.isHelpShown || !isRowTab(ui.tab);
+  const isPage = ui.isHelpShown || !isListedTab2(ui.tab);
   const isPageTaller = isPage && body.length > roomBeside(footer(d, false));
   const foot = footer(d, isPageTaller);
   const room = roomBeside(foot);
@@ -9922,7 +10057,7 @@ function drawPanel(screen, ui, width, now, style, height, minHeight = 0) {
   };
 }
 function tallestTabHeight(screen, ui, width, now, style, height) {
-  const heights = shownTabs().map((t) => drawPanel(screen, t.id === ui.tab ? ui : withTab(ui, t.id, now), width, now, style, height).lines.length);
+  const heights = shownTabs(screen.others != null).map((t) => drawPanel(screen, t.id === ui.tab ? ui : withTab(ui, t.id, now), width, now, style, height).lines.length);
   return Math.max(...heights);
 }
 function bandLines(screen, width, now, style, shortcut = "/inbox to open ") {
@@ -10012,6 +10147,8 @@ function createPanel(deps) {
       return source.answerHerdr?.(p.isYes).then(() => refresh());
     if (p.action === "all-options")
       return;
+    if (p.action === "open-session")
+      return source.openSession?.(p.id) ? deps.close() : refresh();
     if (p.action === "collapse") {
       if (screen)
         screen = { ...screen, view: { ...screen.view, collapsed: collapsedAfter(screen.view.collapsed, p) } };
@@ -14744,84 +14881,220 @@ async function sweptShared(shared, now) {
 import { watch as watch2 } from "fs";
 import { readdir as readdir4, readFile as readFile4, stat as stat6 } from "fs/promises";
 import { randomBytes } from "crypto";
+
+// ../hooks/others-tab.ts
+var ENDED_TITLE = "Ended sessions";
+var ENDED_HINT = "No agent runs these now, so only Dismiss is sent. Open session to answer there.";
+var TYPE_ORDER = ["question", "task", "finding"];
+function withKept(rows, kept) {
+  const out = [...rows];
+  for (const k of kept) {
+    const rank = TYPE_ORDER.indexOf(k.row.type);
+    out.splice(out.findLastIndex((x) => TYPE_ORDER.indexOf(x.row.type) <= rank) + 1, 0, k);
+  }
+  return out;
+}
+function groupOf(e, input) {
+  const { now, opened = {} } = input;
+  const running = isRunning(e, input.isAlive);
+  const view = sessionView(e.session, now, input.settleWindowMs);
+  const own = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows].filter((r) => r.state.is !== "settled");
+  const presses = input.presses.filter((p) => p.sessionId === e.sessionId).toSorted((a, b) => a.at - b.at);
+  const openSession = running ? null : openSessionEffect(e);
+  const othersRow = (id, itemId, row) => ({
+    id,
+    sessionId: e.sessionId,
+    itemId,
+    isRunning: running,
+    row: { ...row, id },
+    openSession
+  });
+  const rows = own.map((r) => {
+    const o = othersRow(`${e.sessionId}/${r.id}`, r.id, r);
+    const onRow = presses.filter((p) => p.rowId === o.id);
+    const last = onRow.at(-1);
+    const actions = (running ? r.actions : r.actions.filter((a) => a.press.action === "dismiss")).map((a) => ({
+      ...a,
+      isOut: a.isOut || onRow.some((p) => p.outcome === null && p.action === actionId(a.press))
+    }));
+    const feedback = last ? othersFeedback(last, r.feedback, now) : r.feedback;
+    return { ...o, row: { ...o.row, feedback, actions, optionDescriptions: running ? r.optionDescriptions : [] } };
+  });
+  const latest = new Map(presses.filter((p) => !rows.some((r) => r.id === p.rowId)).map((p) => [p.rowId, p]));
+  const kept = [...latest.values()].map((p) => {
+    const o = othersRow(p.rowId, p.itemId, p.row);
+    return { ...o, row: { ...o.row, feedback: othersFeedback(p, null, now), actions: [], optionDescriptions: [] } };
+  });
+  const all = withKept(rows, kept).map((r) => opened[r.id] ? { ...r, row: { ...r.row, feedback: { is: "local", result: opened[r.id] } } } : r);
+  if (all.length === 0)
+    return null;
+  const at = Math.max(0, ...own.map((r) => r.at ?? 0)) || e.writtenAt;
+  const group = { id: e.sessionId, host: e.host, label: sessionLabel(e), place: placeLabel(e), isRunning: running, at };
+  return { group: { ...group, rows: all }, open: own.length };
+}
+function othersTab(input) {
+  const built = input.envelopes.filter((e) => e.sessionId !== input.thisId).flatMap((e) => groupOf(e, input) ?? []);
+  const running = built.filter((b) => b.group.isRunning).toSorted((a, b) => b.group.at - a.group.at);
+  const ended = input.envelopes.filter((e) => built.some((b) => !b.group.isRunning && b.group.id === e.sessionId)).toSorted((a, b) => b.writtenAt - a.writtenAt).map((e) => built.find((b) => b.group.id === e.sessionId).group);
+  return {
+    running: running.map((b) => b.group),
+    ended: ended.length > 0 ? { title: ENDED_TITLE, hint: ENDED_HINT, count: ended.reduce((n, g) => n + g.rows.length, 0), groups: ended } : null,
+    count: running.reduce((n, b) => n + b.open, 0)
+  };
+}
+
+// src/host-others.ts
 var OTHERS_POLL_MS = 1e4;
+var lastPressedAt = 0;
+function pressStamp(now) {
+  const pressedAt = Math.max(now, lastPressedAt + 1);
+  lastPressedAt = pressedAt;
+  return { id: `${pressedAt.toString(36)}-${randomBytes(4).toString("hex")}`, pressedAt };
+}
+function followEnvelopes(home, signal, show) {
+  const folder = publishedSessionsFolder(home);
+  const known = new Map;
+  let reading = null;
+  let isAgain = false;
+  async function readOnce() {
+    const names = (await readdir4(folder).catch(() => [])).filter(isSessionFile);
+    const times = await Promise.all(names.map((n) => stat6(`${folder}/${n}`).then((s) => s.mtimeMs, () => null)));
+    for (const name of known.keys())
+      if (!names.includes(name))
+        known.delete(name);
+    const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i]);
+    const read = await sharedSessions({ list: async () => changed, read: (path) => readFile4(path, "utf8") }, home);
+    for (const name of changed) {
+      const envelope = read.find((e) => `${e.sessionId}.json` === name) ?? null;
+      known.set(name, { changedAt: times[names.indexOf(name)], envelope });
+    }
+    if (!signal.aborted)
+      show([...known.values()].flatMap((k) => k.envelope ? [k.envelope] : []));
+  }
+  function wake() {
+    if (reading) {
+      isAgain = true;
+      return;
+    }
+    reading = readOnce().catch(() => {
+      return;
+    }).finally(() => {
+      reading = null;
+      if (isAgain && !signal.aborted) {
+        isAgain = false;
+        wake();
+      }
+    });
+  }
+  let watcher = null;
+  privateFolder(home, folder).then(() => {
+    if (signal.aborted)
+      return;
+    watcher = watch2(folder, () => wake());
+    watcher.on("error", () => {
+      return;
+    });
+  }).catch(() => {
+    return;
+  });
+  const timer = setInterval(wake, OTHERS_POLL_MS);
+  timer.unref();
+  signal.addEventListener("abort", () => {
+    clearInterval(timer);
+    watcher?.close();
+  });
+  wake();
+}
 function sharedReview({ shared, now, settleWindowMs }) {
   if (!shared)
     return {};
   const { home, isAlive } = shared;
   const files = privateFiles(home);
-  const folder = publishedSessionsFolder(home);
-  let lastPressedAt = 0;
-  function follow(id, show, signal) {
-    const known = new Map;
-    let shown = "";
-    let reading = null;
-    let isAgain = false;
-    async function readOnce() {
-      const names = (await readdir4(folder).catch(() => [])).filter(isSessionFile);
-      const times = await Promise.all(names.map((n) => stat6(`${folder}/${n}`).then((s) => s.mtimeMs, () => null)));
-      for (const name of known.keys())
-        if (!names.includes(name))
-          known.delete(name);
-      const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i]);
-      const read = await sharedSessions({ list: async () => changed, read: (path) => readFile4(path, "utf8") }, home);
-      for (const name of changed) {
-        const envelope = read.find((e) => `${e.sessionId}.json` === name) ?? null;
-        known.set(name, { changedAt: times[names.indexOf(name)], envelope });
-      }
-      if (signal.aborted)
-        return;
-      const envelopes = [...known.values()].flatMap((k) => k.envelope ? [k.envelope] : []);
-      const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs);
-      const text = JSON.stringify(others);
-      if (text === shown)
-        return;
-      shown = text;
-      show(others);
-    }
-    function wake() {
-      if (reading) {
-        isAgain = true;
-        return;
-      }
-      reading = readOnce().catch(() => {
-        return;
-      }).finally(() => {
-        reading = null;
-        if (isAgain && !signal.aborted) {
-          isAgain = false;
-          wake();
-        }
-      });
-    }
-    let watcher = null;
-    privateFolder(home, folder).then(() => {
-      if (signal.aborted)
-        return;
-      watcher = watch2(folder, () => wake());
-      watcher.on("error", () => {
-        return;
-      });
-    }).catch(() => {
-      return;
-    });
-    const timer = setInterval(wake, OTHERS_POLL_MS);
-    timer.unref();
-    signal.addEventListener("abort", () => {
-      clearInterval(timer);
-      watcher?.close();
-    });
-    wake();
-  }
   return {
     shared: {
-      follow,
+      follow: (id, show, signal) => {
+        let shown = "";
+        followEnvelopes(home, signal, (envelopes) => {
+          const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs);
+          const text = JSON.stringify(others);
+          if (text === shown)
+            return;
+          shown = text;
+          show(others);
+        });
+      },
       send: (sessionId, press) => {
-        const pressedAt = Math.max(now(), lastPressedAt + 1);
-        lastPressedAt = pressedAt;
-        const id = `${pressedAt.toString(36)}-${randomBytes(4).toString("hex")}`;
+        const { id, pressedAt } = pressStamp(now());
         return sendPress(files, home, sessionId, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS });
       }
+    }
+  };
+}
+function othersPanel({ shared, now, settleWindowMs }, copy) {
+  if (!shared)
+    return null;
+  const { home, isAlive } = shared;
+  const files = privateFiles(home);
+  let envelopes = [];
+  let pending = [];
+  let opened = {};
+  const tab = (thisId) => {
+    const at = now();
+    pending = settleOthers(pending, envelopes, at);
+    opened = Object.fromEntries(Object.entries(opened).filter(([, r]) => r.state === "pending" || at - r.at <= SETTLED_MS));
+    const others = othersTab({ envelopes, thisId, isAlive, now: at, settleWindowMs, presses: pending, opened });
+    const isMoving = pending.some((p) => p.outcome !== null || p.isRunning && at - p.at < OTHERS_PRESS_WAIT_MS) || Object.keys(opened).length > 0;
+    return { others, isMoving };
+  };
+  const rowOf = (thisId, id) => {
+    const { running, ended } = tab(thisId).others;
+    return [...running, ...ended?.groups ?? []].flatMap((g) => g.rows).find((r) => r.id === id);
+  };
+  return {
+    follow: (changed, signal) => {
+      let shown = "";
+      followEnvelopes(home, signal, (read) => {
+        envelopes = read;
+        pending = settleOthers(pending, read, now());
+        const text = JSON.stringify(read.map((e) => [e.sessionId, e.writtenAt, isRunning(e, isAlive)]));
+        if (text === shown)
+          return;
+        shown = text;
+        changed();
+      });
+    },
+    tab,
+    press: (thisId, p) => {
+      const row = rowOf(thisId, p.id);
+      if (!row)
+        return null;
+      const action = row.row.actions.find((a) => actionId(a.press) === actionId(p) && (a.press.action !== "answer" || p.action === "answer" && a.press.option === p.option));
+      const { id, pressedAt } = pressStamp(now());
+      const made = pressOthers(pending, row, { press: p, label: action?.label ?? "", kind: action?.kind ?? "talk" }, pressedAt, id);
+      if (!made)
+        return Promise.resolve(null);
+      pending = made.pending;
+      return sendPress(files, home, row.sessionId, made.file).then(() => null, (err) => {
+        pending = pending.filter((x) => x.pressId !== id);
+        return err instanceof Error ? err.message : String(err);
+      });
+    },
+    open: (thisId, id, changed) => {
+      const effect = rowOf(thisId, id)?.openSession;
+      if (!effect)
+        return null;
+      const result = (error) => {
+        opened = { ...opened, [id]: openSessionResult(effect, now(), error) };
+        return feedbackText({ is: "local", result: opened[id] }, "omp");
+      };
+      opened = { ...opened, [id]: openSessionResult(effect, now()) };
+      if (effect.is === "switch")
+        return { file: effect.file, switched: result };
+      copy(effect.text).catch((err) => err instanceof Error ? err.message : String(err)).then((error) => {
+        result(error);
+        changed();
+      });
+      return null;
     }
   };
 }
@@ -14836,6 +15109,8 @@ function panelCalls(context, sessions, herdrAsk) {
     shownRows.delete(id);
     return rows;
   };
+  const others = othersPanel(deps, deps.copy);
+  const switches = new Map;
   const inbox = {
     screen: async (ctx, holds = NO_HOLDS) => {
       const id = sessionIdOf(ctx);
@@ -14882,6 +15157,10 @@ function panelCalls(context, sessions, herdrAsk) {
       openPanels.delete(id);
       const shown = takeShownRows(id);
       deps.background(change(id, (s) => ({ ...lookEndedOn(s, deps.now(), shown), shownSince: null })));
+      const go = switches.get(id);
+      switches.delete(id);
+      if (go)
+        deps.background(go());
     },
     showRows: (ctx, ids) => {
       const id = sessionIdOf(ctx);
@@ -14917,21 +15196,49 @@ function panelCalls(context, sessions, herdrAsk) {
       await change(sessionIdOf(ctx), (s) => withCollapse(s, row, isCollapsed, deps.now()));
     }
   };
-  const liveSource = (ctx) => ({
-    screen: (holds) => inbox.screen(ctx, holds),
-    press: async (p, holds) => {
-      const outcome = await inbox.press(ctx, p, holds);
-      return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed };
-    },
-    resume: async () => inbox.resume(ctx),
-    answerHerdr: herdrAsk.answer,
-    collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
-    fetchPrsWhenDue: (isTabShown) => inbox.fetchPrsWhenDue(ctx, isTabShown),
-    checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
-    shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
-    showedRows: (ids) => inbox.showRows(ctx, ids),
-    onChange: (listener) => inbox.onChange(ctx, listener)
-  });
+  const liveSource = (ctx) => {
+    let changed = () => {};
+    return {
+      screen: async (holds) => {
+        const screen = await inbox.screen(ctx, holds);
+        const tab = others?.tab(sessionIdOf(ctx));
+        return tab ? { ...screen, others: tab.others, isOthersMoving: tab.isMoving } : screen;
+      },
+      press: async (p, holds) => {
+        const sent = isPrPress(p) ? null : others?.press(sessionIdOf(ctx), p);
+        if (sent)
+          return { error: await sent, note: null, isUnconfirmed: false };
+        const outcome = await inbox.press(ctx, p, holds);
+        return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed };
+      },
+      openSession: (rowId) => {
+        const id = sessionIdOf(ctx);
+        const opening = others?.open(id, rowId, () => changed());
+        if (!opening)
+          return false;
+        const failed = (why) => ctx.ui.notify(opening.switched(why), "warning");
+        switches.set(id, () => ctx.switchSession(opening.file).then((r) => void (r.cancelled ? failed("omp cancelled the switch") : opening.switched(null)), (err) => failed(err instanceof Error ? err.message : String(err))));
+        return true;
+      },
+      resume: async () => inbox.resume(ctx),
+      answerHerdr: herdrAsk.answer,
+      collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
+      fetchPrsWhenDue: (isTabShown) => inbox.fetchPrsWhenDue(ctx, isTabShown),
+      checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
+      shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
+      showedRows: (ids) => inbox.showRows(ctx, ids),
+      onChange: (listener) => {
+        changed = listener;
+        const following = new AbortController;
+        others?.follow(listener, following.signal);
+        const stop = inbox.onChange(ctx, listener);
+        return () => {
+          following.abort();
+          stop();
+        };
+      }
+    };
+  };
   return { inbox, liveSource };
 }
 function bandWidget(ctx, inbox, tui, style, now, review) {

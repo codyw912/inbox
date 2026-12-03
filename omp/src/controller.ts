@@ -39,6 +39,11 @@ export type PanelSource = {
   /** Asks Herdr about the running delegates, when a check is due. */
   checkDelegatesWhenDue(): void
   /**
+   * Runs Open session on the Others row `id`. True when it switches omp to that session, which it does once the panel
+   * has closed, so the panel closes for it.
+   */
+  openSession?(id: string): boolean
+  /**
    * Tells the session which tab the panel shows, for the inbox model's note on what the person sees, and what the
    * panel holds in place, from when it began showing that tab.
    */
@@ -158,6 +163,7 @@ export function createPanel(deps: PanelDeps): Panel {
     if (p.action === 'resume') return resume()
     if (p.action === 'herdr-ask') return source.answerHerdr?.(p.isYes).then(() => refresh())
     if (p.action === 'all-options') return
+    if (p.action === 'open-session') return source.openSession?.(p.id) ? deps.close() : refresh()
     if (p.action === 'collapse') {
       if (screen) screen = { ...screen, view: { ...screen.view, collapsed: collapsedAfter(screen.view.collapsed, p) } }
       deps.requestRender()

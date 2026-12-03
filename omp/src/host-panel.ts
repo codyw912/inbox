@@ -3,6 +3,7 @@ import { summaryLine } from './decision-view'
 import { fit } from './panel-text'
 import { version } from '../package.json'
 
+import { isPrPress } from '../../hooks/pr-press'
 import type { PrPress } from '../../hooks/pr-press'
 import { applyHerdrFile } from '../../hooks/herdr-app'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
@@ -25,6 +26,13 @@ import { withCollapse } from '../../hooks/collapse'
 import type { HostContext, OmpContext } from './host-context'
 import type { SessionCalls } from './host-sessions'
 import type { OmpHerdrAsk } from './host-herdr-ask'
+import { othersPanel } from './host-others'
+
+/** A command's context, which the panel opens from: it can switch omp to another session, for Open session. */
+export type PanelContext = OmpContext & {
+  switchSession(file: string): Promise<{ cancelled: boolean }>
+  ui: { notify(text: string, type: 'warning'): void }
+}
 
 /** What a panel needs from the host. */
 export type Inbox = {
@@ -68,6 +76,9 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
     shownRows.delete(id)
     return rows
   }
+  const others = othersPanel(deps, deps.copy)
+  /** The switch Open session asked for, by session id, which runs once that session's panel has closed. */
+  const switches = new Map<string, () => Promise<void>>()
 
   const inbox: Inbox = {
     screen: async (ctx, holds = NO_HOLDS) => {
@@ -111,6 +122,9 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
       openPanels.delete(id)
       const shown = takeShownRows(id)
       deps.background(change(id, s => ({ ...lookEndedOn(s, deps.now(), shown), shownSince: null })))
+      const go = switches.get(id)
+      switches.delete(id)
+      if (go) deps.background(go())
     },
     showRows: (ctx, ids) => {
       const id = sessionIdOf(ctx)
@@ -145,22 +159,57 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
     },
   }
 
-  const liveSource = (ctx: OmpContext): PanelSource => ({
-    screen: holds => inbox.screen(ctx, holds),
-    press: async (p, holds) => {
-      const outcome = await inbox.press(ctx, p, holds)
+  const liveSource = (ctx: PanelContext): PanelSource => {
+    /** Redraws the open panel. */
+    let changed = () => {}
 
-      return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed }
-    },
-    resume: async () => inbox.resume(ctx),
-    answerHerdr: herdrAsk.answer,
-    collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
-    fetchPrsWhenDue: isTabShown => inbox.fetchPrsWhenDue(ctx, isTabShown),
-    checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
-    shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
-    showedRows: ids => inbox.showRows(ctx, ids),
-    onChange: listener => inbox.onChange(ctx, listener),
-  })
+    return {
+      screen: async holds => {
+        const screen = await inbox.screen(ctx, holds)
+        const tab = others?.tab(sessionIdOf(ctx))
+
+        return tab ? { ...screen, others: tab.others, isOthersMoving: tab.isMoving } : screen
+      },
+      press: async (p, holds) => {
+        const sent = isPrPress(p) ? null : others?.press(sessionIdOf(ctx), p)
+        if (sent) return { error: await sent, note: null, isUnconfirmed: false }
+        const outcome = await inbox.press(ctx, p, holds)
+
+        return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed }
+      },
+      openSession: rowId => {
+        const id = sessionIdOf(ctx)
+        const opening = others?.open(id, rowId, () => changed())
+        if (!opening) return false
+        const failed = (why: string) => ctx.ui.notify(opening.switched(why), 'warning')
+        switches.set(id, () =>
+          ctx.switchSession(opening.file).then(
+            r => void (r.cancelled ? failed('omp cancelled the switch') : opening.switched(null)),
+            (err: unknown) => failed(err instanceof Error ? err.message : String(err)),
+          ),
+        )
+        return true
+      },
+      resume: async () => inbox.resume(ctx),
+      answerHerdr: herdrAsk.answer,
+      collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
+      fetchPrsWhenDue: isTabShown => inbox.fetchPrsWhenDue(ctx, isTabShown),
+      checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
+      shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
+      showedRows: ids => inbox.showRows(ctx, ids),
+      onChange: listener => {
+        changed = listener
+        const following = new AbortController()
+        others?.follow(listener, following.signal)
+        const stop = inbox.onChange(ctx, listener)
+
+        return () => {
+          following.abort()
+          stop()
+        }
+      },
+    }
+  }
 
   return { inbox, liveSource }
 }

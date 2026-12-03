@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { version } from '../package.json'
 
 import type { AssistantMessage, Context, Model } from '@oh-my-pi/pi-ai'
-import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 import { jsx, onCleanup, signal } from '@oh-my-pi/pi-tui'
 
 import { TIMED_OUT_CODE, UNSTARTABLE_CODE } from '../../hooks/gh'
@@ -417,7 +417,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     )
   }
 
-  async function openPanelUi(ctx: ExtensionContext, isDemo: boolean): Promise<void> {
+  async function openPanelUi(ctx: ExtensionCommandContext, isDemo: boolean): Promise<void> {
     const openedAt = deps.now()
     const source = isDemo
       ? demoSource({

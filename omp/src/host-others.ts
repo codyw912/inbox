@@ -3,12 +3,20 @@ import type { FSWatcher } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 
-import { sendPress, sharedSessions } from '../../hooks/all-sessions'
+import type { LocalResult } from '../../types'
+import { isRunning, sendPress, sharedSessions } from '../../hooks/all-sessions'
 import { otherSessions } from '../../hooks/all-sessions-view'
+import { feedbackText } from '../../hooks/feedback'
 import { HERDR_FORMAT, publishedSessionsFolder } from '../../hooks/herdr'
 import type { HerdrEnvelope } from '../../hooks/herdr'
+import { othersTab } from '../../hooks/others-tab'
+import type { OthersRow, OthersTab } from '../../hooks/others-tab'
+import { OTHERS_PRESS_WAIT_MS, openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
+import type { OthersPress } from '../../hooks/others-presses'
+import { actionId } from '../../hooks/press-labels'
+import type { RowPress } from '../../hooks/presses'
 import { isSessionFile } from '../../hooks/session-files'
-import { NO_HOLDS } from '../../hooks/timing'
+import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import type { SharedReview } from './decision-session'
 import { privateFiles, privateFolder } from './host-presses'
 import type { SharedInbox } from './host-shared'
@@ -19,6 +27,82 @@ const OTHERS_POLL_MS = 10_000
 /** The calls review makes on the shared inbox, from what omp's host knows. */
 type OthersDeps = { shared?: SharedInbox | null; now(): number; settleWindowMs: number }
 
+/** When the last press was made, so presses made together apply in the order they were made. */
+let lastPressedAt = 0
+
+/** A press's id, which sorts by when it was made, as a host applies its folder's presses oldest first. */
+function pressStamp(now: number): { id: string; pressedAt: number } {
+  const pressedAt = Math.max(now, lastPressedAt + 1)
+  lastPressedAt = pressedAt
+  return { id: `${pressedAt.toString(36)}-${randomBytes(4).toString('hex')}`, pressedAt }
+}
+
+/**
+ * Follows the shared inbox's session files while `signal` lives: a watcher on their folder, and a read each
+ * `OTHERS_POLL_MS` in case it missed a change. Each read reads only the files changed since the last, and passes
+ * every session read to `show`.
+ */
+function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: HerdrEnvelope[]) => void) {
+  const folder = publishedSessionsFolder(home)
+  /** Each session file read, by name, with when it was last changed and what it held. */
+  const known = new Map<string, { changedAt: number; envelope: HerdrEnvelope | null }>()
+  let reading: Promise<void> | null = null
+  let isAgain = false
+
+  async function readOnce() {
+    const names = (await readdir(folder).catch(() => [])).filter(isSessionFile)
+    const times = await Promise.all(
+      names.map(n =>
+        stat(`${folder}/${n}`).then(
+          s => s.mtimeMs,
+          () => null,
+        ),
+      ),
+    )
+    for (const name of known.keys()) if (!names.includes(name)) known.delete(name)
+    const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i])
+    const read = await sharedSessions({ list: async () => changed, read: path => readFile(path, 'utf8') }, home)
+    for (const name of changed) {
+      const envelope = read.find(e => `${e.sessionId}.json` === name) ?? null
+      known.set(name, { changedAt: times[names.indexOf(name)]!, envelope })
+    }
+    if (!signal.aborted) show([...known.values()].flatMap(k => (k.envelope ? [k.envelope] : [])))
+  }
+
+  /** Reads again, once more after a read already running, so a change during it is not missed. */
+  function wake() {
+    if (reading) {
+      isAgain = true
+      return
+    }
+    reading = readOnce()
+      .catch(() => undefined)
+      .finally(() => {
+        reading = null
+        if (isAgain && !signal.aborted) {
+          isAgain = false
+          wake()
+        }
+      })
+  }
+
+  let watcher: FSWatcher | null = null
+  void privateFolder(home, folder)
+    .then(() => {
+      if (signal.aborted) return
+      watcher = watch(folder, () => wake())
+      watcher.on('error', () => undefined)
+    })
+    .catch(() => undefined)
+  const timer = setInterval(wake, OTHERS_POLL_MS)
+  timer.unref()
+  signal.addEventListener('abort', () => {
+    clearInterval(timer)
+    watcher?.close()
+  })
+  wake()
+}
+
 /**
  * Review's calls on the shared inbox, when omp has one: following the other running sessions, and writing presses for
  * them. Without one, none, and review shows this session alone.
@@ -27,87 +111,133 @@ export function sharedReview({ shared, now, settleWindowMs }: OthersDeps): { sha
   if (!shared) return {}
   const { home, isAlive } = shared
   const files = privateFiles(home)
-  const folder = publishedSessionsFolder(home)
-  /** When the last press was made, so presses made together apply in the order they were made. */
-  let lastPressedAt = 0
-
-  function follow(id: string, show: Parameters<SharedReview['follow']>[1], signal: AbortSignal) {
-    /** Each session file read, by name, with when it was last changed and what it held. */
-    const known = new Map<string, { changedAt: number; envelope: HerdrEnvelope | null }>()
-    let shown = ''
-    let reading: Promise<void> | null = null
-    let isAgain = false
-
-    /** Reads the files changed since the last read, and shows the other sessions when what they hold changed. */
-    async function readOnce() {
-      const names = (await readdir(folder).catch(() => [])).filter(isSessionFile)
-      const times = await Promise.all(
-        names.map(n =>
-          stat(`${folder}/${n}`).then(
-            s => s.mtimeMs,
-            () => null,
-          ),
-        ),
-      )
-      for (const name of known.keys()) if (!names.includes(name)) known.delete(name)
-      const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i])
-      const read = await sharedSessions({ list: async () => changed, read: path => readFile(path, 'utf8') }, home)
-      for (const name of changed) {
-        const envelope = read.find(e => `${e.sessionId}.json` === name) ?? null
-        known.set(name, { changedAt: times[names.indexOf(name)]!, envelope })
-      }
-      if (signal.aborted) return
-      const envelopes = [...known.values()].flatMap(k => (k.envelope ? [k.envelope] : []))
-      const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs)
-      const text = JSON.stringify(others)
-      if (text === shown) return
-      shown = text
-      show(others)
-    }
-
-    /** Reads again, once more after a read already running, so a change during it is not missed. */
-    function wake() {
-      if (reading) {
-        isAgain = true
-        return
-      }
-      reading = readOnce()
-        .catch(() => undefined)
-        .finally(() => {
-          reading = null
-          if (isAgain && !signal.aborted) {
-            isAgain = false
-            wake()
-          }
-        })
-    }
-
-    let watcher: FSWatcher | null = null
-    void privateFolder(home, folder)
-      .then(() => {
-        if (signal.aborted) return
-        watcher = watch(folder, () => wake())
-        watcher.on('error', () => undefined)
-      })
-      .catch(() => undefined)
-    const timer = setInterval(wake, OTHERS_POLL_MS)
-    timer.unref()
-    signal.addEventListener('abort', () => {
-      clearInterval(timer)
-      watcher?.close()
-    })
-    wake()
-  }
 
   return {
     shared: {
-      follow,
+      follow: (id, show, signal) => {
+        let shown = ''
+        followEnvelopes(home, signal, envelopes => {
+          const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs)
+          const text = JSON.stringify(others)
+          if (text === shown) return
+          shown = text
+          show(others)
+        })
+      },
       send: (sessionId, press) => {
-        const pressedAt = Math.max(now(), lastPressedAt + 1)
-        lastPressedAt = pressedAt
-        const id = `${pressedAt.toString(36)}-${randomBytes(4).toString('hex')}`
+        const { id, pressedAt } = pressStamp(now())
         return sendPress(files, home, sessionId, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS })
       },
+    },
+  }
+}
+
+/** The Others tab's reads and presses, which the panel's source makes for the session `thisId` it shows. */
+export type OthersPanel = {
+  /** Follows the shared sessions while `signal` lives, and calls `changed` when what the tab draws may have changed. */
+  follow(changed: () => void, signal: AbortSignal): void
+  /** The tab now, and whether a press or an Open session on it still changes with the clock. */
+  tab(thisId: string): { others: OthersTab; isMoving: boolean }
+  /** Sends `p` to the session of the Others row `p.id`. Null when no Others row has that id. */
+  press(thisId: string, p: RowPress): Promise<string | null> | null
+  /**
+   * Runs Open session on the Others row `id`, which reads "Opening the session…" at once. A copy runs here, and calls
+   * `changed` with its result. A switch returns its omp session's file, for the host to switch to once the panel
+   * closed, and `switched` then takes its outcome.
+   */
+  open(thisId: string, id: string, changed: () => void): { file: string; switched(error: string | null): string } | null
+}
+
+/**
+ * The Others tab's calls, when omp has a shared inbox. They keep the presses made on it, and Open session's results,
+ * in memory across panels, so a press still out reads so when the panel opens again.
+ */
+export function othersPanel(
+  { shared, now, settleWindowMs }: OthersDeps,
+  copy: (text: string) => Promise<string | null>,
+): OthersPanel | null {
+  if (!shared) return null
+  const { home, isAlive } = shared
+  const files = privateFiles(home)
+  let envelopes: HerdrEnvelope[] = []
+  let pending: OthersPress[] = []
+  let opened: Record<string, LocalResult> = {}
+
+  const tab = (thisId: string): { others: OthersTab; isMoving: boolean } => {
+    const at = now()
+    pending = settleOthers(pending, envelopes, at)
+    opened = Object.fromEntries(
+      Object.entries(opened).filter(([, r]) => r.state === 'pending' || at - r.at <= SETTLED_MS),
+    )
+    const others = othersTab({ envelopes, thisId, isAlive, now: at, settleWindowMs, presses: pending, opened })
+
+    // A press out to an ended session, or past its wait, reads the same until its session answers.
+    const isMoving =
+      pending.some(p => p.outcome !== null || (p.isRunning && at - p.at < OTHERS_PRESS_WAIT_MS)) ||
+      Object.keys(opened).length > 0
+
+    return { others, isMoving }
+  }
+  const rowOf = (thisId: string, id: string): OthersRow | undefined => {
+    const { running, ended } = tab(thisId).others
+    return [...running, ...(ended?.groups ?? [])].flatMap(g => g.rows).find(r => r.id === id)
+  }
+
+  return {
+    follow: (changed, signal) => {
+      let shown = ''
+      followEnvelopes(home, signal, read => {
+        envelopes = read
+        pending = settleOthers(pending, read, now())
+        const text = JSON.stringify(read.map(e => [e.sessionId, e.writtenAt, isRunning(e, isAlive)]))
+        if (text === shown) return
+        shown = text
+        changed()
+      })
+    },
+    tab,
+    press: (thisId, p) => {
+      const row = rowOf(thisId, p.id)
+      if (!row) return null
+      const action = row.row.actions.find(
+        a =>
+          actionId(a.press) === actionId(p) &&
+          (a.press.action !== 'answer' || (p.action === 'answer' && a.press.option === p.option)),
+      )
+      const { id, pressedAt } = pressStamp(now())
+      const made = pressOthers(
+        pending,
+        row,
+        { press: p, label: action?.label ?? '', kind: action?.kind ?? 'talk' },
+        pressedAt,
+        id,
+      )
+      if (!made) return Promise.resolve(null)
+      pending = made.pending
+      return sendPress(files, home, row.sessionId, made.file).then(
+        () => null,
+        (err: unknown) => {
+          pending = pending.filter(x => x.pressId !== id)
+          return err instanceof Error ? err.message : String(err)
+        },
+      )
+    },
+    open: (thisId, id, changed) => {
+      const effect = rowOf(thisId, id)?.openSession
+      if (!effect) return null
+      const result = (error: string | null) => {
+        opened = { ...opened, [id]: openSessionResult(effect, now(), error) }
+        return feedbackText({ is: 'local', result: opened[id]! }, 'omp')
+      }
+      opened = { ...opened, [id]: openSessionResult(effect, now()) }
+      if (effect.is === 'switch') return { file: effect.file, switched: result }
+      void copy(effect.text)
+        .catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
+        .then(error => {
+          result(error)
+          changed()
+        })
+      return null
     },
   }
 }
