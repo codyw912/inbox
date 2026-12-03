@@ -9911,8 +9911,10 @@ function handleClick(screen, ui, target, now) {
     return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now);
   if (kind === CLOSE_TARGET)
     return { ui, close: true };
-  if (ui.isHelpShown || !isListedTab2(ui.tab))
+  if (ui.isHelpShown || kind === "row" && decodeURIComponent(id) === ui.typing)
     return { ui };
+  if (!isListedTab2(ui.tab))
+    return pageClick(screen, ui, kind, decodeURIComponent(id), Number(index), now);
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find((l) => l.id === decodeURIComponent(id));
   const undo = kind === "undo" ? line?.settled?.undo : undefined;
   if (line && undo)
@@ -9930,6 +9932,21 @@ function handleClick(screen, ui, target, now) {
     return { ui };
   const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } };
   return activate(screen, focused, line, button, now);
+}
+function pageClick(screen, ui, kind, id, index, now) {
+  const page = screen.view.statusPage;
+  const isUnfolded = (f) => ui.statusUnfolded.includes(f);
+  const isCollapsed = collapsedIn(screen.view);
+  const target = statusKeyRows(page, isUnfolded, isCollapsed).find((t) => t.id === id);
+  if (!target)
+    return { ui };
+  const on = { ...ui, typing: null, selectedId: id, focus: null, pageReveal: id };
+  if (kind === "button")
+    return handleKey(screen, { ...on, focus: { rowId: id, index } }, "enter", now);
+  const folds = target.keys.filter((k) => k.press.action === "toggle-fold" || k.press.action === "toggle-collapse");
+  const wasSelected = statusSelected(page, ui.selectedId, isUnfolded, isCollapsed)?.id === id;
+  const fold = folds.length === target.keys.length || wasSelected ? folds[0] : undefined;
+  return fold ? handleKey(screen, on, fold.hotkey, now) : { ui: on };
 }
 function pageKey(screen, ui, key, now) {
   const page = screen.view.statusPage;
@@ -10542,10 +10559,7 @@ function rowOf(line, isSelected, d) {
   head.push(span(line.title, tint ?? titleToken));
   if (line.status)
     head.push(span(`  ${line.status.text}`, muted(line.status.tone)), span(line.status.rest, "muted"));
-  if (line.settled)
-    head.push(span("  "), ...mark ? [mark] : [], span(line.settled.label, line.settled.tone === "done" ? token("done") : "muted"));
-  else if (line.feedback && !statusUnder)
-    head.push(span("  "), ...mark ? [mark] : [], span(line.feedback.text, muted(line.feedback.tone)));
+  const tail = line.settled ? [...mark ? [mark] : [], span(line.settled.label, line.settled.tone === "done" ? token("done") : "muted")] : line.feedback && !statusUnder ? [...mark ? [mark] : [], span(line.feedback.text, muted(line.feedback.tone))] : [];
   const lines = [];
   if (!isClosedUp) {
     const tree = isOpen ? askLines(line, ui.optionsShown.includes(line.id)) : [];
@@ -10572,6 +10586,7 @@ function rowOf(line, isSelected, d) {
     isSelected,
     isOpen,
     head,
+    tail,
     age: line.age !== null && line.settled === null ? ago(now - line.age) : null,
     lines,
     buttons: line.isTabButtons || isOpen && !isClosedUp && !isTyping ? line.buttons.map((b, i) => buttonOf(b, isSelected && i === focused, buttonTarget(line.id, i))) : [],
@@ -10605,16 +10620,22 @@ function blocksOf(entries, d) {
   const selected = resolveSelected(linesOf(entries), ui.selectedId);
   const out = [];
   let fold = null;
+  let isUnderPr = false;
   for (const e of entries) {
     const endsFold = e.kind === "heading" || e.kind === "row" && e.line.depth === 0;
     if (fold && !fold.isEnded && endsFold)
       fold = null;
     const into = fold ? fold.block.children : out;
+    if (e.kind === "row" && e.line.depth === 0)
+      isUnderPr = e.line.isPrHead === true;
+    else if (e.kind === "note")
+      isUnderPr = false;
     if (e.kind === "heading") {
       const head = [...e.mark ? [span(`${e.mark.text} `, token(e.mark.tone))] : [], span(e.text, "strong")];
       into.push({
         kind: "heading",
         id: `heading ${e.text} ${e.aside ?? ""}`,
+        depth: isUnderPr ? 1 : 0,
         head,
         count: e.count || null,
         aside: e.aside ?? null
@@ -10628,13 +10649,7 @@ function blocksOf(entries, d) {
       const glyph = entry.isRunning ? runningMark(d.now) : textMark(entry.mark);
       into.push({ kind: "legend", mark: span(glyph, muted(entry.tone)), words: entry.words });
     } else if (e.kind === "note")
-      into.push({
-        kind: "note",
-        text: {
-          spans: [span(e.text, e.isStrong ? "strong" : e.isPlain ? null : "muted")],
-          ...e.isWhole ? {} : { max: 3 }
-        }
-      });
+      into.push(noteBlock(e));
     else if (e.kind === "row") {
       const { line } = e;
       const isSelected = line.id === selected?.id;
@@ -10649,11 +10664,172 @@ function blocksOf(entries, d) {
   }
   return out;
 }
+var noteBlock = (e) => ({
+  kind: "note",
+  text: {
+    spans: [span(e.text, e.isStrong ? "strong" : e.isPlain ? null : "muted")],
+    ...e.isWhole ? {} : { max: 3 }
+  }
+});
+
+// src/panel-native-page.ts
+var dim = (text) => ({ spans: [span(text, "muted")], max: STATUS_TEXT_LINES });
+var markSpan = (m, now) => span(`${m.isRunning ? runningMark(now) : textMark(m.mark)} `, m.tone ? token(m.tone) : "muted");
+var parentSpan = (p, d) => p.foldCount === 0 ? [] : [
+  span(` ${parentChevron(isParentCollapsed(p, d.isCollapsed), p.foldCount)}`, p.id === d.selected ? "accent" : "muted")
+];
+var foldSpan = (id, foldId, d) => span(` ${foldGlyph(d.ui.statusUnfolded.includes(foldId))}`, id === d.selected ? "accent" : "muted");
+function buttonsOf(id, d) {
+  const keys = drawnKeys({ id, keys: d.targets.get(id) ?? [] });
+  if (d.ui.typing !== null || keys.every((k) => k.press.action === "toggle-fold"))
+    return [];
+  const isSelected = id === d.selected;
+  const focus = isSelected ? pageFocus({ id, keys }, d.ui) : -1;
+  return keys.map((k, i) => ({
+    label: k.label,
+    keys: isSelected ? [k.hotkey] : [],
+    variant: k.emphasis === "quiet" ? "quiet" : "default",
+    isFocused: i === focus,
+    isOut: false,
+    target: buttonTarget(id, i)
+  }));
+}
+function card(id, depth, head, lines, d) {
+  const isSelected = id === d.selected;
+  return {
+    kind: "row",
+    id,
+    target: d.targets.has(id) ? rowTarget2(id) : null,
+    tone: null,
+    depth,
+    isSelected,
+    isOpen: isSelected,
+    head,
+    tail: [],
+    age: null,
+    lines,
+    buttons: buttonsOf(id, d),
+    field: null,
+    status: null,
+    undo: null
+  };
+}
+function statusBlocks(row, d) {
+  const at = (head, lines = []) => [card(row.id, row.depth, head, lines, d)];
+  if (row.kind === "subject")
+    return at([
+      markSpan(row, d.now),
+      span(row.name, row.id === d.selected ? "strong" : null),
+      ...row.stall ? [span(`${STALL_GAP}${row.stall.text}`, "muted")] : [],
+      ...parentSpan(row, d)
+    ], [
+      ...row.waitsOn ? [{ spans: [span(row.waitsOn, token("needsYou"))], max: STATUS_TEXT_LINES }] : [],
+      ...row.text ? [dim(row.text)] : [],
+      ...row.merged ? [dim(mergedLine(row.merged, () => true))] : [],
+      ...row.was ? [dim(`${WAS_PREFIX}${row.was}`)] : []
+    ]);
+  if (row.kind === "child")
+    return at([markSpan(row, d.now), span(row.name, "muted")]);
+  if (row.kind === "fold")
+    return at([markSpan({ ...row, isRunning: false }, d.now), span(row.text, "muted")]);
+  if (row.kind === "more")
+    return at([span(row.text, "muted")]);
+  if (row.kind === "done-fold")
+    return at([span(row.text, row.id === d.selected ? "strong" : "muted"), foldSpan(row.id, row.id, d)]);
+  if (row.kind === "part")
+    return [
+      {
+        kind: "heading",
+        id: row.id,
+        depth: 0,
+        head: [span(row.text, row.isTitle ? "strong" : "muted")],
+        count: null,
+        aside: null
+      },
+      ...row.description ? [{ kind: "note", text: dim(row.description) }] : []
+    ];
+  const counts = row.counts.flatMap((c, n) => [
+    ...n > 0 ? [span(STALL_GAP, "muted")] : [],
+    span(c.mark, c.tone ? token(c.tone) : "muted"),
+    span(` ${c.text}`, "muted")
+  ]);
+  return [{ kind: "note", text: { spans: counts } }];
+}
+function goalCard(out, d) {
+  const last = out.at(-1);
+  if (last?.kind === "row" && last.id === GOAL_KEYS_ID)
+    return last;
+  const goal = card(GOAL_KEYS_ID, 0, [], [], d);
+  out.push(goal);
+  return goal;
+}
+function goalBlocks(part, d, out) {
+  const field = { hint: GOAL_FIELD.placeholder, text: d.ui.drafts[GOAL_KEYS_ID]?.text ?? "" };
+  if (part.is === "heading") {
+    const { mark } = part;
+    const goal = goalCard(out, d);
+    goal.head = [
+      ...mark ? [markSpan({ ...mark, isRunning: false }, d.now)] : [],
+      span(part.text, mark ? token(mark.tone) : "muted")
+    ];
+  } else if (part.is === "title") {
+    const goal = goalCard(out, d);
+    const g = part.suggestion === null ? part.goal : null;
+    if (part.isTyping)
+      goal.field = field;
+    else if (part.suggestion)
+      goal.lines.push(dim(suggestedGoalOffer(part.suggestion.text)));
+    else
+      goal.lines.push(g ? { spans: [span(g.text, "strong")] } : dim(NO_GOAL_TEXT));
+    if (g?.was)
+      goal.lines.push(dim(`${WAS_PREFIX}${g.was}`));
+    if (g?.now)
+      goal.lines.push(dim(g.now));
+    if (g?.awaiting)
+      goal.lines.push(dim(g.awaiting));
+  } else if (part.is === "keys")
+    goalCard(out, d);
+  else if (part.is === "suggestion")
+    goalCard(out, d).lines.push(dim(suggestedGoalOffer(part.offer.text)));
+  else if (part.is === "field")
+    goalCard(out, d).field = field;
+  else if (part.is === "fold") {
+    const { id, text } = part.fold;
+    out.push(card(id, 0, [span(text, id === d.selected ? "strong" : "muted"), foldSpan(id, id, d)], [], d));
+  } else if (part.is === "milestone") {
+    const m = part.row;
+    const isBold = m.isChanged || m.id === d.selected;
+    const name = span(m.name, m.isMuted ? "muted" : isBold ? "strong" : null);
+    const chevron = m.foldId === null ? parentSpan(m, d) : [foldSpan(m.id, m.foldId, d)];
+    const lines = m.foldId === null ? [...m.text ? [dim(m.text)] : [], ...m.was ? [dim(`${WAS_PREFIX}${m.was}`)] : []] : [];
+    out.push(card(m.id, 0, [markSpan({ ...m, isRunning: false }, d.now), name, ...chevron], lines, d));
+  } else if (part.is === "later")
+    out.push({ kind: "heading", id: "later", depth: 0, head: [span(LATER_TEXT, "muted")], count: null, aside: null });
+}
+function pageBlocksOf(entries, screen, ui, now) {
+  const page = screen.view.statusPage;
+  const isUnfolded = (id) => ui.statusUnfolded.includes(id);
+  const isCollapsed = collapsedIn(screen.view);
+  const targets = new Map(statusKeyRows(page, isUnfolded, isCollapsed).map((t) => [t.id, t.keys]));
+  const selected = ui.typing === null ? statusSelected(page, ui.selectedId, isUnfolded, isCollapsed)?.id ?? null : null;
+  const d = { ui, now, selected, targets, isCollapsed };
+  const blocks = [];
+  const subjects = [];
+  for (const e of entries) {
+    if (e.kind === "goal")
+      goalBlocks(e.part, d, blocks);
+    else if (e.kind === "page") {
+      subjects.push(...seenSubjectIds(e.row));
+      blocks.push(...statusBlocks(e.row, d));
+    } else if (e.kind === "note" && e.text !== "")
+      blocks.push(noteBlock(e));
+  }
+  return { blocks, subjects };
+}
 
 // src/panel-native.ts
-var isNativeTab = (ui) => ui.isHelpShown || ui.tab !== "overview";
 var keycaps = (key) => key.includes(" ") ? key.split(" ") : /^[\u2190\u2192\u2191\u2193]+$/u.test(key) ? [...key] : [key];
-function describePanel(screen, ui, now, painted) {
+function describePanel(screen, ui, now) {
   const { view } = screen;
   const counts = {
     needsYou: view.needsYou.count,
@@ -10671,17 +10847,20 @@ function describePanel(screen, ui, now, painted) {
   const notice = ui.notice !== null && now - ui.notice.at < SETTLED_MS ? ui.notice : null;
   const host = screen.herdrModFailure ? [bannerOf("herdr-mod-failed", screen.herdrModFailure)] : [];
   const banners = [...screen.isDemo ? [bannerOf("demo", DEMO_NOTICE)] : [], ...tabBarBanners(host, error, notice)];
+  const entries = entriesOf(screen, ui, ui.tab, now);
+  const page = ui.tab === "overview" && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now) : null;
   return {
     tabs,
     active: ui.tab,
     close: ui.isHelpShown ? null : { label: "Close", keys: ["esc"], variant: "quiet", isFocused: false, isOut: false, target: CLOSE_TARGET },
     banners: banners.map((b) => ({ tone: BANNER_TONES2[b.tone], lead: b.lead, body: b.body })),
-    body: painted ? [{ kind: "lines", lines: painted.body }] : blocksOf(entriesOf(screen, ui, ui.tab, now), { screen, ui, now }),
-    hints: footerHints(screen, ui, painted?.isPageScrolling ?? false).map((h) => ({
+    body: page ? page.blocks : blocksOf(entries, { screen, ui, now }),
+    hints: footerHints(screen, ui, false).map((h) => ({
       keys: keycaps(h.key),
       label: h.label
     })),
-    model: modelText(screen)
+    model: modelText(screen),
+    subjects: page?.subjects ?? []
   };
 }
 
@@ -10829,11 +11008,24 @@ function createPanel(deps) {
     render(width) {
       return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines;
     },
-    describe(width) {
+    describe() {
       if (screen === null)
         return null;
-      const now = shownNow();
-      return describePanel(screen, ui, now, isNativeTab(ui) ? null : paint(screen, width, now));
+      const view = describePanel(screen, ui, shownNow());
+      if (view.subjects.length > 0)
+        source.showedRows(view.subjects);
+      return view;
+    },
+    draft() {
+      return ui.typing === null ? null : ui.drafts[ui.typing]?.text ?? "";
+    },
+    edit(text) {
+      const id = ui.typing;
+      if (id === null)
+        return;
+      const since = ui.drafts[id]?.since ?? deps.now();
+      ui = { ...ui, drafts: { ...ui.drafts, [id]: { text, since } } };
+      deps.requestRender();
     },
     handleInput(key, text) {
       if (screen !== null)
@@ -12324,7 +12516,7 @@ function tooBigMilestones(o) {
     return isOpen(m) && work.length > MILESTONE_SUBJECTS && hasWorkToSplit ? [[m.id, work.length]] : [];
   }));
 }
-function goalBlocks(o, now) {
+function goalBlocks2(o, now) {
   if (o === null)
     return [];
   const g = o.goal;
@@ -12433,13 +12625,13 @@ function headText(o) {
     return "(none yet)";
   return `${o.head.title} | ${o.head.description || "(no description yet)"}`;
 }
-function statusBlocks({ last, asks, tasks, now }) {
+function statusBlocks2({ last, asks, tasks, now }) {
   const { open, finished } = subjectsText(last, now);
   const running = runningText(last, now);
   const held = asksText(last, asks);
   const list = tasksText(tasks);
   return [
-    ...goalBlocks(last, now),
+    ...goalBlocks2(last, now),
     `<head>${NL5}${headText(last)}${NL5}</head>`,
     `<subjects>${NL5}${open}${NL5}</subjects>`,
     ...finished === "" ? [] : [`<finished>${NL5}${finished}${NL5}</finished>`],
@@ -12451,7 +12643,7 @@ function statusBlocks({ last, asks, tasks, now }) {
 function statusPrompt(input, ex) {
   const person = personText(ex.person, ex.trigger);
   return [
-    ...statusBlocks(input),
+    ...statusBlocks2(input),
     `<person>${NL5}${clipMiddle(person, 4000, 1500)}${NL5}</person>`,
     `<activity>${NL5}${clipMiddle(ex.activity.join(NL5), 2500, 500)}${NL5}</activity>`,
     `<reply>${NL5}${clipMiddle(numberBlocks(ex.reply), 12000, 4000)}${NL5}</reply>`
@@ -12460,7 +12652,7 @@ function statusPrompt(input, ex) {
 function statusMidTurnPrompt(input, turn) {
   return [
     'The turn is still running. Treat <person> and <activity> as the exchange so far: there is no reply yet. Answer with the changes the work so far makes. Where it stands says what works so far and what is left, never what the agent is doing: "CSV export works, PDF not started", not "export edits underway" or "writing the PDF export". When a piece has started and nothing in it works yet, say that: "PDF export started, not working yet", not "PDF edits begun, untested".',
-    ...statusBlocks(input),
+    ...statusBlocks2(input),
     `<person>${NL5}${clipMiddle(personText(turn.person, turn.trigger), 4000, 1500)}${NL5}</person>`,
     `<activity>${NL5}${clipMiddle(turn.activity.join(NL5), 2500, 500)}${NL5}</activity>`
   ].join(NL5);
@@ -12468,7 +12660,7 @@ function statusMidTurnPrompt(input, turn) {
 function statusCatchUpPrompt(input, transcript) {
   return [
     "Treat the conversation in <conversation> as the exchange. Its start may be cut. Answer with the changes that bring the list to where the conversation ends. A conversation often names one piece of work several ways. Match each piece to its subject in <subjects> or <finished> before you write NEW. A finished piece that the conversation only retells gets no line.",
-    ...statusBlocks(input),
+    ...statusBlocks2(input),
     `<conversation>${NL5}${numberBlocks(transcript)}${NL5}</conversation>`
   ].join(NL5);
 }
@@ -13199,30 +13391,46 @@ function buttonNode(tui, b, key) {
   });
 }
 var textNode = (tui, key, t) => tui.jsx("text", { key, spans: t.spans.length > 0 ? t.spans : [{ t: " " }], wrap: "word", lines: t.max });
-function rowNode(tui, r) {
+function indented2(tui, depth, key, node) {
+  if (depth === 0)
+    return node;
+  const step = tui.jsx("text", { key: "indent", spans: [{ t: " ".repeat(depth * 2) }], wrap: "none", shrink: 0 });
+  return tui.jsx("row", { key, children: [step, node] });
+}
+function rowNode(tui, r, editor) {
   const { jsx } = tui;
-  const head = jsx("row", {
-    key: "head",
-    gap: "sm",
-    align: "baseline",
-    children: [
-      jsx("text", { key: "title", spans: r.head, wrap: "word", grow: 1 }),
-      ...r.undo ? [buttonNode(tui, r.undo, "undo")] : [],
-      ...r.age ? [jsx("text", { key: "age", spans: [{ t: r.age, s: "muted" }], shrink: 0 })] : []
-    ]
-  });
+  const isCut = r.tail.length > 0 && !r.isOpen;
+  const ends = [
+    ...r.tail.length > 0 ? [jsx("text", { key: "tail", spans: r.tail, wrap: "none", shrink: 0 })] : [],
+    ...r.undo ? [buttonNode(tui, r.undo, "undo")] : [],
+    ...r.age ? [jsx("text", { key: "age", spans: [{ t: r.age, s: "muted" }], shrink: 0 })] : []
+  ];
+  const head = r.head.length > 0 || ends.length > 0 ? [
+    jsx("row", {
+      key: "head",
+      gap: "sm",
+      align: "baseline",
+      children: [
+        jsx("text", {
+          key: "title",
+          spans: r.head,
+          wrap: isCut ? "none" : "word",
+          truncate: isCut ? "end" : undefined,
+          grow: 1
+        }),
+        ...ends
+      ]
+    })
+  ] : [];
   const field = r.field && [
     jsx("col", {
       key: "field",
       role: "inbox.panel.field",
-      children: [
-        jsx("text", { spans: [{ t: `${r.field.hint}:`, s: "muted" }] }),
-        jsx("text", { spans: [{ t: r.field.text }, { t: " ", s: "mark" }], wrap: "word" })
-      ]
+      children: [jsx("text", { spans: [{ t: `${r.field.hint}:`, s: "muted" }] }), editor]
     })
   ];
   const buttons = r.buttons.map((b, i) => buttonNode(tui, b, `b${i}`));
-  return jsx("card", {
+  const card = jsx("card", {
     key: r.id,
     motionKey: r.id,
     role: "inbox.panel.row",
@@ -13230,23 +13438,23 @@ function rowNode(tui, r) {
     variant: r.isSelected || r.tone ? undefined : "bare",
     tone: r.tone ?? undefined,
     actions: r.target ? { click: r.target } : undefined,
+    grow: 1,
     children: [
-      head,
+      ...head,
       ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
       ...buttons.length > 0 ? [jsx("row", { key: "buttons", gap: "xs", wrap: true, children: buttons })] : [],
       ...field ?? [],
       ...r.status ? [textNode(tui, "status", { spans: r.status })] : []
     ]
   });
+  return indented2(tui, r.depth, r.id, card);
 }
-function blockNode(tui, b, width, click) {
+function blockNode(tui, b, reach) {
   const { jsx } = tui;
   if (b.kind === "row")
-    return rowNode(tui, b);
+    return rowNode(tui, b, reach.editor);
   if (b.kind === "note")
     return textNode(tui, undefined, b.text);
-  if (b.kind === "lines")
-    return jsx("col", { key: "painted", children: ternLines(tui, b.lines, width) });
   if (b.kind === "banner")
     return jsx("card", {
       tone: b.tone,
@@ -13270,19 +13478,20 @@ function blockNode(tui, b, width, click) {
       ]
     });
   if (b.kind === "heading")
-    return jsx("row", {
+    return indented2(tui, b.depth, b.id, jsx("row", {
       key: b.id,
       motionKey: b.id,
       role: "inbox.panel.heading",
       gap: "sm",
       align: "center",
+      grow: 1,
       children: [
         jsx("text", { key: "head", spans: b.head, shrink: 0 }),
         ...b.count ? [jsx("badge", { key: "count", text: String(b.count) })] : [],
         jsx("spacer", { key: "gap", grow: 1 }),
         ...b.aside ? [jsx("text", { key: "aside", spans: [{ t: b.aside, s: "muted" }], shrink: 0 })] : []
       ]
-    });
+    }));
   return jsx("section", {
     key: b.id,
     motionKey: b.id,
@@ -13290,16 +13499,16 @@ function blockNode(tui, b, width, click) {
     head: b.isSelected ? [{ t: "\u276F ", s: "accent" }, ...b.head] : b.head,
     collapsible: true,
     collapsed: !b.isOpen,
-    onToggle: () => click(b.target),
-    children: b.isOpen ? b.children.map((c) => blockNode(tui, c, width, click)) : []
+    onToggle: () => reach.click(b.target),
+    children: b.isOpen ? b.children.map((c) => blockNode(tui, c, reach)) : []
   });
 }
-function nativeNodes(tui, view, width, click) {
+function nativeNodes(tui, view, reach) {
   const { jsx } = tui;
   const pick = (id) => {
     const tab = view.tabs.find((t) => t.id === id);
     if (tab)
-      click(tab.target);
+      reach.click(tab.target);
   };
   const tabs = jsx("tabs", {
     key: "tabs",
@@ -13339,7 +13548,7 @@ function nativeNodes(tui, view, width, click) {
       role: "inbox.panel.body",
       gap: "xs",
       transition: "layout",
-      children: view.body.map((b) => blockNode(tui, b, width, click))
+      children: view.body.map((b) => blockNode(tui, b, reach))
     }),
     jsx("row", {
       key: "footer",
@@ -13358,12 +13567,27 @@ function nativeNodes(tui, view, width, click) {
 function panelNode(tui, isTern, columns, open) {
   const { frame, redraw } = frames(tui);
   const panel = open(redraw);
+  const field = { text: tui.signal(""), cursor: tui.signal(0) };
+  const sync = () => {
+    const text = panel.draft();
+    if (text === null || text === field.text.peek())
+      return;
+    field.text.set(text);
+    field.cursor.set(text.length);
+  };
   const input = (key, text) => {
     panel.handleInput(key, text);
+    sync();
     return true;
   };
+  let isEditorKey = false;
   const keys = {
-    onKey: (key) => key.kind === "release" || input(key.id, key.text ?? ""),
+    onKey: (key) => {
+      if (!isEditorKey)
+        return key.kind === "release" || input(key.id, key.text ?? "");
+      isEditorKey = false;
+      return false;
+    },
     onPaste: (paste) => input("", paste.text)
   };
   if (!isTern) {
@@ -13376,8 +13600,30 @@ function panelNode(tui, isTern, columns, open) {
     });
     return { node, panel };
   }
+  const editor = tui.jsx("editor", {
+    key: "editor",
+    text: field.text,
+    cursor: field.cursor,
+    maxLines: 6,
+    onEdit: (edit) => {
+      const was = field.text.peek();
+      if (edit.len !== was.length)
+        return;
+      const text = was.slice(0, edit.from) + edit.text + was.slice(edit.to);
+      field.text.set(text);
+      field.cursor.set(edit.cursor);
+      panel.edit(text);
+    },
+    onKey: (key) => {
+      if (key.kind === "release")
+        return false;
+      isEditorKey = panel.draft() !== null && key.id !== "enter" && key.id !== "escape";
+      return !isEditorKey && input(key.id, key.text ?? "");
+    }
+  });
   const click = (target) => {
     panel.click(target);
+    sync();
     redraw();
   };
   const node = tui.jsx("col", {
@@ -13387,9 +13633,11 @@ function panelNode(tui, isTern, columns, open) {
     onAction: click,
     children: () => {
       frame();
+      const view = panel.describe();
+      if (view)
+        return nativeNodes(tui, view, { click, editor });
       const width = ternColumns(columns());
-      const view = panel.describe(width);
-      return view ? nativeNodes(tui, view, width, click) : ternLines(tui, panel.render(width), width);
+      return ternLines(tui, panel.render(width), width);
     }
   });
   return { node, panel };

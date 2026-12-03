@@ -154,35 +154,59 @@ function buttonNode<Node>(tui: Tui<Node>, b: NativeButton, key: string): Node {
 const textNode = <Node>(tui: Tui<Node>, key: string | undefined, t: NativeText) =>
   tui.jsx('text', { key, spans: t.spans.length > 0 ? t.spans : [{ t: ' ' }], wrap: 'word', lines: t.max })
 
+/** `node` set in `depth` steps of two cells, as a PR's threads sit under the PR and a Status row under its parent. */
+function indented<Node>(tui: Tui<Node>, depth: number, key: string, node: Node): Node {
+  if (depth === 0) return node
+  const step = tui.jsx('text', { key: 'indent', spans: [{ t: ' '.repeat(depth * 2) }], wrap: 'none', shrink: 0 })
+
+  return tui.jsx('row', { key, children: [step, node] })
+}
+
+/** What the body's nodes reach: the click a target names, and the one editor the open field draws. */
+type Reach<Node> = { click: (target: string) => void; editor: Node }
+
 /**
- * A row as a card: its head and age, then while it is open its lines, its buttons in the plan's order, its reply
- * field and the status under its buttons. A row that is not selected draws bare, so the selected one stands out.
+ * A row as a card: its head, its tail, Undo and age, then while it is open its lines, its buttons in the plan's
+ * order, its field and the status under its buttons. A tail stays on the head's line: a row that is not open cuts its
+ * title to make room for it. A row that is not selected draws bare, so the selected one stands out.
  */
-function rowNode<Node>(tui: Tui<Node>, r: NativeRow): Node {
+function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
   const { jsx } = tui
-  const head = jsx('row', {
-    key: 'head',
-    gap: 'sm',
-    align: 'baseline',
-    children: [
-      jsx('text', { key: 'title', spans: r.head, wrap: 'word', grow: 1 }),
-      ...(r.undo ? [buttonNode(tui, r.undo, 'undo')] : []),
-      ...(r.age ? [jsx('text', { key: 'age', spans: [{ t: r.age, s: 'muted' }], shrink: 0 })] : []),
-    ],
-  })
+  const isCut = r.tail.length > 0 && !r.isOpen
+  const ends = [
+    ...(r.tail.length > 0 ? [jsx('text', { key: 'tail', spans: r.tail, wrap: 'none', shrink: 0 })] : []),
+    ...(r.undo ? [buttonNode(tui, r.undo, 'undo')] : []),
+    ...(r.age ? [jsx('text', { key: 'age', spans: [{ t: r.age, s: 'muted' }], shrink: 0 })] : []),
+  ]
+  const head =
+    r.head.length > 0 || ends.length > 0
+      ? [
+          jsx('row', {
+            key: 'head',
+            gap: 'sm',
+            align: 'baseline',
+            children: [
+              jsx('text', {
+                key: 'title',
+                spans: r.head,
+                wrap: isCut ? 'none' : 'word',
+                truncate: isCut ? 'end' : undefined,
+                grow: 1,
+              }),
+              ...ends,
+            ],
+          }),
+        ]
+      : []
   const field = r.field && [
     jsx('col', {
       key: 'field',
       role: 'inbox.panel.field',
-      children: [
-        jsx('text', { spans: [{ t: `${r.field.hint}:`, s: 'muted' }] }),
-        jsx('text', { spans: [{ t: r.field.text }, { t: ' ', s: 'mark' }], wrap: 'word' }),
-      ],
+      children: [jsx('text', { spans: [{ t: `${r.field.hint}:`, s: 'muted' }] }), editor],
     }),
   ]
   const buttons = r.buttons.map((b, i) => buttonNode(tui, b, `b${i}`))
-
-  return jsx('card', {
+  const card = jsx('card', {
     key: r.id,
     motionKey: r.id,
     role: 'inbox.panel.row',
@@ -190,21 +214,23 @@ function rowNode<Node>(tui: Tui<Node>, r: NativeRow): Node {
     variant: r.isSelected || r.tone ? undefined : 'bare',
     tone: r.tone ?? undefined,
     actions: r.target ? { click: r.target } : undefined,
+    grow: 1,
     children: [
-      head,
+      ...head,
       ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
       ...(buttons.length > 0 ? [jsx('row', { key: 'buttons', gap: 'xs', wrap: true, children: buttons })] : []),
       ...(field ?? []),
       ...(r.status ? [textNode(tui, 'status', { spans: r.status })] : []),
     ],
   })
+
+  return indented(tui, r.depth, r.id, card)
 }
 
-function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, width: number, click: (target: string) => void): Node {
+function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, reach: Reach<Node>): Node {
   const { jsx } = tui
-  if (b.kind === 'row') return rowNode(tui, b)
+  if (b.kind === 'row') return rowNode(tui, b, reach.editor)
   if (b.kind === 'note') return textNode(tui, undefined, b.text)
-  if (b.kind === 'lines') return jsx('col', { key: 'painted', children: ternLines(tui, b.lines, width) })
   if (b.kind === 'banner')
     return jsx('card', {
       tone: b.tone,
@@ -228,19 +254,25 @@ function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, width: number, click: (
       ],
     })
   if (b.kind === 'heading')
-    return jsx('row', {
-      key: b.id,
-      motionKey: b.id,
-      role: 'inbox.panel.heading',
-      gap: 'sm',
-      align: 'center',
-      children: [
-        jsx('text', { key: 'head', spans: b.head, shrink: 0 }),
-        ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
-        jsx('spacer', { key: 'gap', grow: 1 }),
-        ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
-      ],
-    })
+    return indented(
+      tui,
+      b.depth,
+      b.id,
+      jsx('row', {
+        key: b.id,
+        motionKey: b.id,
+        role: 'inbox.panel.heading',
+        gap: 'sm',
+        align: 'center',
+        grow: 1,
+        children: [
+          jsx('text', { key: 'head', spans: b.head, shrink: 0 }),
+          ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
+          jsx('spacer', { key: 'gap', grow: 1 }),
+          ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
+        ],
+      }),
+    )
 
   return jsx('section', {
     key: b.id,
@@ -249,17 +281,17 @@ function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, width: number, click: (
     head: b.isSelected ? [{ t: '❯ ', s: 'accent' }, ...b.head] : b.head,
     collapsible: true,
     collapsed: !b.isOpen,
-    onToggle: () => click(b.target),
-    children: b.isOpen ? b.children.map(c => blockNode(tui, c, width, click)) : [],
+    onToggle: () => reach.click(b.target),
+    children: b.isOpen ? b.children.map(c => blockNode(tui, c, reach)) : [],
   })
 }
 
 /** The panel's description as Tern's own controls: the tabs and Close, the notices, the body, and the footer's keys. */
-function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, width: number, click: (target: string) => void): Node[] {
+function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, reach: Reach<Node>): Node[] {
   const { jsx } = tui
   const pick = (id: string) => {
     const tab = view.tabs.find(t => t.id === id)
-    if (tab) click(tab.target)
+    if (tab) reach.click(tab.target)
   }
   const tabs = jsx('tabs', {
     key: 'tabs',
@@ -304,7 +336,7 @@ function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, width: number, cli
       role: 'inbox.panel.body',
       gap: 'xs',
       transition: 'layout',
-      children: view.body.map(b => blockNode(tui, b, width, click)),
+      children: view.body.map(b => blockNode(tui, b, reach)),
     }),
     jsx('row', {
       key: 'footer',
@@ -321,12 +353,20 @@ function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, width: number, cli
   ]
 }
 
+/** An edit Tern's editor reports: the text from `from` to `to` replaced, the caret after it, on text `len` long. */
+type TextEdit = { from: number; to: number; text: string; cursor: number; len: number }
+
 /**
  * The `/inbox full` panel under a root that takes the keys with omp's key names, as the panel's `handleKey` reads them.
  * `open` builds the panel with the redraw it calls. A terminal paints its lines as a canvas. Tern draws the panel's
- * description as its own controls: native tabs, rows as cards with Tern buttons, folds as sections, and the footer's
- * keys as keycaps. Each click reaches the target `handleClick` reads, so a click does what the key does. The tabs that
- * do not draw natively yet draw their painted lines as text nodes of styled spans, a marked span a click reaches.
+ * description as its own controls: native tabs, rows as cards with Tern buttons, folds as sections, the footer's keys
+ * as keycaps, and the open field, a reply's or the goal's, as Tern's editor. Each click reaches the target
+ * `handleClick` reads, so a click does what the key does.
+ *
+ * The editor is one node, made once so it keeps Tern's focus across redraws. Until the person clicks into it, the root
+ * takes every key and the panel types them into the field, which the editor then shows. Once it has the focus, it
+ * edits as omp's prompt does and reports each edit, and Enter and Esc still send and cancel through the panel's keys.
+ * A key that reaches it after the field closed goes to the panel.
  */
 export function panelNode<Node>(
   tui: Tui<Node>,
@@ -336,12 +376,27 @@ export function panelNode<Node>(
 ) {
   const { frame, redraw } = frames(tui)
   const panel = open(redraw)
+  const field = { text: tui.signal(''), cursor: tui.signal(0) }
+  /** The field's draft into the editor, after a key or click the panel applied. */
+  const sync = () => {
+    const text = panel.draft()
+    if (text === null || text === field.text.peek()) return
+    field.text.set(text)
+    field.cursor.set(text.length)
+  }
   const input = (key: string, text: string) => {
     panel.handleInput(key, text)
+    sync()
     return true
   }
+  /** Set while a key the editor has the focus for passes the root, so the editor edits with it. */
+  let isEditorKey = false
   const keys = {
-    onKey: (key: Key) => key.kind === 'release' || input(key.id, key.text ?? ''),
+    onKey: (key: Key) => {
+      if (!isEditorKey) return key.kind === 'release' || input(key.id, key.text ?? '')
+      isEditorKey = false
+      return false
+    },
     onPaste: (paste: { text: string }) => input('', paste.text),
   }
   if (!isTern) {
@@ -354,8 +409,28 @@ export function panelNode<Node>(
     })
     return { node, panel }
   }
+  const editor = tui.jsx('editor', {
+    key: 'editor',
+    text: field.text,
+    cursor: field.cursor,
+    maxLines: 6,
+    onEdit: (edit: TextEdit) => {
+      const was = field.text.peek()
+      if (edit.len !== was.length) return
+      const text = was.slice(0, edit.from) + edit.text + was.slice(edit.to)
+      field.text.set(text)
+      field.cursor.set(edit.cursor)
+      panel.edit(text)
+    },
+    onKey: (key: Key) => {
+      if (key.kind === 'release') return false
+      isEditorKey = panel.draft() !== null && key.id !== 'enter' && key.id !== 'escape'
+      return !isEditorKey && input(key.id, key.text ?? '')
+    },
+  })
   const click = (target: string) => {
     panel.click(target)
+    sync()
     redraw()
   }
   const node = tui.jsx('col', {
@@ -365,9 +440,10 @@ export function panelNode<Node>(
     onAction: click,
     children: () => {
       frame()
+      const view = panel.describe()
+      if (view) return nativeNodes(tui, view, { click, editor })
       const width = ternColumns(columns())
-      const view = panel.describe(width)
-      return view ? nativeNodes(tui, view, width, click) : ternLines(tui, panel.render(width), width)
+      return ternLines(tui, panel.render(width), width)
     },
   })
 

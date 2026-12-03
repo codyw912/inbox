@@ -213,13 +213,15 @@ export const CLOSE_TARGET = 'close'
  * Applies a click on a mark `target`. A tab click shows the tab, as its key does. A click on a fold opens or shuts it.
  * A click on a row's title selects the row, and on the selected row opens it while it is shut, as Enter does. A click
  * on a button presses it, as focusing it and pressing Enter does. A click on a settled row's Undo undoes that row, as
- * the Undo key does for the latest one, and the close button closes the panel, as Esc does.
+ * the Undo key does for the latest one, and the close button closes the panel, as Esc does. A click on the row whose
+ * field takes the keys leaves it open. The Status page's clicks are `pageClick`'s.
  */
 export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, now: number): KeyResult {
   const [kind = '', id = '', index] = target.split(':')
   if (kind === 'tab') return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now)
   if (kind === CLOSE_TARGET) return { ui, close: true }
-  if (ui.isHelpShown || !isListedTab(ui.tab)) return { ui }
+  if (ui.isHelpShown || (kind === 'row' && decodeURIComponent(id) === ui.typing)) return { ui }
+  if (!isListedTab(ui.tab)) return pageClick(screen, ui, kind, decodeURIComponent(id), Number(index), now)
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find(l => l.id === decodeURIComponent(id))
   const undo = kind === 'undo' ? line?.settled?.undo : undefined
   if (line && undo) return { ui: withSelection({ ...ui, typing: null }, line.id), press: undo }
@@ -237,6 +239,25 @@ export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, no
   const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } }
 
   return activate(screen, focused, line, button, now)
+}
+
+/**
+ * A click on the Status page. On a target's button it presses it, as focusing it and pressing Enter does. On a target
+ * it selects it, and folds it as its fold key does when folding is all it does, or when it was already selected.
+ */
+function pageClick(screen: PanelScreen, ui: PanelUi, kind: string, id: string, index: number, now: number): KeyResult {
+  const page = screen.view.statusPage
+  const isUnfolded = (f: string) => ui.statusUnfolded.includes(f)
+  const isCollapsed = collapsedIn(screen.view)
+  const target = statusKeyRows(page, isUnfolded, isCollapsed).find(t => t.id === id)
+  if (!target) return { ui }
+  const on: PanelUi = { ...ui, typing: null, selectedId: id, focus: null, pageReveal: id }
+  if (kind === 'button') return handleKey(screen, { ...on, focus: { rowId: id, index } }, 'enter', now)
+  const folds = target.keys.filter(k => k.press.action === 'toggle-fold' || k.press.action === 'toggle-collapse')
+  const wasSelected = statusSelected(page, ui.selectedId, isUnfolded, isCollapsed)?.id === id
+  const fold = folds.length === target.keys.length || wasSelected ? folds[0] : undefined
+
+  return fold ? handleKey(screen, on, fold.hotkey, now) : { ui: on }
 }
 
 /**

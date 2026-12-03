@@ -17,7 +17,7 @@ import { TONE_TOKENS } from './panel-spans'
 import type { PanelScreen, PanelUi, Tone } from './panel'
 
 /** A run of text in one Tern span token: `muted`, `strong`, a tone such as `accent` or `warning`, or none. */
-type NativeSpan = { t: string; s?: string }
+export type NativeSpan = { t: string; s?: string }
 /** A line of spans. `max` clamps it to that many wrapped lines, as the terminal clamps a detail. */
 export type NativeText = { spans: NativeSpan[]; max?: number }
 /** The tone of a card or banner. */
@@ -49,8 +49,10 @@ export type NativeRow = {
   isSelected: boolean
   /** Selected and not collapsed: it shows its context, buttons and field. */
   isOpen: boolean
-  /** Its lead mark, title, status words, and the press result or settled label after them. */
+  /** Its lead mark, title and status words. */
   head: NativeSpan[]
+  /** The press result or settled label after the title, which stays on its line: the title gives way to it. */
+  tail: NativeSpan[]
   age: string | null
   /** The lines under the head: an open ask's context and options, a comment, the detail, the file. */
   lines: NativeText[]
@@ -77,21 +79,20 @@ export type NativeFold = {
 type NativeHeading = {
   kind: 'heading'
   id: string
+  /** The steps it sits in, as a PR's thread and check groups sit under the PR. */
+  depth: number
   head: NativeSpan[]
   count: number | null
   aside: string | null
 }
 type NativeNote = { kind: 'note'; text: NativeText }
-/** Lines the panel paints as text: the Status page, which does not draw natively yet. */
-type NativeLines = { kind: 'lines'; lines: string[] }
 /** A notice in the body, as the PRs tab's GitHub notice. */
 type NativeBanner = { kind: 'banner'; tone: NativeTone; lead: string; body: string | null }
 /** A key Help lists, its keys in a column `column` cells wide, and what it does. */
 type NativeKey = { kind: 'key'; keys: string; does: string; column: number }
 /** A mark Help lists, and what it means. */
 type NativeLegend = { kind: 'legend'; mark: NativeSpan; words: string }
-export type NativeBlock =
-  NativeRow | NativeFold | NativeHeading | NativeNote | NativeLines | NativeBanner | NativeKey | NativeLegend
+export type NativeBlock = NativeRow | NativeFold | NativeHeading | NativeNote | NativeBanner | NativeKey | NativeLegend
 
 export const BANNER_TONES: Record<BannerTone, NativeTone> = {
   error: 'error',
@@ -102,8 +103,9 @@ export const BANNER_TONES: Record<BannerTone, NativeTone> = {
 
 type NativeDraw = { screen: PanelScreen; ui: PanelUi; now: number }
 
-const span = (t: string, s?: string | null): NativeSpan => (s ? { t, s } : { t })
-const token = (tone: Tone | 'dim' | null | undefined) => (tone === 'dim' ? 'muted' : tone ? TONE_TOKENS[tone] : null)
+export const span = (t: string, s?: string | null): NativeSpan => (s ? { t, s } : { t })
+export const token = (tone: Tone | 'dim' | null | undefined) =>
+  tone === 'dim' ? 'muted' : tone ? TONE_TOKENS[tone] : null
 const muted = (tone: Tone | null | undefined) => token(tone) ?? 'muted'
 
 /** The most lines a comment and a detail take, as in the terminal. */
@@ -165,14 +167,11 @@ function rowOf(line: Line, isSelected: boolean, d: NativeDraw): NativeRow {
   const titleToken = line.isDim ? 'muted' : line.titleTone ? token(line.titleTone) : isOpen ? 'strong' : null
   head.push(span(line.title, tint ?? titleToken))
   if (line.status) head.push(span(`  ${line.status.text}`, muted(line.status.tone)), span(line.status.rest, 'muted'))
-  if (line.settled)
-    head.push(
-      span('  '),
-      ...(mark ? [mark] : []),
-      span(line.settled.label, line.settled.tone === 'done' ? token('done') : 'muted'),
-    )
-  else if (line.feedback && !statusUnder)
-    head.push(span('  '), ...(mark ? [mark] : []), span(line.feedback.text, muted(line.feedback.tone)))
+  const tail: NativeSpan[] = line.settled
+    ? [...(mark ? [mark] : []), span(line.settled.label, line.settled.tone === 'done' ? token('done') : 'muted')]
+    : line.feedback && !statusUnder
+      ? [...(mark ? [mark] : []), span(line.feedback.text, muted(line.feedback.tone))]
+      : []
   const lines: NativeText[] = []
   if (!isClosedUp) {
     const tree = isOpen ? askLines(line, ui.optionsShown.includes(line.id)) : []
@@ -196,6 +195,7 @@ function rowOf(line: Line, isSelected: boolean, d: NativeDraw): NativeRow {
     isSelected,
     isOpen,
     head,
+    tail,
     age: line.age !== null && line.settled === null ? ago(now - line.age) : null,
     lines,
     buttons:
@@ -245,15 +245,20 @@ export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
   const selected = resolveSelected(linesOf(entries), ui.selectedId)
   const out: NativeBlock[] = []
   let fold: { block: NativeFold; isEnded: boolean } | null = null
+  /** Whether the entries are a PR's thread and check groups, under the PR's own line. */
+  let isUnderPr = false
   for (const e of entries) {
     const endsFold = e.kind === 'heading' || (e.kind === 'row' && e.line.depth === 0)
     if (fold && !fold.isEnded && endsFold) fold = null
     const into = fold ? fold.block.children : out
+    if (e.kind === 'row' && e.line.depth === 0) isUnderPr = e.line.isPrHead === true
+    else if (e.kind === 'note') isUnderPr = false
     if (e.kind === 'heading') {
       const head = [...(e.mark ? [span(`${e.mark.text} `, token(e.mark.tone))] : []), span(e.text, 'strong')]
       into.push({
         kind: 'heading',
         id: `heading ${e.text} ${e.aside ?? ''}`,
+        depth: isUnderPr ? 1 : 0,
         head,
         count: e.count || null,
         aside: e.aside ?? null,
@@ -265,14 +270,7 @@ export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
       const { entry } = e
       const glyph = entry.isRunning ? runningMark(d.now) : textMark(entry.mark)
       into.push({ kind: 'legend', mark: span(glyph, muted(entry.tone)), words: entry.words })
-    } else if (e.kind === 'note')
-      into.push({
-        kind: 'note',
-        text: {
-          spans: [span(e.text, e.isStrong ? 'strong' : e.isPlain ? null : 'muted')],
-          ...(e.isWhole ? {} : { max: 3 }),
-        },
-      })
+    } else if (e.kind === 'note') into.push(noteBlock(e))
     else if (e.kind === 'row') {
       const { line } = e
       const isSelected = line.id === selected?.id
@@ -287,3 +285,12 @@ export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
 
   return out
 }
+
+/** A note's line, strong, plain or muted, clamped to 3 lines unless it is the page's whole content. */
+export const noteBlock = (e: Entry & { kind: 'note' }): NativeBlock => ({
+  kind: 'note',
+  text: {
+    spans: [span(e.text, e.isStrong ? 'strong' : e.isPlain ? null : 'muted')],
+    ...(e.isWhole ? {} : { max: 3 }),
+  },
+})

@@ -11,7 +11,7 @@ import { describePanel } from '../src/panel-native'
 import type { NativeBlock, NativeFold, NativeRow } from '../src/panel-native-rows'
 import { NOW, firstQuestion, plannedLabels, screenOf } from './panel-harness'
 
-const describe = (screen: PanelScreen, ui: PanelUi) => describePanel(screen, ui, NOW, null)
+const describe = (screen: PanelScreen, ui: PanelUi) => describePanel(screen, ui, NOW)
 const textOf = (b: { head: { t: string }[] }) => b.head.map(s => s.t).join('')
 
 /** Every block, folds' children included. */
@@ -160,4 +160,40 @@ test('Help draws its keys and marks natively', () => {
   const kinds = describe(screenOf(), { ...INITIAL_UI, isHelpShown: true }).body.map(b => b.kind)
   expect(kinds).toContain('key')
   expect(kinds).toContain('legend')
+})
+
+test("Status draws the goal, milestones and rows as cards with their plan's buttons, and counts its subjects as seen", () => {
+  const screen = screenOf()
+  const view = describe(screen, { ...INITIAL_UI, tab: 'overview' })
+  const rows = rowsOf(view.body)
+  const goal = rows.find(r => r.id === 'goal')!
+  expect(goal.lines.length).toBeGreaterThan(0)
+  expect(headingsOf(view.body)).toContain('Later')
+  const viewing = rows.find(r => r.buttons.some(b => b.label.startsWith('View')))!
+  expect(viewing.target).not.toBeNull()
+  expect(rows.some(r => r.depth > 0)).toBe(true)
+  expect(view.subjects.length).toBeGreaterThan(0)
+})
+
+test("a click on a Status button reaches its key's press, and a click on a fold folds it as its key does", () => {
+  const screen = screenOf()
+  const ui: PanelUi = { ...INITIAL_UI, tab: 'overview' }
+  const rows = rowsOf(describe(screen, ui).body)
+  const viewing = rows.find(r => r.buttons.some(b => b.label.startsWith('View')))!
+  const on = { ...ui, selectedId: viewing.id }
+  const button = rowsOf(describe(screen, on).body).find(r => r.id === viewing.id)!.buttons[0]!
+  const clicked = handleClick(screen, ui, button.target, NOW).ui
+  const keyed = handleKey(screen, on, button.keys[0]!, NOW).ui
+  expect([clicked.tab, clicked.selectedId]).toEqual([keyed.tab, keyed.selectedId])
+  const fold = rows.find(r => r.target && r.buttons.length === 0 && r.head.some(s => s.t.trim() === '›'))!
+  expect(handleClick(screen, ui, fold.target!, NOW).ui.statusUnfolded.length).toBe(1)
+})
+
+test('a settled row keeps its label after the title, and a PR thread group sits under its PR', () => {
+  const screen = screenOf()
+  const settled = rowsOf(describe(screen, INITIAL_UI).body).find(r => r.tail.length > 0)!
+  expect(settled.head.map(s => s.t).join('')).not.toContain(settled.tail.at(-1)!.t)
+  const prs = flat(describe(screen, { ...INITIAL_UI, tab: 'prs' }).body)
+  expect(prs.filter(b => b.kind === 'heading').every(b => b.kind === 'heading' && b.depth === 1)).toBe(true)
+  expect(rowsOf(prs).filter(r => r.depth === 1).length).toBeGreaterThan(0)
 })

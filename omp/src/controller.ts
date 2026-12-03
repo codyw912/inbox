@@ -14,7 +14,7 @@ import { INITIAL_UI, drawPanel, holdsOf, isAnimating, noticeFor, tallestTabHeigh
 import type { PanelPress, PanelScreen, PanelUi, Style } from './panel'
 import { afterHandOff, handleClick, handleKey, isLineWaiting } from './panel-keys'
 import type { KeyResult } from './panel-keys'
-import { describePanel, isNativeTab } from './panel-native'
+import { describePanel } from './panel-native'
 import type { NativePanel } from './panel-native'
 import { followRows } from './panel-tabs'
 import type { SeenRows } from './panel-tabs'
@@ -77,12 +77,16 @@ type PanelDeps = {
 
 export type Panel = {
   render(width: number): string[]
-  /** The panel as Tern's own controls, or null until the session is read. `width` lays out the tabs it still paints. */
-  describe(width: number): NativePanel | null
+  /** The panel as Tern's own controls, or null until the session is read. */
+  describe(): NativePanel | null
   /** `key` is the parsed key name and `text` the printable text the key types. */
   handleInput(key: string, text?: string): void
   /** Applies a click on a span the panel marked with `Style.click`, naming `target`. */
   click(target: string): void
+  /** The text in the open field, a reply's or the goal's, or null while none is open. */
+  draft(): string | null
+  /** Puts `text` in the open field, as Tern's editor changed it. */
+  edit(text: string): void
   start(): Promise<void>
   dispose(): void
 }
@@ -239,11 +243,22 @@ export function createPanel(deps: PanelDeps): Panel {
     render(width) {
       return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines
     },
-    describe(width) {
+    describe() {
       if (screen === null) return null
-      const now = shownNow()
+      const view = describePanel(screen, ui, shownNow())
+      if (view.subjects.length > 0) source.showedRows(view.subjects)
 
-      return describePanel(screen, ui, now, isNativeTab(ui) ? null : paint(screen, width, now))
+      return view
+    },
+    draft() {
+      return ui.typing === null ? null : (ui.drafts[ui.typing]?.text ?? '')
+    },
+    edit(text) {
+      const id = ui.typing
+      if (id === null) return
+      const since = ui.drafts[id]?.since ?? deps.now()
+      ui = { ...ui, drafts: { ...ui.drafts, [id]: { text, since } } }
+      deps.requestRender()
     },
     handleInput(key, text) {
       if (screen !== null) apply(handleKey(screen, ui, key, deps.now(), text))

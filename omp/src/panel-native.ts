@@ -1,6 +1,6 @@
 // The `/inbox full` panel as plain node descriptions, which `host-views.ts` draws in Tern as Tern's own controls: the
-// tab bar, the notices, the rows of Asks, Finds and Others, and the footer's keys. It imports no omp package, so tests
-// assert it as data. A terminal paints `panel.ts:drawPanel`'s lines instead.
+// tab bar, the notices, the Status page, the rows of Asks, Finds, PRs and Others, Help, and the footer's keys. It
+// imports no omp package, so tests assert it as data. A terminal paints `panel.ts:drawPanel`'s lines instead.
 import type { Tab } from '../../types'
 import { DEMO_NOTICE, bannerOf, tabBarBanners } from '../../hooks/banners'
 import { SETTLED_MS } from '../../hooks/timing'
@@ -9,6 +9,7 @@ import type { ShownTab } from '../../hooks/tabs'
 import { footerError } from '../../hooks/view'
 import { entriesOf } from './panel-entries'
 import { CLOSE_TARGET, tabTarget } from './panel-keys'
+import { pageBlocksOf } from './panel-native-page'
 import { BANNER_TONES, blocksOf } from './panel-native-rows'
 import type { NativeBlock, NativeButton, NativeTone } from './panel-native-rows'
 import { TONE_TOKENS } from './panel-spans'
@@ -32,19 +33,15 @@ export type NativePanel = {
   hints: NativeHint[]
   /** The model that runs the inbox update. */
   model: string
+  /** The Status subjects the page shows, which count as seen. */
+  subjects: string[]
 }
-
-/** The body `drawPanel` painted for a tab that does not draw natively yet, and whether it scrolls. */
-type PaintedBody = { body: string[]; isPageScrolling: boolean }
-
-/** Whether the shown tab draws natively: every tab and Help but the Status page, which draws painted lines. */
-export const isNativeTab = (ui: PanelUi) => ui.isHelpShown || ui.tab !== 'overview'
 
 /** A hint's key as keycaps: "←→" as two, "j k" as two, and a named key as one. */
 const keycaps = (key: string) => (key.includes(' ') ? key.split(' ') : /^[←→↑↓]+$/u.test(key) ? [...key] : [key])
 
-/** The panel as Tern draws it. `painted` is the body for a tab `isNativeTab` leaves painted, else null. */
-export function describePanel(screen: PanelScreen, ui: PanelUi, now: number, painted: PaintedBody | null): NativePanel {
+/** The panel as Tern draws it. */
+export function describePanel(screen: PanelScreen, ui: PanelUi, now: number): NativePanel {
   const { view } = screen
   const counts: Record<Tab, number> = {
     needsYou: view.needsYou.count,
@@ -62,6 +59,8 @@ export function describePanel(screen: PanelScreen, ui: PanelUi, now: number, pai
   const notice = ui.notice !== null && now - ui.notice.at < SETTLED_MS ? ui.notice : null
   const host = screen.herdrModFailure ? [bannerOf('herdr-mod-failed', screen.herdrModFailure)] : []
   const banners = [...(screen.isDemo ? [bannerOf('demo', DEMO_NOTICE)] : []), ...tabBarBanners(host, error, notice)]
+  const entries = entriesOf(screen, ui, ui.tab, now)
+  const page = ui.tab === 'overview' && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now) : null
 
   return {
     tabs,
@@ -70,13 +69,12 @@ export function describePanel(screen: PanelScreen, ui: PanelUi, now: number, pai
       ? null
       : { label: 'Close', keys: ['esc'], variant: 'quiet', isFocused: false, isOut: false, target: CLOSE_TARGET },
     banners: banners.map(b => ({ tone: BANNER_TONES[b.tone], lead: b.lead, body: b.body })),
-    body: painted
-      ? [{ kind: 'lines', lines: painted.body }]
-      : blocksOf(entriesOf(screen, ui, ui.tab, now), { screen, ui, now }),
-    hints: footerHints(screen, ui, painted?.isPageScrolling ?? false).map(h => ({
+    body: page ? page.blocks : blocksOf(entries, { screen, ui, now }),
+    hints: footerHints(screen, ui, false).map(h => ({
       keys: keycaps(h.key),
       label: h.label,
     })),
     model: modelText(screen),
+    subjects: page?.subjects ?? [],
   }
 }
