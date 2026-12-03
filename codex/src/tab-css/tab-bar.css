@@ -77,3 +77,16 @@ nav {
   color: var(--muted);
   font-size: 12px;
 }
+/* Five tabs need more room for their words than four. */
+@container tab-bar (width < 420px) {
+  .tabs.with-others .tab-symbol {
+    display: inline;
+  }
+  .tabs.with-others .tab-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: clip;
+    clip-path: inset(50%);
+  }
+}

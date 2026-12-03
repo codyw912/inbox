@@ -15,6 +15,8 @@ import { questionHistoryPlace } from './question-history'
 import { listHooksTrust } from './hook-trust'
 import { codexOnWrite, herdrLog } from './host'
 import { codexHerdrAsk, followCodexPresses, followSharedCodexPresses, startCodexInHerdrApp } from './server-herdr'
+import { followOthers } from './server-others'
+import type { CodexOthers } from './server-others'
 import { sharedHome } from '../../hooks/all-sessions'
 import { COMPARE_PAGE_FILE } from '../../hooks/press-messages'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
@@ -56,6 +58,19 @@ function followHerdrPresses(dir: string, log: (text: string) => void) {
   }
 }
 
+/** Where the running handler keeps how to stop following the other sessions, so a reloaded handler stops the one before it. */
+const OTHERS = Symbol.for('inbox.others')
+
+/** Follows the shared inbox's other sessions for the tab's Others tab, or is undefined when no shared inbox is on. */
+function followSharedOthers(log: (text: string) => void): CodexOthers | undefined {
+  const shared = globalThis as { [OTHERS]?: CodexOthers }
+  shared[OTHERS]?.stop()
+  const home = sharedHome(process.env)
+  shared[OTHERS] = home ? followOthers(home, Date.now, log) : undefined
+
+  return shared[OTHERS]
+}
+
 export function createHandler(
   dir: string,
   loadError: () => string | null = () => null,
@@ -86,6 +101,7 @@ export function createHandler(
     onWrite: codexOnWrite(process.env, run, dir, Date.now, log),
     followHerdrPresses: followHerdrPresses(dir, log),
     ...(sharedHome(process.env) && { ownerPid: process.pid }),
+    others: followSharedOthers(log),
     herdrAsk: codexHerdrAsk(process.env, join(here, 'herdr-mod')),
     openCatchUp: startUpdate && {
       codexHome,

@@ -13,6 +13,7 @@ import type { RowTrack } from '../../hooks/row-motion'
 import type { HostContext } from './tab-host'
 import type { DrawnPrs, OpenPrBlock } from './tab-pr-steps'
 import type { DrawnStatus } from './tab-status-steps'
+import type { DrawnOthers } from './tab-others-steps'
 import type { BannerLine } from './tab-line-steps'
 import type { HerdrAsk } from '../../hooks/herdr-ask'
 
@@ -94,6 +95,8 @@ export const entering = new Set<string>()
 export const undoing = new Set<string>()
 /** Folds whose list still shrinks after a press folded them, by the list's motion key after `closed-`. */
 export const closingFolds = new Set<string>()
+/** The Others tab's folds the person opened, which is the ended sessions' fold. It starts folded. */
+export const othersUnfolded = new Set<string>()
 /** A row's or PR block's track, and what it drew open, which it still draws while its height shrinks over it. */
 type DrawnRow = { track: RowTrack; openRow?: Row; openBlock?: OpenPrBlock }
 export const drawnRows = new Map<string, DrawnRow>()
@@ -178,6 +181,13 @@ class TabState {
   lastStatus: DrawnStatus | null = null
   /** The banners under the tab bar as the last draw drew them, or null before a view. */
   lastBanners: BannerLine[] | null = null
+  /** The Others tab as the last draw drew it, or null when that draw showed another tab. */
+  lastOthers: DrawnOthers | null = null
+  /**
+   * The Others tab's open row: its id, or null once the person closed it, its place, which the next row takes when
+   * it goes, and when it opened. Null until the person opens one, and the first row draws open.
+   */
+  othersOpen: { id: string | null; index: number; openedAt: number } | null = null
   requested = 0
   shown = 0
   activePresses = 0

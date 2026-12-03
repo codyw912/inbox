@@ -11,6 +11,7 @@ export const SHARED = [
   'client-names',
   'others-presses',
   'others-tab',
+  'others-open',
   'collapse',
   'conversation',
   'demo',

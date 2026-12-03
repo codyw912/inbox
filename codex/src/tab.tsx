@@ -12,7 +12,9 @@ import type { DrawnStatus } from './tab-status-steps'
 import { later, dispose, request, applyHost, READ_TIMEOUT_MS } from './tab-host'
 import type { HostContext } from './tab-host'
 import { measure, animateDraw, revealSelected, applyPageVariables, wakeForMoves } from './tab-motion'
-import { switchTab, drawnTab, selectedIndex, select, rowActions } from './tab-selection'
+import { switchTab, drawnTab, selectedIndex, select, rowActions, isOthersShown } from './tab-selection'
+import { othersKey } from './tab-others-steps'
+import { Others } from './tab-others'
 import { restoreState } from './tab-swap'
 import { read, poll } from './tab-read'
 import { foldAllHere } from './tab-fold-all'
@@ -73,6 +75,8 @@ function App({
         prs ? (
           <Prs v={v} prs={prs} now={now} />
         ) : null
+      ) : shown === 'others' ? (
+        <Others v={v} drawn={tabState.lastOthers ?? { running: [], ended: null }} now={now} />
       ) : (
         <StatusTab v={v} drawn={status ?? { head: [], fold: [], goal: [], rows: [] }} />
       )}
@@ -98,6 +102,7 @@ function draw() {
   tabState.lastPrs = step?.prs ?? null
   tabState.lastStatus = step?.status ?? null
   tabState.lastBanners = step?.banners ?? null
+  tabState.lastOthers = step?.others ?? null
   wakeForMoves()
   render(<App lists={tabState.lastLists} prs={tabState.lastPrs} status={tabState.lastStatus} />, root)
   animateDraw(before, step?.changed ?? new Set())
@@ -165,7 +170,7 @@ document.addEventListener(
       draw()
       return
     }
-    const switched = shownTabs().find(t => t.hotkey === e.key)
+    const switched = shownTabs(isOthersShown()).find(t => t.hotkey === e.key)
     if (switched) {
       switchTab(switched.id)
       draw()
@@ -177,6 +182,10 @@ document.addEventListener(
       return
     }
     const t = drawnTab()
+    if (t === 'others' && !tabState.isHelpShown) {
+      if (othersKey(e.key)) e.preventDefault()
+      return
+    }
     if (tabState.isHelpShown || !isRowTab(t)) return
     const tabKey =
       t === 'prs'

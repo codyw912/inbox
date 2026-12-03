@@ -125,9 +125,9 @@ export function holdsOf(args: Record<string, unknown>): Holds {
   }
 }
 
-/** The tab the page says it shows, or null for anything that is not a tab. */
-export function shownTabOf(raw: unknown): ShownTab | null {
-  return isShownTab(raw) ? raw : null
+/** The tab the page says it shows, or null for anything that is not a tab, as Others is where the server has no Others tab. */
+export function shownTabOf(raw: unknown, isOthersShown: boolean): ShownTab | null {
+  return isShownTab(raw, isOthersShown) ? raw : null
 }
 
 export function stamped(tabHtml: string): string {

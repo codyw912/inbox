@@ -9139,10 +9139,12 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
     const view = viewOf(current, now(), holds);
     const trust = isDemo ? null : hooksTrustNow(current, id);
     const herdrAsk = isDemo ? null : await deps.herdrAsk?.view().catch(() => null);
+    const others = isDemo ? void 0 : await deps.others?.tab(id);
     return {
       ...view,
       ...trust ? { hooksTrust: trust } : {},
       ...herdrAsk ? { herdrAsk } : {},
+      ...others ? { others } : {},
       thread: id,
       isFetchingPrs: !isDemo && prFetches.isFetching(id),
       isGhMissing: !isDemo && isGhMissing,

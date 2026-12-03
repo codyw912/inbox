@@ -49,7 +49,8 @@ export function restoreState(incoming?: Kept) {
   }
   if (kept?.version !== 1 && kept?.version !== 2) return
   tabState.isDemo = kept.isDemo
-  if (isShownTab(kept.tab)) tabState.tab = kept.tab
+  // Others is kept here, and draws as Asks until a view says the server has it.
+  if (isShownTab(kept.tab, true)) tabState.tab = kept.tab
   // A page swap is not a leave, so the rows the old page kept in place stay.
   if (typeof kept.shownSince === 'number') tabState.shownSince = kept.shownSince
   for (const t of ARRIVAL_TABS) {

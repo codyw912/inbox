@@ -21,10 +21,18 @@ export function switchTab(to: ShownTab) {
   tabState.isHelpShown = false
 }
 
-/** The tab drawn: the shown tab, or Asks in place of a Status while the view has no Status page, as from an older server. */
+/**
+ * The tab drawn: the shown tab, or Asks in place of a Status while the view has no Status page, as from an older
+ * server, and in place of Others while the server has no Others tab.
+ */
 export function drawnTab(): ShownTab {
-  return tabState.tab === 'overview' && !tabState.view?.statusPage ? 'needsYou' : tabState.tab
+  const { tab, view } = tabState
+
+  return (tab === 'overview' && !view?.statusPage) || (tab === 'others' && !view?.others) ? 'needsYou' : tab
 }
+
+/** Whether the tab draws Others: while the server has the shared inbox on. */
+export const isOthersShown = (): boolean => tabState.view?.others !== undefined
 
 export function follow(v: View, added: Record<Tab, string[]>) {
   const shownTab = drawnTab()
@@ -92,6 +100,8 @@ export function keepPressedOpen(id: string) {
 
 export function isOpenGuarded(): boolean {
   const t = drawnTab()
+
+  if (t === 'others') return isGuarded(tabState.othersOpen?.openedAt ?? 0, Date.now())
 
   return isRowTab(t) && isGuarded(selection[t]?.openedAt ?? 0, Date.now())
 }
