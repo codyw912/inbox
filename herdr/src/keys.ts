@@ -42,7 +42,7 @@ function stepRow(blocks: Block[], by: 1 | -1): string | null {
 
 /** The press of the Undo the undo key presses on a row tab: the one whose row or PR closed last. */
 export function tabUndo(view: SessionView, tab: ShownTab, shownSince: number): RowPress | PrPress | null {
-  if (tab === 'overview') return null
+  if (tab === 'overview' || tab === 'others') return null
   const rows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows]
   const drawn = new Set(rows.filter(r => isDrawnInPlace(r, shownSince)).map(r => r.id))
   const lists = drawnLists(

@@ -355,7 +355,7 @@ const waitsOf = (groups: Group[], collapsed: string[]): RowWait[] =>
 export function rowWaits({ view, shownSince }: LookScreen, tab: ShownTab): RowWait[] {
   if (tab === 'prs') return prRowWaits(openPrViews(view.prs.drawn), view.lastActions, view.collapsed)
 
-  return tab === 'overview' ? [] : waitsOf(groupsOf(view, tab, shownSince), view.collapsed)
+  return tab === 'overview' || tab === 'others' ? [] : waitsOf(groupsOf(view, tab, shownSince), view.collapsed)
 }
 
 /**
@@ -421,6 +421,7 @@ export function tabBlocks(screen: LookScreen, ui: LookUi): Block[] {
     })
   }
   if (ui.tab === 'prs') return prTabBlocks(screen, ui.selected)
+  if (ui.tab === 'others') return []
 
   return rowTabBlocks(screen, ui, ui.tab)
 }

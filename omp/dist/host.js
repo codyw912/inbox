@@ -1616,12 +1616,14 @@ var TAB_NAMES = [
   { id: "overview", label: "Status", symbol: "\uD83E\uDDED" },
   { id: "needsYou", label: "Asks", symbol: "\uD83D\uDE4B" },
   { id: "findings", label: "Finds", symbol: "\uD83D\uDD0D" },
-  { id: "prs", label: "PRs", symbol: "\uD83D\uDD00" }
+  { id: "prs", label: "PRs", symbol: "\uD83D\uDD00" },
+  { id: "others", label: "Others", symbol: "\uD83D\uDC65" }
 ];
 var numbered = (tabs) => tabs.map((t, n) => ({ ...t, hotkey: String(n + 1) }));
-var SHOWN_TABS = numbered(TAB_NAMES);
-function shownTabs() {
-  return SHOWN_TABS;
+var SHOWN_TABS = numbered(TAB_NAMES.filter((t) => t.id !== "others"));
+var SHOWN_TABS_WITH_OTHERS = numbered(TAB_NAMES);
+function shownTabs(isOthersShown = false) {
+  return isOthersShown ? SHOWN_TABS_WITH_OTHERS : SHOWN_TABS;
 }
 var INBOX_COMMAND_TEXT = "Show where this session stands and what waits on you";
 var TAB_NAMINGS = ["words", "symbols"];
@@ -1636,13 +1638,14 @@ function fitTabs(layouts, fits) {
   return { naming: "symbols", layout: layouts.at(-1) };
 }
 function tabBadge(id, counts) {
-  return isRowTab(id) && counts[id] > 0 ? String(counts[id]) : null;
+  const count = id === "overview" ? 0 : id === "others" ? counts.others ?? 0 : counts[id];
+  return count > 0 ? String(count) : null;
 }
 function isListedTab(tab) {
   return tab === "needsYou" || tab === "findings";
 }
 function isRowTab(tab) {
-  return tab !== "overview";
+  return tab === "needsYou" || tab === "findings" || tab === "prs";
 }
 function screenTabOf(tab) {
   return { label: TAB_NAMES.find((t) => t.id === tab)?.label ?? tab, isPage: !isRowTab(tab) };
@@ -1654,8 +1657,10 @@ var LISTED_TABS = TAB_NAMES.filter((t) => isListedTab(t.id));
 function isMaybeStale(view, isReadFailed = false) {
   return isReadFailed || view.status.error !== null || view.status.isRetrying;
 }
-function bandCounts(view) {
-  return ROW_TABS.map((t) => ({ id: t.id, label: t.label, count: view[t.id].count })).filter((c) => c.count > 0);
+function bandCounts(view, others = 0) {
+  const rows = ROW_TABS.map((t) => ({ id: t.id, label: t.label, count: view[t.id].count }));
+  const fromOthers = { id: "others", label: screenTabOf("others").label, count: others };
+  return [...rows, fromOthers].filter((c) => c.count > 0);
 }
 function noCountsText(view, isReadFailed = false) {
   return isMaybeStale(view, isReadFailed) ? MAYBE_STALE_TEXT : NOTHING_NEEDED_TEXT;
@@ -8186,6 +8191,8 @@ function tabFolds(view, tab) {
   const none = { closed: [], statusFolds: [], parents: [], rows: [] };
   if (tab === "overview")
     return { ...none, ...statusFoldsOf(view) };
+  if (tab === "others")
+    return none;
   if (tab === "prs")
     return { ...none, rows: prRowWaits(openPrViews(view.prs.drawn), view.lastActions).map((r) => r.id) };
   const live = new Set((tab === "needsYou" ? [...view.needsYou.questions, ...view.needsYou.tasks] : view.findings.rows).filter((r) => r.state.is !== "settled").map((r) => r.id));
@@ -8220,8 +8227,10 @@ var EMPTY_TITLES = {
   needsYou: NOTHING_NEEDED_TEXT,
   findings: "No findings yet",
   prs: "No PRs",
-  prsFetching: "Checking for PRs\u2026"
+  prsFetching: "Checking for PRs\u2026",
+  others: "Nothing waits in other sessions"
 };
+var OTHERS_EMPTY_HINT = "Your other sessions' questions, tasks and findings show up here, under each session's name.";
 var EMPTY_STATUS_TEXT = {
   title: screenTabOf("overview").label,
   hint: "What this session's work is for, where each part stands, and what changed. It fills in once the work starts."
@@ -8230,6 +8239,8 @@ function prsEmptyHint(place) {
   return `Your PRs show here when this ${place} opens or links one, or when your branch has one.`;
 }
 function emptyTab(view, look) {
+  if (look.tab === "others")
+    return look.drawn > 0 ? null : { title: EMPTY_TITLES.others, hint: OTHERS_EMPTY_HINT, under: null };
   if (look.tab === "overview") {
     const page = view.statusPage;
     if (!page.isEmpty)

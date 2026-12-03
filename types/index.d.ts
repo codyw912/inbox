@@ -519,8 +519,11 @@ export type OldPresence = Away & {
 
 export type Tab = 'needsYou' | 'findings' | 'prs'
 
-/** A tab that shows a page instead of rows. `'overview'` is the Status tab, under the id it was saved with. */
-export type PageTab = 'overview'
+/**
+ * A tab that shows a page instead of this session's rows. `'overview'` is the Status tab, under the id it was saved
+ * with. `'others'` lists other sessions' open items, where the host has the shared inbox on.
+ */
+export type PageTab = 'overview' | 'others'
 
 /**
  * A tab's open row: its id, its position, and when a click or key opened it.

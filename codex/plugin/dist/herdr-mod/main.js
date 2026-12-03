@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-11-16T20:37:53.099Z. 268787 characters follow.
+// Built at 2026-12-03T18:29:15.231Z. 269518 characters follow.
 
 // src/main.ts
 import { View, div as div8 } from "gpui-kit";
@@ -81,21 +81,24 @@ var TAB_NAMES = [
   { id: "overview", label: "Status", symbol: "\uD83E\uDDED" },
   { id: "needsYou", label: "Asks", symbol: "\uD83D\uDE4B" },
   { id: "findings", label: "Finds", symbol: "\uD83D\uDD0D" },
-  { id: "prs", label: "PRs", symbol: "\uD83D\uDD00" }
+  { id: "prs", label: "PRs", symbol: "\uD83D\uDD00" },
+  { id: "others", label: "Others", symbol: "\uD83D\uDC65" }
 ];
 var numbered = (tabs) => tabs.map((t, n) => ({ ...t, hotkey: String(n + 1) }));
-var SHOWN_TABS = numbered(TAB_NAMES);
-function shownTabs() {
-  return SHOWN_TABS;
+var SHOWN_TABS = numbered(TAB_NAMES.filter((t) => t.id !== "others"));
+var SHOWN_TABS_WITH_OTHERS = numbered(TAB_NAMES);
+function shownTabs(isOthersShown = false) {
+  return isOthersShown ? SHOWN_TABS_WITH_OTHERS : SHOWN_TABS;
 }
 function tabBadge(id, counts) {
-  return isRowTab(id) && counts[id] > 0 ? String(counts[id]) : null;
+  const count = id === "overview" ? 0 : id === "others" ? counts.others ?? 0 : counts[id];
+  return count > 0 ? String(count) : null;
 }
 function isListedTab(tab) {
   return tab === "needsYou" || tab === "findings";
 }
 function isRowTab(tab) {
-  return tab !== "overview";
+  return tab === "needsYou" || tab === "findings" || tab === "prs";
 }
 function screenTabOf(tab) {
   return { label: TAB_NAMES.find((t) => t.id === tab)?.label ?? tab, isPage: !isRowTab(tab) };
@@ -3745,8 +3748,10 @@ var EMPTY_TITLES = {
   needsYou: NOTHING_NEEDED_TEXT,
   findings: "No findings yet",
   prs: "No PRs",
-  prsFetching: "Checking for PRs…"
+  prsFetching: "Checking for PRs…",
+  others: "Nothing waits in other sessions"
 };
+var OTHERS_EMPTY_HINT = "Your other sessions' questions, tasks and findings show up here, under each session's name.";
 var EMPTY_STATUS_TEXT = {
   title: screenTabOf("overview").label,
   hint: "What this session's work is for, where each part stands, and what changed. It fills in once the work starts."
@@ -3755,6 +3760,8 @@ function prsEmptyHint(place) {
   return `Your PRs show here when this ${place} opens or links one, or when your branch has one.`;
 }
 function emptyTab(view, look) {
+  if (look.tab === "others")
+    return look.drawn > 0 ? null : { title: EMPTY_TITLES.others, hint: OTHERS_EMPTY_HINT, under: null };
   if (look.tab === "overview") {
     const page = view.statusPage;
     if (!page.isEmpty)
@@ -4559,7 +4566,7 @@ var waitsOf = (groups, collapsed) => groups.flatMap((g) => g.rows).map((r) => ({
 function rowWaits({ view, shownSince }, tab) {
   if (tab === "prs")
     return prRowWaits(openPrViews(view.prs.drawn), view.lastActions, view.collapsed);
-  return tab === "overview" ? [] : waitsOf(groupsOf(view, tab, shownSince), view.collapsed);
+  return tab === "overview" || tab === "others" ? [] : waitsOf(groupsOf(view, tab, shownSince), view.collapsed);
 }
 function selectedOf(groups, selected, collapsed) {
   const isSettled = (id) => groups.some((g) => g.rows.some((r) => r.id === id && r.state.is === "settled"));
@@ -4612,6 +4619,8 @@ function tabBlocks(screen, ui) {
   }
   if (ui.tab === "prs")
     return prTabBlocks(screen, ui.selected);
+  if (ui.tab === "others")
+    return [];
   return rowTabBlocks(screen, ui, ui.tab);
 }
 
@@ -4745,7 +4754,7 @@ function stepRow(blocks, by) {
   return rows[next]?.id ?? null;
 }
 function tabUndo(view, tab, shownSince) {
-  if (tab === "overview")
+  if (tab === "overview" || tab === "others")
     return null;
   const rows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows];
   const drawn = new Set(rows.filter((r) => isDrawnInPlace(r, shownSince)).map((r) => r.id));
@@ -4906,6 +4915,8 @@ function tabFolds(view, tab) {
   const none = { closed: [], statusFolds: [], parents: [], rows: [] };
   if (tab === "overview")
     return { ...none, ...statusFoldsOf(view) };
+  if (tab === "others")
+    return none;
   if (tab === "prs")
     return { ...none, rows: prRowWaits(openPrViews(view.prs.drawn), view.lastActions).map((r) => r.id) };
   const live = new Set((tab === "needsYou" ? [...view.needsYou.questions, ...view.needsYou.tasks] : view.findings.rows).filter((r) => r.state.is !== "settled").map((r) => r.id));
