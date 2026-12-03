@@ -132,6 +132,12 @@ export type OmpPresses = {
 }
 
 /**
+ * How long after `watch` returns its watcher may still report nothing: macOS starts reporting a folder's changes a
+ * moment later, tens of milliseconds when the machine is busy, so a press written then raises no change.
+ */
+const WATCH_START_MS = 1000
+
+/**
  * A home whose press folders omp drains, whom a session's file there names while this omp runs it, and how to make a
  * press folder there.
  */
@@ -144,8 +150,8 @@ type PressPlace = {
 /**
  * Applies the presses written for the session omp shows, with `apply`: in a Herdr app terminal those the Herdr look
  * writes, and with a shared inbox those other sessions write there. Each place's press folder is read at once, again
- * once its watcher starts, on each change, and every `PRESS_POLL_MS` in case the watcher missed a press. With neither
- * it does nothing.
+ * once its watcher starts and `WATCH_START_MS` after, on each change, and every `PRESS_POLL_MS` in case the watcher
+ * missed a press. With neither it does nothing.
  */
 export function ompPresses(
   target: HerdrTarget | null,
@@ -194,18 +200,22 @@ export function ompPresses(
     const watchFolder = (wake: () => void) => {
       let isStopped = false
       let watcher: FSWatcher | null = null
+      let started: ReturnType<typeof setTimeout> | undefined
       void makeFolder(folder)
         .then(() => {
           if (isStopped) return
           watcher = watch(folder, () => wake())
           watcher.on('error', err => log(`Herdr presses not watched: ${message(err)}`))
           wake()
+          started = setTimeout(wake, WATCH_START_MS)
+          started.unref()
         })
         .catch((err: unknown) => log(`Herdr presses not watched: ${message(err)}`))
 
       return () => {
         isStopped = true
         watcher?.close()
+        clearTimeout(started)
       }
     }
 
