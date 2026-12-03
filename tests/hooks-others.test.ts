@@ -131,7 +131,7 @@ test('a press on another session’s row writes a press file to that session, re
   expect(file.press).toEqual({ action: 'answer', id: itemId, option: 'yes' })
   expect(
     w.ran.some(
-      argv => argv[0] === 'chmod' && argv[1] === '600' && argv[3]!.startsWith(`${STATE}/presses/claude-code-other-1/`),
+      argv => argv[0] === 'chmod' && argv[2] === '600' && argv[3]!.startsWith(`${STATE}/presses/claude-code-other-1/`),
     ),
   ).toBe(true)
   expect(await texts(pane)).toContain('Sending…')

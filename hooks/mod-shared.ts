@@ -49,9 +49,10 @@ export function privateFiles(calls: SharedCalls, home: string): PublishFiles {
     write: async (path, text) => {
       const folder = path.slice(0, path.lastIndexOf('/'))
       await run(['mkdir', '-p', '-m', '700', '--', folder])
-      await run(['chmod', '700', '--', `${home}/inbox`, folder])
+      // BSD chmod ends its options at the mode, so `--` must come before it.
+      await run(['chmod', '--', '700', `${home}/inbox`, folder])
       await calls.write(path, text)
-      await run(['chmod', '600', '--', path])
+      await run(['chmod', '--', '600', path])
     },
   }
 }

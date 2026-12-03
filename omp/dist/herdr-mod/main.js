@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-03T19:09:38.860Z. 292696 characters follow.
+// Built at 2026-12-03T19:19:36.410Z. 292696 characters follow.
 
 // src/main.ts
 import { View, div as div8 } from "gpui-kit";
@@ -6489,7 +6489,7 @@ function herdrIo({ exec, hc, readTextFile, writeTextFile }) {
 
 // src/others-io.ts
 var FILE_TIMEOUT_MS = 5000;
-var PRIVATE_WRITE = 'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod 700 -- "$2" "$d" && printf %s "$3" > "$1"';
+var PRIVATE_WRITE = 'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod -- 700 "$2" "$d" && printf %s "$3" > "$1"';
 function othersIo({ run, readTextFile, watchFolder, focus }) {
   const ran = (argv) => run(argv, { cwd: "/", timeoutMs: FILE_TIMEOUT_MS });
   const orThrow = async (argv) => {

@@ -33,9 +33,12 @@ type SharedCalls = {
 
 const FILE_TIMEOUT_MS = 5_000
 
-/** Writes `$3` to `$1` with no access for others, after it makes its folder and keeps it and `$2` to their owner. */
+/**
+ * Writes `$3` to `$1` with no access for others, after it makes its folder and keeps it and `$2` to their owner. BSD
+ * chmod ends its options at the mode, so `--` comes before the mode.
+ */
 const PRIVATE_WRITE =
-  'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod 700 -- "$2" "$d" && printf %s "$3" > "$1"'
+  'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod -- 700 "$2" "$d" && printf %s "$3" > "$1"'
 
 export function othersIo({ run, readTextFile, watchFolder, focus }: SharedCalls): OthersIo {
   const ran = (argv: string[]) => run(argv, { cwd: '/', timeoutMs: FILE_TIMEOUT_MS })

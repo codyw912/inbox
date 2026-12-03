@@ -29,12 +29,12 @@ test('each change publishes the conversation to the shared inbox naming its Clau
   expect(w.ran).toContainEqual(['mkdir', '-p', '-m', '700', '--', `${HOME}/.local/state/inbox/sessions`])
   expect(w.ran).toContainEqual([
     'chmod',
-    '700',
     '--',
+    '700',
     `${HOME}/.local/state/inbox`,
     `${HOME}/.local/state/inbox/sessions`,
   ])
-  expect(w.ran.some(argv => argv[0] === 'chmod' && argv[1] === '600' && argv[3]!.startsWith(FILE))).toBe(true)
+  expect(w.ran.some(argv => argv[0] === 'chmod' && argv[2] === '600' && argv[3]!.startsWith(FILE))).toBe(true)
 
   await $.session.end({ reason: 'other', sessionId: 'session-1' } as never)
   await clock.settle()
