@@ -2,12 +2,11 @@
 // milestone and each Status row a card with its mark, name, lines and buttons, nested by its depth; the Later and
 // Other work rules as headings; and other work's counts as a line. A click on a card selects its target, and on a
 // button presses it, as `panel-keys.ts:handleClick` reads them. A terminal paints `panel-page.ts`'s lines instead.
-import { foldGlyph } from '../../hooks/fold-chevron'
 import type { StatusTone } from '../../hooks/help'
 import { textMark } from '../../hooks/marks'
 import { GOAL_FIELD, GOAL_KEYS_ID, statusKeyRows, statusSelected } from '../../hooks/status-keys'
 import type { StatusKey } from '../../hooks/status-keys'
-import { isParentCollapsed, parentChevron } from '../../hooks/status-folds'
+import { isParentCollapsed } from '../../hooks/status-folds'
 import type { IsCollapsed } from '../../hooks/status-folds'
 import { NO_GOAL_TEXT, suggestedGoalOffer } from '../../hooks/status-goal-page'
 import { STALL_GAP, STATUS_TEXT_LINES, WAS_PREFIX, mergedLine, seenSubjectIds } from '../../hooks/status-page'
@@ -38,20 +37,21 @@ const dim = (text: string): NativeText => ({ spans: [span(text, 'muted')], max: 
 const markSpan = (m: { mark: string; tone: StatusTone; isRunning: boolean }, now: number): NativeSpan =>
   span(`${m.isRunning ? runningMark(now) : textMark(m.mark)} `, m.tone ? token(m.tone) : 'muted')
 
-/** A parent's fold chevron after its name, in the accent while it is selected. */
-const parentSpan = (p: { id: string; foldCount: number }, d: PageDraw): NativeSpan[] =>
-  p.foldCount === 0
-    ? []
-    : [
-        span(
-          ` ${parentChevron(isParentCollapsed(p, d.isCollapsed), p.foldCount)}`,
-          p.id === d.selected ? 'accent' : 'muted',
-        ),
-      ]
+type Fold = NativeRow['fold']
 
-/** A fold's chevron after its words, as a done fold and a milestone folded to its name draw. */
-const foldSpan = (id: string, foldId: string, d: PageDraw): NativeSpan =>
-  span(` ${foldGlyph(d.ui.statusUnfolded.includes(foldId))}`, id === d.selected ? 'accent' : 'muted')
+/** A parent's fold after its name: open while its rows show, else shut with how many rows of work it hides. */
+const parentFold = (p: { id: string; foldCount: number }, d: PageDraw): Fold =>
+  p.foldCount === 0
+    ? null
+    : isParentCollapsed(p, d.isCollapsed)
+      ? { isOpen: false, count: p.foldCount }
+      : { isOpen: true, count: null }
+
+/** A fold after its words, as a done fold and a milestone folded to its name draw: open while the person unfolded it. */
+const unfolded = (foldId: string, d: PageDraw): Fold => ({
+  isOpen: d.ui.statusUnfolded.includes(foldId),
+  count: null,
+})
 
 /**
  * A target's buttons in its plan's order, a click on each pressing it. Only the selected target's take their keys, so
@@ -73,7 +73,14 @@ function buttonsOf(id: string, d: PageDraw): NativeButton[] {
   }))
 }
 
-function card(id: string, depth: number, head: NativeSpan[], lines: NativeText[], d: PageDraw): NativeRow {
+function card(
+  id: string,
+  depth: number,
+  head: NativeSpan[],
+  lines: NativeText[],
+  d: PageDraw,
+  fold: Fold = null,
+): NativeRow {
   const isSelected = id === d.selected
 
   return {
@@ -92,18 +99,20 @@ function card(id: string, depth: number, head: NativeSpan[], lines: NativeText[]
     field: null,
     status: null,
     undo: null,
+    fold,
   }
 }
 
 function statusBlocks(row: StatusRow, d: PageDraw): NativeBlock[] {
-  const at = (head: NativeSpan[], lines: NativeText[] = []) => [card(row.id, row.depth, head, lines, d)]
+  const at = (head: NativeSpan[], lines: NativeText[] = [], fold: Fold = null) => [
+    card(row.id, row.depth, head, lines, d, fold),
+  ]
   if (row.kind === 'subject')
     return at(
       [
         markSpan(row, d.now),
         span(row.name, row.id === d.selected ? 'strong' : null),
         ...(row.stall ? [span(`${STALL_GAP}${row.stall.text}`, 'muted')] : []),
-        ...parentSpan(row, d),
       ],
       [
         ...(row.waitsOn ? [{ spans: [span(row.waitsOn, token('needsYou'))], max: STATUS_TEXT_LINES }] : []),
@@ -111,12 +120,13 @@ function statusBlocks(row: StatusRow, d: PageDraw): NativeBlock[] {
         ...(row.merged ? [dim(mergedLine(row.merged, () => true))] : []),
         ...(row.was ? [dim(`${WAS_PREFIX}${row.was}`)] : []),
       ],
+      parentFold(row, d),
     )
   if (row.kind === 'child') return at([markSpan(row, d.now), span(row.name, 'muted')])
   if (row.kind === 'fold') return at([markSpan({ ...row, isRunning: false }, d.now), span(row.text, 'muted')])
   if (row.kind === 'more') return at([span(row.text, 'muted')])
   if (row.kind === 'done-fold')
-    return at([span(row.text, row.id === d.selected ? 'strong' : 'muted'), foldSpan(row.id, row.id, d)])
+    return at([span(row.text, row.id === d.selected ? 'strong' : 'muted')], [], unfolded(row.id, d))
   if (row.kind === 'part')
     return [
       {
@@ -176,25 +186,51 @@ function goalBlocks(part: GoalPart, d: PageDraw, out: NativeBlock[]): void {
   else if (part.is === 'field') goalCard(out, d).field = field
   else if (part.is === 'fold') {
     const { id, text } = part.fold
-    out.push(card(id, 0, [span(text, id === d.selected ? 'strong' : 'muted'), foldSpan(id, id, d)], [], d))
+    out.push(card(id, 0, [span(text, id === d.selected ? 'strong' : 'muted')], [], d, unfolded(id, d)))
   } else if (part.is === 'milestone') {
     const m = part.row
     const isBold = m.isChanged || m.id === d.selected
     const name = span(m.name, m.isMuted ? 'muted' : isBold ? 'strong' : null)
-    const chevron = m.foldId === null ? parentSpan(m, d) : [foldSpan(m.id, m.foldId, d)]
+    const fold = m.foldId === null ? parentFold(m, d) : unfolded(m.foldId, d)
     const lines =
       m.foldId === null ? [...(m.text ? [dim(m.text)] : []), ...(m.was ? [dim(`${WAS_PREFIX}${m.was}`)] : [])] : []
-    out.push(card(m.id, 0, [markSpan({ ...m, isRunning: false }, d.now), name, ...chevron], lines, d))
+    out.push(card(m.id, 0, [markSpan({ ...m, isRunning: false }, d.now), name], lines, d, fold))
   } else if (part.is === 'later')
     out.push({ kind: 'heading', id: 'later', depth: 0, head: [span(LATER_TEXT, 'muted')], count: null, aside: null })
 }
 
-/** The Status page's blocks, and the subjects they show, which count as seen. */
+/** About how many terminal rows `t` takes `across` cells wide, wrapped to its clamp. */
+const wrapRows = (t: NativeText, across: number) =>
+  Math.min(t.max ?? Infinity, Math.max(1, Math.ceil(t.spans.reduce((n, s) => n + s.t.length, 0) / across)))
+
+/**
+ * About how many terminal rows a block takes in Tern at `width` cells: its head and lines as they wrap, a row of
+ * buttons, a field, and a selected card's ring and insets, each counted on the tall side.
+ */
+function blockRows(b: NativeBlock, width: number): number {
+  if (b.kind === 'note') return wrapRows(b.text, width)
+  if (b.kind !== 'row') return 1
+  const across = Math.max(10, width - b.depth * 2 - 4)
+  const lines = [...(b.head.length > 0 ? [{ spans: b.head }] : []), ...b.lines]
+
+  return (
+    lines.reduce((n, t) => n + wrapRows(t, across), 0) +
+    (b.buttons.length > 0 ? 2 : 0) +
+    (b.field ? 3 : 0) +
+    (b.isSelected ? 2 : 0)
+  )
+}
+
+/**
+ * The Status page's blocks, and the subjects they show, which count as seen. Tern cannot tell what a page shows as the
+ * person scrolls, so only the subjects whose blocks fit in the first `room.rows` rows count, and none without a room.
+ */
 export function pageBlocksOf(
   entries: Entry[],
   screen: PanelScreen,
   ui: PanelUi,
   now: number,
+  room: { width: number; rows: number } | null,
 ): { blocks: NativeBlock[]; subjects: string[] } {
   const page = screen.view.statusPage
   const isUnfolded = (id: string) => ui.statusUnfolded.includes(id)
@@ -204,14 +240,18 @@ export function pageBlocksOf(
     ui.typing === null ? (statusSelected(page, ui.selectedId, isUnfolded, isCollapsed)?.id ?? null) : null
   const d: PageDraw = { ui, now, selected, targets, isCollapsed }
   const blocks: NativeBlock[] = []
-  const subjects: string[] = []
+  // Each row's subjects, and how many blocks there are once its own are in.
+  const shown: { ids: string[]; through: number }[] = []
   for (const e of entries) {
     if (e.kind === 'goal') goalBlocks(e.part, d, blocks)
     else if (e.kind === 'page') {
-      subjects.push(...seenSubjectIds(e.row))
       blocks.push(...statusBlocks(e.row, d))
+      shown.push({ ids: seenSubjectIds(e.row), through: blocks.length })
     } else if (e.kind === 'note' && e.text !== '') blocks.push(noteBlock(e))
   }
+  if (room === null) return { blocks, subjects: [] }
+  let rows = 0
+  const fits = blocks.map(b => (rows += blockRows(b, room.width)) <= room.rows)
 
-  return { blocks, subjects }
+  return { blocks, subjects: shown.flatMap(s => (fits[s.through - 1] ? s.ids : [])) }
 }

@@ -40,8 +40,23 @@ export type NativePanel = {
 /** A hint's key as keycaps: "←→" as two, "j k" as two, and a named key as one. */
 const keycaps = (key: string) => (key.includes(' ') ? key.split(' ') : /^[←→↑↓]+$/u.test(key) ? [...key] : [key])
 
-/** The panel as Tern draws it. */
-export function describePanel(screen: PanelScreen, ui: PanelUi, now: number): NativePanel {
+/**
+ * About how many terminal rows Tern's tab bar and footer take, and each notice's card: more than their text, as their
+ * pills, keycaps and insets stand taller.
+ */
+const CHROME_ROWS = 4
+const BANNER_ROWS = 2
+
+/**
+ * The panel as Tern draws it, `size` the cells across and terminal rows down it has, or null while they are unknown.
+ * Only the Status subjects that fit in its first screenful count as seen, and none while its size is unknown.
+ */
+export function describePanel(
+  screen: PanelScreen,
+  ui: PanelUi,
+  now: number,
+  size: { width: number; height: number } | null,
+): NativePanel {
   const { view } = screen
   const counts: Record<Tab, number> = {
     needsYou: view.needsYou.count,
@@ -60,7 +75,8 @@ export function describePanel(screen: PanelScreen, ui: PanelUi, now: number): Na
   const host = screen.herdrModFailure ? [bannerOf('herdr-mod-failed', screen.herdrModFailure)] : []
   const banners = [...(screen.isDemo ? [bannerOf('demo', DEMO_NOTICE)] : []), ...tabBarBanners(host, error, notice)]
   const entries = entriesOf(screen, ui, ui.tab, now)
-  const page = ui.tab === 'overview' && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now) : null
+  const room = size && { width: size.width, rows: size.height - CHROME_ROWS - BANNER_ROWS * banners.length }
+  const page = ui.tab === 'overview' && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now, room) : null
 
   return {
     tabs,

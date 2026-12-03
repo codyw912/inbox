@@ -63,6 +63,8 @@ export type NativeRow = {
   status: NativeSpan[] | null
   /** A settled row's Undo, while it can be undone. */
   undo: NativeButton | null
+  /** A Status fold after the head, as Tern's chevron icon: open or shut, and how many rows a shut parent hides. */
+  fold: { isOpen: boolean; count: number | null } | null
 }
 
 /** A Closed fold or the Others tab's ended sessions: shut until the person opens it, with the rows it holds. */
@@ -217,6 +219,7 @@ function rowOf(line: Line, isSelected: boolean, d: NativeDraw): NativeRow {
           target: undoTarget(line.id),
         }
       : null,
+    fold: null,
   }
 }
 

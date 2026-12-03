@@ -77,8 +77,11 @@ type PanelDeps = {
 
 export type Panel = {
   render(width: number): string[]
-  /** The panel as Tern's own controls, or null until the session is read. */
-  describe(): NativePanel | null
+  /**
+   * The panel as Tern's own controls `width` cells wide, or null until the session is read. It reports as shown the
+   * Status subjects that fit in the terminal's height, and none while the panel may grow.
+   */
+  describe(width: number): NativePanel | null
   /** `key` is the parsed key name and `text` the printable text the key types. */
   handleInput(key: string, text?: string): void
   /** Applies a click on a span the panel marked with `Style.click`, naming `target`. */
@@ -243,9 +246,10 @@ export function createPanel(deps: PanelDeps): Panel {
     render(width) {
       return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines
     },
-    describe() {
+    describe(width) {
       if (screen === null) return null
-      const view = describePanel(screen, ui, shownNow())
+      const height = deps.height()
+      const view = describePanel(screen, ui, shownNow(), height === undefined ? null : { width, height })
       if (view.subjects.length > 0) source.showedRows(view.subjects)
 
       return view

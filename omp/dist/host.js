@@ -10599,7 +10599,8 @@ function rowOf(line, isSelected, d) {
       isFocused: false,
       isOut: false,
       target: undoTarget(line.id)
-    } : null
+    } : null,
+    fold: null
   };
 }
 function foldOf(line, isOpen, isSelected) {
@@ -10675,10 +10676,11 @@ var noteBlock = (e) => ({
 // src/panel-native-page.ts
 var dim = (text) => ({ spans: [span(text, "muted")], max: STATUS_TEXT_LINES });
 var markSpan = (m, now) => span(`${m.isRunning ? runningMark(now) : textMark(m.mark)} `, m.tone ? token(m.tone) : "muted");
-var parentSpan = (p, d) => p.foldCount === 0 ? [] : [
-  span(` ${parentChevron(isParentCollapsed(p, d.isCollapsed), p.foldCount)}`, p.id === d.selected ? "accent" : "muted")
-];
-var foldSpan = (id, foldId, d) => span(` ${foldGlyph(d.ui.statusUnfolded.includes(foldId))}`, id === d.selected ? "accent" : "muted");
+var parentFold = (p, d) => p.foldCount === 0 ? null : isParentCollapsed(p, d.isCollapsed) ? { isOpen: false, count: p.foldCount } : { isOpen: true, count: null };
+var unfolded = (foldId, d) => ({
+  isOpen: d.ui.statusUnfolded.includes(foldId),
+  count: null
+});
 function buttonsOf(id, d) {
   const keys = drawnKeys({ id, keys: d.targets.get(id) ?? [] });
   if (d.ui.typing !== null || keys.every((k) => k.press.action === "toggle-fold"))
@@ -10694,7 +10696,7 @@ function buttonsOf(id, d) {
     target: buttonTarget(id, i)
   }));
 }
-function card(id, depth, head, lines, d) {
+function card(id, depth, head, lines, d, fold = null) {
   const isSelected = id === d.selected;
   return {
     kind: "row",
@@ -10711,23 +10713,25 @@ function card(id, depth, head, lines, d) {
     buttons: buttonsOf(id, d),
     field: null,
     status: null,
-    undo: null
+    undo: null,
+    fold
   };
 }
 function statusBlocks(row, d) {
-  const at = (head, lines = []) => [card(row.id, row.depth, head, lines, d)];
+  const at = (head, lines = [], fold = null) => [
+    card(row.id, row.depth, head, lines, d, fold)
+  ];
   if (row.kind === "subject")
     return at([
       markSpan(row, d.now),
       span(row.name, row.id === d.selected ? "strong" : null),
-      ...row.stall ? [span(`${STALL_GAP}${row.stall.text}`, "muted")] : [],
-      ...parentSpan(row, d)
+      ...row.stall ? [span(`${STALL_GAP}${row.stall.text}`, "muted")] : []
     ], [
       ...row.waitsOn ? [{ spans: [span(row.waitsOn, token("needsYou"))], max: STATUS_TEXT_LINES }] : [],
       ...row.text ? [dim(row.text)] : [],
       ...row.merged ? [dim(mergedLine(row.merged, () => true))] : [],
       ...row.was ? [dim(`${WAS_PREFIX}${row.was}`)] : []
-    ]);
+    ], parentFold(row, d));
   if (row.kind === "child")
     return at([markSpan(row, d.now), span(row.name, "muted")]);
   if (row.kind === "fold")
@@ -10735,7 +10739,7 @@ function statusBlocks(row, d) {
   if (row.kind === "more")
     return at([span(row.text, "muted")]);
   if (row.kind === "done-fold")
-    return at([span(row.text, row.id === d.selected ? "strong" : "muted"), foldSpan(row.id, row.id, d)]);
+    return at([span(row.text, row.id === d.selected ? "strong" : "muted")], [], unfolded(row.id, d));
   if (row.kind === "part")
     return [
       {
@@ -10795,18 +10799,28 @@ function goalBlocks(part, d, out) {
     goalCard(out, d).field = field;
   else if (part.is === "fold") {
     const { id, text } = part.fold;
-    out.push(card(id, 0, [span(text, id === d.selected ? "strong" : "muted"), foldSpan(id, id, d)], [], d));
+    out.push(card(id, 0, [span(text, id === d.selected ? "strong" : "muted")], [], d, unfolded(id, d)));
   } else if (part.is === "milestone") {
     const m = part.row;
     const isBold = m.isChanged || m.id === d.selected;
     const name = span(m.name, m.isMuted ? "muted" : isBold ? "strong" : null);
-    const chevron = m.foldId === null ? parentSpan(m, d) : [foldSpan(m.id, m.foldId, d)];
+    const fold = m.foldId === null ? parentFold(m, d) : unfolded(m.foldId, d);
     const lines = m.foldId === null ? [...m.text ? [dim(m.text)] : [], ...m.was ? [dim(`${WAS_PREFIX}${m.was}`)] : []] : [];
-    out.push(card(m.id, 0, [markSpan({ ...m, isRunning: false }, d.now), name, ...chevron], lines, d));
+    out.push(card(m.id, 0, [markSpan({ ...m, isRunning: false }, d.now), name], lines, d, fold));
   } else if (part.is === "later")
     out.push({ kind: "heading", id: "later", depth: 0, head: [span(LATER_TEXT, "muted")], count: null, aside: null });
 }
-function pageBlocksOf(entries, screen, ui, now) {
+var wrapRows = (t, across) => Math.min(t.max ?? Infinity, Math.max(1, Math.ceil(t.spans.reduce((n, s) => n + s.t.length, 0) / across)));
+function blockRows(b, width) {
+  if (b.kind === "note")
+    return wrapRows(b.text, width);
+  if (b.kind !== "row")
+    return 1;
+  const across = Math.max(10, width - b.depth * 2 - 4);
+  const lines = [...b.head.length > 0 ? [{ spans: b.head }] : [], ...b.lines];
+  return lines.reduce((n, t) => n + wrapRows(t, across), 0) + (b.buttons.length > 0 ? 2 : 0) + (b.field ? 3 : 0) + (b.isSelected ? 2 : 0);
+}
+function pageBlocksOf(entries, screen, ui, now, room) {
   const page = screen.view.statusPage;
   const isUnfolded = (id) => ui.statusUnfolded.includes(id);
   const isCollapsed = collapsedIn(screen.view);
@@ -10814,22 +10828,28 @@ function pageBlocksOf(entries, screen, ui, now) {
   const selected = ui.typing === null ? statusSelected(page, ui.selectedId, isUnfolded, isCollapsed)?.id ?? null : null;
   const d = { ui, now, selected, targets, isCollapsed };
   const blocks = [];
-  const subjects = [];
+  const shown = [];
   for (const e of entries) {
     if (e.kind === "goal")
       goalBlocks(e.part, d, blocks);
     else if (e.kind === "page") {
-      subjects.push(...seenSubjectIds(e.row));
       blocks.push(...statusBlocks(e.row, d));
+      shown.push({ ids: seenSubjectIds(e.row), through: blocks.length });
     } else if (e.kind === "note" && e.text !== "")
       blocks.push(noteBlock(e));
   }
-  return { blocks, subjects };
+  if (room === null)
+    return { blocks, subjects: [] };
+  let rows = 0;
+  const fits = blocks.map((b) => (rows += blockRows(b, room.width)) <= room.rows);
+  return { blocks, subjects: shown.flatMap((s) => fits[s.through - 1] ? s.ids : []) };
 }
 
 // src/panel-native.ts
 var keycaps = (key) => key.includes(" ") ? key.split(" ") : /^[\u2190\u2192\u2191\u2193]+$/u.test(key) ? [...key] : [key];
-function describePanel(screen, ui, now) {
+var CHROME_ROWS = 4;
+var BANNER_ROWS = 2;
+function describePanel(screen, ui, now, size) {
   const { view } = screen;
   const counts = {
     needsYou: view.needsYou.count,
@@ -10848,7 +10868,8 @@ function describePanel(screen, ui, now) {
   const host = screen.herdrModFailure ? [bannerOf("herdr-mod-failed", screen.herdrModFailure)] : [];
   const banners = [...screen.isDemo ? [bannerOf("demo", DEMO_NOTICE)] : [], ...tabBarBanners(host, error, notice)];
   const entries = entriesOf(screen, ui, ui.tab, now);
-  const page = ui.tab === "overview" && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now) : null;
+  const room = size && { width: size.width, rows: size.height - CHROME_ROWS - BANNER_ROWS * banners.length };
+  const page = ui.tab === "overview" && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now, room) : null;
   return {
     tabs,
     active: ui.tab,
@@ -11008,10 +11029,11 @@ function createPanel(deps) {
     render(width) {
       return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines;
     },
-    describe() {
+    describe(width) {
       if (screen === null)
         return null;
-      const view = describePanel(screen, ui, shownNow());
+      const height = deps.height();
+      const view = describePanel(screen, ui, shownNow(), height === undefined ? null : { width, height });
       if (view.subjects.length > 0)
         source.showedRows(view.subjects);
       return view;
@@ -13399,11 +13421,17 @@ function indented2(tui, depth, key, node) {
 }
 function rowNode(tui, r, editor) {
   const { jsx } = tui;
-  const isCut = r.tail.length > 0 && !r.isOpen;
   const ends = [
     ...r.tail.length > 0 ? [jsx("text", { key: "tail", spans: r.tail, wrap: "none", shrink: 0 })] : [],
     ...r.undo ? [buttonNode(tui, r.undo, "undo")] : [],
     ...r.age ? [jsx("text", { key: "age", spans: [{ t: r.age, s: "muted" }], shrink: 0 })] : []
+  ];
+  const isCut = ends.length > 0 && !r.isOpen;
+  const tone = r.isSelected ? "accent" : "muted";
+  const fold = r.fold && [
+    jsx("icon", { key: "fold", name: r.fold.isOpen ? "chev" : "chev-r", tone, shrink: 0 }),
+    ...r.fold.count === null ? [] : [jsx("text", { key: "count", spans: [{ t: String(r.fold.count), s: tone }], wrap: "none", shrink: 0 })],
+    jsx("spacer", { key: "gap", grow: 1 })
   ];
   const head = r.head.length > 0 || ends.length > 0 ? [
     jsx("row", {
@@ -13416,8 +13444,10 @@ function rowNode(tui, r, editor) {
           spans: r.head,
           wrap: isCut ? "none" : "word",
           truncate: isCut ? "end" : undefined,
-          grow: 1
+          grow: fold ? undefined : 1,
+          shrink: 1
         }),
+        ...fold ?? [],
         ...ends
       ]
     })
@@ -13439,6 +13469,7 @@ function rowNode(tui, r, editor) {
     tone: r.tone ?? undefined,
     actions: r.target ? { click: r.target } : undefined,
     grow: 1,
+    shrink: 1,
     children: [
       ...head,
       ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
@@ -13486,7 +13517,7 @@ function blockNode(tui, b, reach) {
       align: "center",
       grow: 1,
       children: [
-        jsx("text", { key: "head", spans: b.head, shrink: 0 }),
+        jsx("text", { key: "head", spans: b.head, wrap: "none", truncate: "end", shrink: 1 }),
         ...b.count ? [jsx("badge", { key: "count", text: String(b.count) })] : [],
         jsx("spacer", { key: "gap", grow: 1 }),
         ...b.aside ? [jsx("text", { key: "aside", spans: [{ t: b.aside, s: "muted" }], shrink: 0 })] : []
@@ -13633,10 +13664,10 @@ function panelNode(tui, isTern, columns, open) {
     onAction: click,
     children: () => {
       frame();
-      const view = panel.describe();
+      const width = ternColumns(columns());
+      const view = panel.describe(width);
       if (view)
         return nativeNodes(tui, view, { click, editor });
-      const width = ternColumns(columns());
       return ternLines(tui, panel.render(width), width);
     }
   });

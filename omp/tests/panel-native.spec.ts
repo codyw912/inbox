@@ -11,7 +11,7 @@ import { describePanel } from '../src/panel-native'
 import type { NativeBlock, NativeFold, NativeRow } from '../src/panel-native-rows'
 import { NOW, firstQuestion, plannedLabels, screenOf } from './panel-harness'
 
-const describe = (screen: PanelScreen, ui: PanelUi) => describePanel(screen, ui, NOW)
+const describe = (screen: PanelScreen, ui: PanelUi) => describePanel(screen, ui, NOW, { width: 80, height: 40 })
 const textOf = (b: { head: { t: string }[] }) => b.head.map(s => s.t).join('')
 
 /** Every block, folds' children included. */
@@ -185,7 +185,7 @@ test("a click on a Status button reaches its key's press, and a click on a fold 
   const clicked = handleClick(screen, ui, button.target, NOW).ui
   const keyed = handleKey(screen, on, button.keys[0]!, NOW).ui
   expect([clicked.tab, clicked.selectedId]).toEqual([keyed.tab, keyed.selectedId])
-  const fold = rows.find(r => r.target && r.buttons.length === 0 && r.head.some(s => s.t.trim() === '›'))!
+  const fold = rows.find(r => r.target && r.buttons.length === 0 && r.fold?.isOpen === false && r.fold.count === null)!
   expect(handleClick(screen, ui, fold.target!, NOW).ui.statusUnfolded.length).toBe(1)
 })
 

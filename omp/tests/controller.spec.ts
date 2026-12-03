@@ -20,7 +20,7 @@ const style: Style = {
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
-function open(overrides: Partial<PanelSource> = {}) {
+function open(overrides: Partial<PanelSource> = {}, height?: number) {
   let now = 1_700_000_000_000
   const timers: { fn: () => void; ms: number; stopped: boolean }[] = []
   const pressed: PanelPress[] = []
@@ -55,7 +55,7 @@ function open(overrides: Partial<PanelSource> = {}) {
       every: (fn, ms) => timers.push({ fn, ms, stopped: false }) - 1,
       stop: handle => void (timers[handle as number]!.stopped = true),
     },
-    height: () => undefined,
+    height: () => height,
   })
 
   return { panel, timers, pressed, calls, replies, source, advance: (ms: number) => void (now += ms) }
@@ -63,6 +63,27 @@ function open(overrides: Partial<PanelSource> = {}) {
 
 const live = (timers: { fn: () => void; ms: number; stopped: boolean }[], ms: number) =>
   timers.filter(t => t.ms === ms && !t.stopped)
+
+test('in Tern, the Status page reports as shown only the subjects in its first screenful, and none while its height is unknown', async () => {
+  const shownAt = async (height: number | undefined) => {
+    const shown = new Set<string>()
+    const { panel } = open(
+      { opensOn: { tab: 'overview' }, showedRows: ids => ids.forEach(id => shown.add(id)) },
+      height,
+    )
+    await panel.start()
+    panel.describe(80)
+    panel.dispose()
+
+    return [...shown]
+  }
+  const every = await shownAt(1000)
+  const first = await shownAt(24)
+  expect(first.length).toBeGreaterThan(0)
+  expect(every.slice(0, first.length)).toEqual(first)
+  expect(first).not.toContain(every.at(-1))
+  expect(await shownAt(undefined)).toEqual([])
+})
 
 test('the panel shows a loading line until the first screen arrives', async () => {
   const { panel } = open()

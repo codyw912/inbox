@@ -167,16 +167,26 @@ type Reach<Node> = { click: (target: string) => void; editor: Node }
 
 /**
  * A row as a card: its head, its tail, Undo and age, then while it is open its lines, its buttons in the plan's
- * order, its field and the status under its buttons. A tail stays on the head's line: a row that is not open cuts its
- * title to make room for it. A row that is not selected draws bare, so the selected one stands out.
+ * order, its field and the status under its buttons. The tail, Undo and age stay on the head's line: a row that is
+ * not open cuts its title to one line to make room for them, and an open one wraps it. A row that is not selected
+ * draws bare, so the selected one stands out.
  */
 function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
   const { jsx } = tui
-  const isCut = r.tail.length > 0 && !r.isOpen
   const ends = [
     ...(r.tail.length > 0 ? [jsx('text', { key: 'tail', spans: r.tail, wrap: 'none', shrink: 0 })] : []),
     ...(r.undo ? [buttonNode(tui, r.undo, 'undo')] : []),
     ...(r.age ? [jsx('text', { key: 'age', spans: [{ t: r.age, s: 'muted' }], shrink: 0 })] : []),
+  ]
+  const isCut = ends.length > 0 && !r.isOpen
+  // A Status fold's chevron sits right after the head, in the accent while the card is selected.
+  const tone = r.isSelected ? 'accent' : 'muted'
+  const fold = r.fold && [
+    jsx('icon', { key: 'fold', name: r.fold.isOpen ? 'chev' : 'chev-r', tone, shrink: 0 }),
+    ...(r.fold.count === null
+      ? []
+      : [jsx('text', { key: 'count', spans: [{ t: String(r.fold.count), s: tone }], wrap: 'none', shrink: 0 })]),
+    jsx('spacer', { key: 'gap', grow: 1 }),
   ]
   const head =
     r.head.length > 0 || ends.length > 0
@@ -191,8 +201,10 @@ function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
                 spans: r.head,
                 wrap: isCut ? 'none' : 'word',
                 truncate: isCut ? 'end' : undefined,
-                grow: 1,
+                grow: fold ? undefined : 1,
+                shrink: 1,
               }),
+              ...(fold ?? []),
               ...ends,
             ],
           }),
@@ -215,6 +227,7 @@ function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
     tone: r.tone ?? undefined,
     actions: r.target ? { click: r.target } : undefined,
     grow: 1,
+    shrink: 1,
     children: [
       ...head,
       ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
@@ -266,7 +279,7 @@ function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, reach: Reach<Node>): No
         align: 'center',
         grow: 1,
         children: [
-          jsx('text', { key: 'head', spans: b.head, shrink: 0 }),
+          jsx('text', { key: 'head', spans: b.head, wrap: 'none', truncate: 'end', shrink: 1 }),
           ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
           jsx('spacer', { key: 'gap', grow: 1 }),
           ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
@@ -440,9 +453,9 @@ export function panelNode<Node>(
     onAction: click,
     children: () => {
       frame()
-      const view = panel.describe()
-      if (view) return nativeNodes(tui, view, { click, editor })
       const width = ternColumns(columns())
+      const view = panel.describe(width)
+      if (view) return nativeNodes(tui, view, { click, editor })
       return ternLines(tui, panel.render(width), width)
     },
   })
