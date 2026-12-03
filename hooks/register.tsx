@@ -813,7 +813,7 @@ function later($: EngineInterface, waitMs: number, run: () => unknown) {
  * sample copy while the sample shows.
  */
 async function toggleRow($: EngineInterface, id: string | null, isAll?: unknown) {
-  if (id !== null && clickOthersTitle(id)) return redraw($)
+  if (id !== null && clickOthersTitle(id)) return void redraw($)
   const [{ view, now }, tab, selection] = await Promise.all([drawnState($), readRowTab($), read($, SELECTION)])
   const toggle = id === null ? collapseKeyPress(view, tab, selection) : titlePress(view, tab, selection, now, id)
   if (tab === null || toggle === null) return
@@ -3169,7 +3169,7 @@ export const register: Register = on => {
       Button,
     })
     const { desktopFrame } = paneRowFrame({ space, Box })
-    const rowsBase = {
+    const rowsBase: Parameters<typeof paneRows>[0] = {
       ...client,
       indexOf,
       at,
