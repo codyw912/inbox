@@ -1,3 +1,4 @@
+import './gpui-stand-in'
 import { expect, test } from 'bun:test'
 
 import { demoSession } from '../../hooks/demo'
@@ -9,7 +10,13 @@ import type { Block, Does, RowBlock } from '../src/blocks'
 import { ENDED_FOLD } from '../src/draw-others'
 import { OthersLook } from '../src/others-look'
 import type { OthersIo } from '../src/others-io'
+import type { Paint, Theme } from '../src/paint-theme'
+import { allOf, columnOf } from './gpui-stand-in'
 import { NOW, demoScreen, uiOn } from './fixtures'
+
+// The paint modules import gpui-kit, which exists only once ./gpui-stand-in has mocked it.
+const { tabsEl } = await import('../src/paint-chrome')
+const { LINE, colorOf } = await import('../src/paint-theme')
 
 const HOME = '/state'
 const FOLDER = `${HOME}/inbox/sessions`
@@ -104,6 +111,24 @@ test('running sessions draw under a heading with label and host, rows in plan or
     k.slot === 'action' || k.slot === 'choice' ? actionLabel(k.action) : k.label,
   )
   expect(open.buttons.map(b => b.label)).toEqual(planned)
+})
+
+test('the Others badge paints in the text color, as the band draws its count, while Asks keeps its own tone', async () => {
+  const { look } = await lookWith(
+    { [`${FOLDER}/codex-s2.json`]: envelopeText('s2', 42), [`${FOLDER}/codex-s1.json`]: envelopeText('s1', 41) },
+    [41, 42],
+  )
+  const t = new Proxy({}, { get: (_, key) => (key === 'background' ? '#101010' : `#${String(key)}`) }) as Theme
+  const cells = tabCells(screenWith(look), 'needsYou')
+  const root = columnOf([tabsEl(cells, false, { t, pick: () => undefined } as unknown as Paint)], LINE)
+  const badgeColor = (id: string) => {
+    const { badge } = cells.find(c => c.id === id)!
+    expect(badge).not.toBeNull()
+    const tab = allOf(root).find(n => n.id === `tab ${id}`)!
+    return tab.kids.find(k => k.text === badge)!.style.color
+  }
+  expect(badgeColor('others')).toBe(t.foreground)
+  expect(badgeColor('needsYou')).toBe(colorOf(t, 'needsYou'))
 })
 
 test('a press writes a press file for the owning session and its row reads Sending… at once', async () => {

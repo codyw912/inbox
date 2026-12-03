@@ -215,6 +215,7 @@ test('each case of the followed terminal draws its own message, and a read sessi
     now: NOW,
     holds: { ...NO_HOLDS, shownSince: NOW },
     queue: { outs: [], notes: {}, lines: {} },
+    others: null,
   }
   const cases: [Followed, Parameters<typeof screenOf>[1]][] = [
     [{ is: 'no-terminal' }, null],
@@ -395,7 +396,12 @@ test('a subject an open ask holds up draws what it waits on in its own line, and
 })
 
 test('Help names the build the host published, with the next-build mark, and names none for a file without one', () => {
-  const o = { now: NOW, holds: { ...NO_HOLDS, shownSince: NOW }, queue: { outs: [], notes: {}, lines: {} } }
+  const o = {
+    now: NOW,
+    holds: { ...NO_HOLDS, shownSince: NOW },
+    queue: { outs: [], notes: {}, lines: {} },
+    others: null,
+  }
   const followed: Followed = { is: 'session', terminal: 't1', sessionId: 's1' }
   const helpVersionOf = (overrides: Record<string, unknown>) => {
     const screen = screenOf(followed, readSession(demoEnvelopeText(overrides)), uiOn('needsYou'), o)

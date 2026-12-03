@@ -274,6 +274,7 @@ test('a settled answer keeps its spent Undo’s place until its message has wait
       now,
       holds,
       queue,
+      others: null,
     })
   }
   const drawn = (screen: ReturnType<typeof screenAt>) => {
