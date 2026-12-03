@@ -15,6 +15,7 @@ import { startInHerdrApp } from '../../hooks/herdr-start'
 import type { SweepFiles } from '../../hooks/herdr-sweep'
 import { sessionIdOf } from './host-context'
 import type { OmpContext } from './host-context'
+import type { SharedInbox } from './host-shared'
 
 /** The most `herdr.log` holds before the next line starts it over. */
 const HERDR_LOG_BYTES = 64 * 1024
@@ -95,71 +96,84 @@ export type OmpPresses = {
   stop(): void
 }
 
+/** A home whose press folders omp drains, and whom a session's file there names while this omp runs it. */
+type PressPlace = { home: string; owner: Parameters<typeof isPublishedHere>[3] }
+
 /**
- * In a Herdr app terminal, applies the presses the Herdr look writes for the session omp shows, with `apply`. The
- * session's press folder is read at once, again once its watcher starts, on each change, and every `PRESS_POLL_MS` in
- * case the watcher missed a press. Outside an app terminal it does nothing.
+ * Applies the presses written for the session omp shows, with `apply`: in a Herdr app terminal those the Herdr look
+ * writes, and with a shared inbox those other sessions write there. Each place's press folder is read at once, again
+ * once its watcher starts, on each change, and every `PRESS_POLL_MS` in case the watcher missed a press. With neither
+ * it does nothing.
  */
 export function ompPresses(
   target: HerdrTarget | null,
+  shared: SharedInbox | null | undefined,
   apply: (ctx: OmpContext, file: HerdrFile) => Promise<void>,
   log: (text: string) => void,
 ): OmpPresses {
-  let stopFollowing: (() => void) | null = null
+  const places: PressPlace[] = []
+  if (target?.kind === 'terminal' && target.appHome)
+    places.push({ home: target.appHome, owner: { host: 'omp', terminal: target.terminal } })
+  if (shared) places.push({ home: shared.home, owner: { host: 'omp', pid: shared.pid } })
+  let stopFollowing: (() => void)[] = []
 
   const stop = () => {
-    stopFollowing?.()
-    stopFollowing = null
+    for (const stopOne of stopFollowing) stopOne()
+    stopFollowing = []
+  }
+
+  const followPlace = (ctx: OmpContext, { home, owner }: PressPlace): (() => void) | null => {
+    const id = sessionIdOf(ctx)
+    let folder: string
+    try {
+      folder = pressFolder(home, id)
+    } catch (err) {
+      log(`Herdr presses not read: ${message(err)}`)
+      return null
+    }
+    const drain = pressDrainer(
+      pressFiles,
+      sessionId => isPublishedHere(path => readFile(path, 'utf8'), home, sessionId, owner),
+      async (_id, file) => {
+        await apply(ctx, file)
+        return true
+      },
+      log,
+    )
+    const watchFolder = (wake: () => void) => {
+      let isStopped = false
+      let watcher: FSWatcher | null = null
+      void mkdir(folder, { recursive: true })
+        .then(() => {
+          if (isStopped) return
+          watcher = watch(folder, () => wake())
+          watcher.on('error', err => log(`Herdr presses not watched: ${message(err)}`))
+          wake()
+        })
+        .catch((err: unknown) => log(`Herdr presses not watched: ${message(err)}`))
+
+      return () => {
+        isStopped = true
+        watcher?.close()
+      }
+    }
+
+    return followPresses(
+      () => drain(home, id),
+      watchFolder,
+      (ms, fn) => {
+        const timer = setInterval(fn, ms)
+        timer.unref()
+        return () => clearInterval(timer)
+      },
+      log,
+    )
   }
 
   return {
     follow: ctx => {
       stop()
-      if (target?.kind !== 'terminal' || !target.appHome) return
-      const { appHome, terminal } = target
-      const id = sessionIdOf(ctx)
-      let folder: string
-      try {
-        folder = pressFolder(appHome, id)
-      } catch (err) {
-        return log(`Herdr presses not read: ${message(err)}`)
-      }
-      const drain = pressDrainer(
-        pressFiles,
-        sessionId => isPublishedHere(path => readFile(path, 'utf8'), appHome, sessionId, { host: 'omp', terminal }),
-        async (_id, file) => {
-          await apply(ctx, file)
-          return true
-        },
-        log,
-      )
-      const watchFolder = (wake: () => void) => {
-        let isStopped = false
-        let watcher: FSWatcher | null = null
-        void mkdir(folder, { recursive: true })
-          .then(() => {
-            if (isStopped) return
-            watcher = watch(folder, () => wake())
-            watcher.on('error', err => log(`Herdr presses not watched: ${message(err)}`))
-            wake()
-          })
-          .catch((err: unknown) => log(`Herdr presses not watched: ${message(err)}`))
-
-        return () => {
-          isStopped = true
-          watcher?.close()
-        }
-      }
-      stopFollowing = followPresses(
-        () => drain(appHome, id),
-        watchFolder,
-        (ms, fn) => {
-          const timer = setInterval(fn, ms)
-          timer.unref()
-          return () => clearInterval(timer)
-        },
-        log,
-      )
+      stopFollowing = places.map(place => followPlace(ctx, place)).filter(s => s !== null)
     },
     stop,
   }

@@ -1489,7 +1489,7 @@ var GH_TIMED_OUT_TEXT = `gh did not answer within ${GH_TIMEOUT_MS / 1000} second
 
 // src/host.ts
 import { existsSync } from "fs";
-import { stat as stat5 } from "fs/promises";
+import { stat as stat6 } from "fs/promises";
 import { homedir } from "os";
 import { dirname as dirname4, join as join5 } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
@@ -14393,49 +14393,56 @@ async function startOmpInHerdrApp(target, run, log) {
 }
 var bundledHerdrMod = () => join3(dirname2(fileURLToPath(import.meta.url)), "herdr-mod");
 var message4 = (err) => err instanceof Error ? err.message : String(err);
-function ompPresses(target, apply, log) {
-  let stopFollowing = null;
+function ompPresses(target, shared, apply, log) {
+  const places = [];
+  if (target?.kind === "terminal" && target.appHome)
+    places.push({ home: target.appHome, owner: { host: "omp", terminal: target.terminal } });
+  if (shared)
+    places.push({ home: shared.home, owner: { host: "omp", pid: shared.pid } });
+  let stopFollowing = [];
   const stop = () => {
-    stopFollowing?.();
-    stopFollowing = null;
+    for (const stopOne of stopFollowing)
+      stopOne();
+    stopFollowing = [];
+  };
+  const followPlace = (ctx, { home, owner }) => {
+    const id = sessionIdOf(ctx);
+    let folder;
+    try {
+      folder = pressFolder(home, id);
+    } catch (err) {
+      log(`Herdr presses not read: ${message4(err)}`);
+      return null;
+    }
+    const drain = pressDrainer(pressFiles, (sessionId) => isPublishedHere((path) => readFile3(path, "utf8"), home, sessionId, owner), async (_id, file) => {
+      await apply(ctx, file);
+      return true;
+    }, log);
+    const watchFolder = (wake) => {
+      let isStopped = false;
+      let watcher = null;
+      mkdir3(folder, { recursive: true }).then(() => {
+        if (isStopped)
+          return;
+        watcher = watch(folder, () => wake());
+        watcher.on("error", (err) => log(`Herdr presses not watched: ${message4(err)}`));
+        wake();
+      }).catch((err) => log(`Herdr presses not watched: ${message4(err)}`));
+      return () => {
+        isStopped = true;
+        watcher?.close();
+      };
+    };
+    return followPresses(() => drain(home, id), watchFolder, (ms, fn) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    }, log);
   };
   return {
     follow: (ctx) => {
       stop();
-      if (target?.kind !== "terminal" || !target.appHome)
-        return;
-      const { appHome, terminal } = target;
-      const id = sessionIdOf(ctx);
-      let folder;
-      try {
-        folder = pressFolder(appHome, id);
-      } catch (err) {
-        return log(`Herdr presses not read: ${message4(err)}`);
-      }
-      const drain = pressDrainer(pressFiles, (sessionId) => isPublishedHere((path) => readFile3(path, "utf8"), appHome, sessionId, { host: "omp", terminal }), async (_id, file) => {
-        await apply(ctx, file);
-        return true;
-      }, log);
-      const watchFolder = (wake) => {
-        let isStopped = false;
-        let watcher = null;
-        mkdir3(folder, { recursive: true }).then(() => {
-          if (isStopped)
-            return;
-          watcher = watch(folder, () => wake());
-          watcher.on("error", (err) => log(`Herdr presses not watched: ${message4(err)}`));
-          wake();
-        }).catch((err) => log(`Herdr presses not watched: ${message4(err)}`));
-        return () => {
-          isStopped = true;
-          watcher?.close();
-        };
-      };
-      stopFollowing = followPresses(() => drain(appHome, id), watchFolder, (ms, fn) => {
-        const timer = setInterval(fn, ms);
-        timer.unref();
-        return () => clearInterval(timer);
-      }, log);
+      stopFollowing = places.map((place) => followPlace(ctx, place)).filter((s) => s !== null);
     },
     stop
   };
@@ -14486,6 +14493,93 @@ function ompHerdrAsk(target, memory, changed) {
       return { text: "Showing the question about the inbox mod for Herdr in the inbox.", isShown: true };
     }
   };
+}
+
+// src/host-shared.ts
+import { rmdir, stat as stat5 } from "fs/promises";
+
+// ../hooks/all-sessions.ts
+var ENDED_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+function sharedHome(env) {
+  const folder = stateFolder(env);
+  return folder?.startsWith("/") ? folder : null;
+}
+var isRunning = (envelope, isAlive) => envelope.pid !== undefined && isAlive(envelope.pid);
+var HOSTS = ["claude-code", "codex", "omp"];
+function sharedEnvelope(text, sessionId) {
+  try {
+    const e = JSON.parse(text);
+    if (!isRecord(e) || e.format !== HERDR_FORMAT || e.sessionId !== sessionId)
+      return null;
+    if (!HOSTS.includes(e.host) || typeof e.agent !== "string")
+      return null;
+    if (typeof e.writtenAt !== "number" || !Number.isFinite(e.writtenAt) || !isRecord(e.session))
+      return null;
+    const { pid, ...rest } = e;
+    const session = upgradeSession(e.session);
+    return { ...rest, ...Number.isSafeInteger(pid) && pid > 0 && { pid }, session };
+  } catch {
+    return null;
+  }
+}
+async function sharedSessions(files, home) {
+  const folder = publishedSessionsFolder(home);
+  const names = (await files.list(folder).catch(() => [])).filter(isSessionFile);
+  const read = await Promise.all(names.map(async (name) => {
+    const text = await files.read(`${folder}/${name}`).catch(() => null);
+    return text === null ? null : sharedEnvelope(text, name.slice(0, -".json".length));
+  }));
+  return read.filter((e) => e !== null);
+}
+async function pressTime(files, path) {
+  const read = await files.read(path).then(pressFile, () => null);
+  return read?.ok ? fileTime(read.file) : files.modifiedAt(path);
+}
+async function sweepShared(files, home, isAlive, now) {
+  const isOld = (time) => time !== null && now - time > ENDED_KEPT_MS;
+  const ended = (await sharedSessions(files, home)).filter((e) => !isRunning(e, isAlive) && isOld(e.writtenAt));
+  const removed = [];
+  for (const { sessionId, writtenAt } of ended) {
+    const path = publishedSessionPath(home, sessionId);
+    const again = await files.read(path).then((text) => sharedEnvelope(text, sessionId), () => null);
+    if (!again || isRunning(again, isAlive) || again.writtenAt !== writtenAt)
+      continue;
+    await files.remove(path);
+    removed.push(sessionId);
+    const folder = pressFolder(home, sessionId);
+    for (const name of await files.list(folder).catch(() => [])) {
+      if (isOld(await pressTime(files, `${folder}/${name}`)))
+        await files.remove(`${folder}/${name}`);
+    }
+    await files.removeEmptyFolder(folder);
+  }
+  return removed;
+}
+
+// src/host-shared.ts
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function sharedInbox(env) {
+  const home = sharedHome(env);
+  return home === null ? null : { home, pid: process.pid, isAlive };
+}
+var sweepFiles = {
+  ...startFiles,
+  modifiedAt: (path) => stat5(path).then((s) => s.mtimeMs, () => null),
+  removeEmptyFolder: (path) => rmdir(path).catch((err) => {
+    if (err.code !== "ENOTEMPTY" && err.code !== "ENOENT")
+      throw err;
+  })
+};
+async function sweptShared(shared, now) {
+  if (shared)
+    await sweepShared(sweepFiles, shared.home, shared.isAlive, now);
 }
 
 // src/host-panel.ts
@@ -14627,7 +14721,7 @@ function bandWidget(ctx, inbox, tui, style, now, review) {
 }
 
 // src/host-sessions.ts
-import { mkdir as mkdir4, readdir as readdir4, rename as rename4, rm as rm2, rmdir, writeFile as writeFile4 } from "fs/promises";
+import { mkdir as mkdir4, readdir as readdir4, rename as rename4, rm as rm2, rmdir as rmdir2, writeFile as writeFile4 } from "fs/promises";
 import { dirname as dirname3, join as join4 } from "path";
 
 // ../hooks/conversation.ts
@@ -14684,7 +14778,7 @@ var recordFiles = {
   },
   list: (folder) => readdir4(folder).catch(() => []),
   removeFiles: async (paths) => void await Promise.all(paths.map((p) => rm2(p, { force: true }))),
-  removeFolder: (path) => rmdir(path)
+  removeFolder: (path) => rmdir2(path)
 };
 var statusRecords = (dir, sessionId) => ({
   host: "omp",
@@ -14723,9 +14817,38 @@ function sessionCalls(context) {
     return saved;
   };
   const gh = ghFinder(run);
+  let sharedTail = Promise.resolve();
+  function shareSession(id, isRunning) {
+    const shared = deps.shared;
+    if (!shared)
+      return Promise.resolve();
+    const file = memory.shownFile;
+    const source = {
+      host: "omp",
+      agent: OMP.agent,
+      sessionId: id,
+      terminal: "",
+      projectFolder: memory.shownCwd?.(),
+      version,
+      isNextBuild: deps.isNextBuild,
+      ...isRunning && { pid: shared.pid },
+      ...file && { reopen: { kind: "omp-session", file } }
+    };
+    sharedTail = sharedTail.then(async () => {
+      const s = await readState(dir, id);
+      const written = { ...source, writtenAt: deps.now(), isFetchingPrs: prFetches.isFetching(id) };
+      await publishedSession(publishFiles, shared.home, written, s, context.logHerdr);
+    }).catch(() => {
+      return;
+    });
+    return sharedTail;
+  }
   function reportCounts(id, left) {
+    if (id !== memory.shownId)
+      return;
+    deps.background(shareSession(id, true));
     const target = deps.herdrTarget;
-    if (!target || id !== memory.shownId)
+    if (!target)
       return;
     const appHome = target.kind === "terminal" ? target.appHome : null;
     deps.background(reportToHerdr(run, async () => {
@@ -14880,6 +15003,7 @@ function sessionCalls(context) {
     updateHostFor,
     reportCounts,
     reportEnded,
+    shareSession,
     prepare,
     continueFork,
     catchUpUnseen,
@@ -14893,7 +15017,8 @@ function sessionCalls(context) {
 var MESSAGE_TYPE = "inbox";
 function turnHandlers(context, sessions) {
   const { deps, dir, openPanels, prepared, run, memory, dropTools, showBand, sendNotes } = context;
-  const { change, endedTurn, hostFor, updateHostFor, reportCounts, reportEnded, prepare, continueFork, catchUpUnseen } = sessions;
+  const { change, endedTurn, hostFor, updateHostFor, reportCounts, reportEnded, shareSession } = sessions;
+  const { prepare, continueFork, catchUpUnseen } = sessions;
   let noted = null;
   let agentTexts = null;
   async function arrive(ctx, id, text, finishedReply) {
@@ -14921,11 +15046,14 @@ function turnHandlers(context, sessions) {
     if (isUnattended(ctx))
       return dropTools();
     const id = sessionIdOf(ctx);
-    const left = memory.shownId ?? undefined;
+    const left = memory.shownId === id ? undefined : memory.shownId ?? undefined;
+    if (left)
+      deps.background(shareSession(left, false));
     memory.shownId = id;
     memory.framesFor = id;
     memory.shownCwd = () => ctx.cwd;
-    reportCounts(id, left === id ? undefined : left);
+    memory.shownFile = ctx.sessionManager.getSessionFile();
+    reportCounts(id, left);
     context.presses.follow(ctx);
     const saved = await readState(dir, id).catch(() => null);
     const isCutOff = saved?.presence.isTurnRunning || saved?.ledger.overview?.children.some((c) => c.endedAt === null);
@@ -14955,10 +15083,12 @@ function turnHandlers(context, sessions) {
       agentTexts = null;
     if (id !== memory.shownId)
       return;
+    const ended = shareSession(id, false);
     memory.shownId = null;
     memory.shownCwd = null;
+    memory.shownFile = undefined;
     context.presses.stop();
-    await reportEnded(id);
+    await Promise.all([ended, reportEnded(id)]);
   };
   const onBeforeAgentStart = async (event, ctx) => {
     if (isUnattended(ctx))
@@ -15120,7 +15250,8 @@ var defaultDeps = {
   isUsageLimit: isUsageLimitOutcome,
   herdrTarget: herdrTarget(process.env),
   isTern: process.env.TERM_PROGRAM?.toLowerCase() === "tern",
-  questionHistory: (dir) => questionHistoryPlace(process.env, dir)
+  questionHistory: (dir) => questionHistoryPlace(process.env, dir),
+  shared: sharedInbox(process.env)
 };
 var messageOf = (err) => err instanceof Error ? err.message : String(err);
 function byNewestRevision(a, b) {
@@ -15138,6 +15269,7 @@ var tui = { jsx, signal, onCleanup };
 function createInbox(pi, deps = defaultDeps) {
   const dir = deps.stateDir(pi);
   useQuestionHistory(deps.questionHistory?.(dir) ?? null);
+  deps.background(sweptShared(deps.shared, deps.now()));
   const run = async (args, { cwd, timeoutMs }) => {
     const [file = "", ...rest] = args;
     try {
@@ -15232,7 +15364,7 @@ function createInbox(pi, deps = defaultDeps) {
     listeners: new Map,
     reportToHerdr: herdrReporter(logHerdr),
     logHerdr,
-    presses: ompPresses(deps.herdrTarget, (ctx, file) => inbox.herdrFile(ctx, file), logHerdr),
+    presses: ompPresses(deps.herdrTarget, deps.shared, (ctx, file) => inbox.herdrFile(ctx, file), logHerdr),
     run,
     memory: {
       isGhMissing: false,
@@ -15389,7 +15521,7 @@ function createInbox(pi, deps = defaultDeps) {
     }
   }
   const openHerdrPanel = herdrPanelOpener();
-  const isFile = (path) => stat5(path).then((s) => s.isFile());
+  const isFile = (path) => stat6(path).then((s) => s.isFile());
   pi.registerCommand("inbox", {
     description: INBOX_COMMAND_TEXT,
     handler: async (args, ctx) => {

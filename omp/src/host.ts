@@ -46,6 +46,8 @@ import { isUnattended, sessionIdOf } from './host-context'
 import type { HostContext } from './host-context'
 import { herdrLog, ompPresses, startOmpInHerdrApp } from './host-presses'
 import { ompHerdrAsk } from './host-herdr-ask'
+import { sharedInbox, sweptShared } from './host-shared'
+import type { SharedInbox } from './host-shared'
 import { bandWidget, panelCalls } from './host-panel'
 import type { Inbox } from './host-panel'
 import { sessionCalls } from './host-sessions'
@@ -90,6 +92,8 @@ export type HostDeps = {
   isTern: boolean
   /** The question history for the sessions saved in `dir`. A host without one saves no history. */
   questionHistory?: (dir: string) => HistoryPlace | null
+  /** The shared inbox omp publishes the session it shows to. A host without one, as in tests, shares nothing. */
+  shared?: SharedInbox | null
 }
 
 async function defaultComplete(
@@ -124,6 +128,7 @@ const defaultDeps: HostDeps = {
   herdrTarget: herdrTarget(process.env),
   isTern: process.env.TERM_PROGRAM?.toLowerCase() === 'tern',
   questionHistory: dir => questionHistoryPlace(process.env, dir),
+  shared: sharedInbox(process.env),
 }
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
@@ -154,6 +159,7 @@ const tui = { jsx, signal, onCleanup }
 export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inbox {
   const dir = deps.stateDir(pi)
   useQuestionHistory(deps.questionHistory?.(dir) ?? null)
+  deps.background(sweptShared(deps.shared, deps.now()))
 
   const run: Run = async (args, { cwd, timeoutMs }) => {
     const [file = '', ...rest] = args
@@ -274,7 +280,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     listeners: new Map(),
     reportToHerdr: herdrReporter(logHerdr),
     logHerdr,
-    presses: ompPresses(deps.herdrTarget, (ctx, file) => inbox.herdrFile(ctx, file), logHerdr),
+    presses: ompPresses(deps.herdrTarget, deps.shared, (ctx, file) => inbox.herdrFile(ctx, file), logHerdr),
     run,
     memory: {
       isGhMissing: false,

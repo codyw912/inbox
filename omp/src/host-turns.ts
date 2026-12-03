@@ -21,8 +21,8 @@ export const MESSAGE_TYPE = 'inbox'
 
 export function turnHandlers(context: HostContext, sessions: SessionCalls) {
   const { deps, dir, openPanels, prepared, run, memory, dropTools, showBand, sendNotes } = context
-  const { change, endedTurn, hostFor, updateHostFor, reportCounts, reportEnded, prepare, continueFork, catchUpUnseen } =
-    sessions
+  const { change, endedTurn, hostFor, updateHostFor, reportCounts, reportEnded, shareSession } = sessions
+  const { prepare, continueFork, catchUpUnseen } = sessions
 
   let noted: { id: string; prompt: string; notes: string[] } | null = null
 
@@ -67,11 +67,14 @@ export function turnHandlers(context: HostContext, sessions: SessionCalls) {
     if (isUnattended(ctx)) return dropTools()
     // No turn runs as a session starts, so a running turn saved here was cut off by a process that ended.
     const id = sessionIdOf(ctx)
-    const left = memory.shownId ?? undefined
+    const left = memory.shownId === id ? undefined : (memory.shownId ?? undefined)
+    // The shared inbox's file for the session omp leaves is written once more as ended, while memory still shows it.
+    if (left) deps.background(shareSession(left, false))
     memory.shownId = id
     memory.framesFor = id
     memory.shownCwd = () => ctx.cwd
-    reportCounts(id, left === id ? undefined : left)
+    memory.shownFile = ctx.sessionManager.getSessionFile()
+    reportCounts(id, left)
     context.presses.follow(ctx)
     // Subagents run in this process, so the ones a saved session lists running ended with the process that ran them.
     const saved = await readState(dir, id).catch(() => null)
@@ -104,10 +107,12 @@ export function turnHandlers(context: HostContext, sessions: SessionCalls) {
     if (noted?.id === id) noted = null
     if (agentTexts?.id === id) agentTexts = null
     if (id !== memory.shownId) return
+    const ended = shareSession(id, false)
     memory.shownId = null
     memory.shownCwd = null
+    memory.shownFile = undefined
     context.presses.stop()
-    await reportEnded(id)
+    await Promise.all([ended, reportEnded(id)])
   }
 
   const onBeforeAgentStart = async (event: { prompt: string; systemPrompt: string[] }, ctx: OmpContext) => {

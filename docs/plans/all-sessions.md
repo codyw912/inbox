@@ -1,6 +1,6 @@
 # One inbox across sessions
 
-Status: building. Phase 1 is built: the shared home, the owner check, the sweep and the grouped view, in `hooks/all-sessions.ts` and `hooks/all-sessions-view.ts`. Phases 2 to 5 are not built.
+Status: building. Phase 1 is built: the shared home, the owner check, the sweep and the grouped view, in `hooks/all-sessions.ts` and `hooks/all-sessions-view.ts`. Phase 2 is built: omp publishes the session it shows to the shared home on each save, in any terminal, applies the presses written there for it, and sweeps ended sessions once per start, in `omp/src/host-shared.ts`, `host-sessions.ts` and `host-presses.ts`. Phases 3 to 6 are not built.
 
 Today each session has its own inbox. A person who runs five sessions has five inboxes, and sees one at a time. In omp the review card then works much like omp's own ask tool. This plan adds one place where every session's open questions, tasks and findings show together, and where the person can answer them.
 
@@ -24,7 +24,7 @@ The hosts already publish each session for the Herdr look, and apply presses the
 
 - `<state>/inbox/sessions/<id>.json`: the session's envelope, written by the host that runs it, by temporary file and rename, on each save. The envelope gains two optional fields: `pid`, the process that owns the session, and `reopen`, how to open it again (for omp, the session file's path).
 - `<state>/inbox/presses/<id>/<press>.json`: a press made in another session. The owner claims each file by renaming it, applies it with the shared reducer, and records the outcome in `lastHerdrPress`, which its next write carries.
-- **Running or ended.** A session runs when its `pid` is alive and still publishes it. A host that ends a session leaves its file. A sweep removes files whose owner has ended for over 7 days.
+- **Running or ended.** A session runs when its `pid` is alive and still publishes it. A host that ends a session leaves its file. A sweep removes files whose owner has ended for over 7 days. It reads each file again just before removing it and keeps one a live process took up again or wrote since, removes only presses as old, and the press folder only once it is empty, so a session resumed mid-sweep keeps its file and its new presses.
 - **Who applies a press.** Only the owner: `pressDrainer` asks `owns(id)`, which is true when the file names this host and this process's `pid`.
 
 A shared module, `hooks/all-sessions.ts`, owns the home, the owner check, the sweep, and the view: the other sessions' open items, grouped by session, with each group's label and whether it runs.

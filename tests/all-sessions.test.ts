@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { ENDED_KEPT_MS, isRunning, sendPress, sharedHome, sharedSessions, sweepShared } from '../hooks/all-sessions'
+import type { SharedSweepFiles } from '../hooks/all-sessions'
 import { openCount, otherSessions, placeLabel, sessionLabel } from '../hooks/all-sessions-view'
 import { herdrEnvelope } from '../hooks/herdr'
 import type { EnvelopeSource } from '../hooks/herdr'
@@ -16,10 +17,11 @@ const DAY = 24 * 60 * 60 * 1000
 /** A folder of files in memory, with the calls the shared inbox reads, writes and removes with. */
 function memoryFiles() {
   const files = new Map<string, string>()
-  const calls: SweepFiles & {
-    write(path: string, text: string): Promise<void>
-    move(a: string, b: string): Promise<void>
-  } = {
+  const calls: SweepFiles &
+    SharedSweepFiles & {
+      write(path: string, text: string): Promise<void>
+      move(a: string, b: string): Promise<void>
+    } = {
     list: async folder => {
       const names = [...files.keys()].filter(p => p.startsWith(`${folder}/`)).map(p => p.slice(folder.length + 1))
       if (names.length === 0) throw new Error('no folder')
@@ -39,6 +41,8 @@ function memoryFiles() {
     removeFolder: async folder => {
       for (const path of [...files.keys()]) if (path.startsWith(`${folder}/`)) files.delete(path)
     },
+    modifiedAt: async () => null,
+    removeEmptyFolder: async () => undefined,
   }
   return { files, calls }
 }
@@ -116,18 +120,42 @@ describe('running and ended sessions', () => {
 })
 
 describe('sweepShared', () => {
-  test('removes sessions ended over 7 days ago with their press folders, and keeps running and recent ones', async () => {
+  const pressAt = (id: string, pressedAt: number) =>
+    JSON.stringify({ format: 1, id, pressedAt, press: { action: 'done', id: 'i1' }, holds: NO_HOLDS })
+
+  test('removes sessions ended over 7 days ago with their old presses, and keeps running and recent ones', async () => {
     const { files, calls } = memoryFiles()
     const now = 100 * DAY
     publish(files, 'old', session([]), { writtenAt: now - ENDED_KEPT_MS - 1 })
     publish(files, 'recent', session([]), { writtenAt: now - DAY })
     publish(files, 'running', session([]), { writtenAt: now - 30 * DAY, pid: 7 })
-    files.set(`${HOME}/inbox/presses/old/p.json`, '{}')
+    files.set(`${HOME}/inbox/presses/old/p.json`, pressAt('p', now - 30 * DAY))
     expect(await sweepShared(calls, HOME, alive([7]), now)).toEqual(['old'])
     expect([...files.keys()].sort()).toEqual([
       `${HOME}/inbox/sessions/recent.json`,
       `${HOME}/inbox/sessions/running.json`,
     ])
+  })
+
+  test('keeps a session a host takes up again while the sweep runs, with the press made for it since', async () => {
+    const { files, calls } = memoryFiles()
+    const now = 100 * DAY
+    const path = `${HOME}/inbox/sessions/old.json`
+    const fresh = `${HOME}/inbox/presses/old/fresh.json`
+    publish(files, 'old', session([]), { writtenAt: now - ENDED_KEPT_MS - 1 })
+    let reads = 0
+    const racing = {
+      ...calls,
+      read: async (p: string) => {
+        if (p === path && ++reads === 2) {
+          publish(files, 'old', session([]), { writtenAt: now, pid: 9 })
+          files.set(fresh, pressAt('fresh', now))
+        }
+        return calls.read(p)
+      },
+    }
+    expect(await sweepShared(racing, HOME, alive([9]), now)).toEqual([])
+    expect([...files.keys()].sort()).toEqual([fresh, path])
   })
 })
 

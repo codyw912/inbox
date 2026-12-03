@@ -13,7 +13,8 @@ import type { OmpPresses } from './host-presses'
 export type OmpContext = {
   hasUI: boolean
   cwd: string
-  sessionManager: { getSessionId(): string; getBranch(): readonly unknown[] }
+  /** `getSessionFile` is undefined for a session omp keeps only in memory. */
+  sessionManager: { getSessionId(): string; getBranch(): readonly unknown[]; getSessionFile(): string | undefined }
   setTimeout(callback: () => void, ms: number): unknown
 }
 
@@ -27,6 +28,8 @@ export type Memory = {
   framesFor: string | null
   /** The working folder of the session omp shows, read when asked, which its presses open paths against. */
   shownCwd: (() => string) | null
+  /** The file of the session omp shows, which opens it again. None while omp keeps it only in memory. */
+  shownFile?: string
   /** Why this omp could not install or update the inbox's Herdr mod at its start, or null. */
   herdrModFailure: string | null
   /** The question before omp installs the inbox's Herdr mod, while it shows. */

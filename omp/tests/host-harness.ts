@@ -122,7 +122,11 @@ export const pi = () =>
 
 export const makeCtx = (id = 's1') =>
   ({
-    sessionManager: { getSessionId: () => id, getBranch: () => w.branch },
+    sessionManager: {
+      getSessionId: () => id,
+      getBranch: () => w.branch,
+      getSessionFile: () => `/sessions/${id}.jsonl`,
+    },
     cwd: '/work',
     hasUI: w.hasUI,
     isIdle: () => w.isIdle,

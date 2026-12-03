@@ -7,6 +7,7 @@ import { screenText } from '../../hooks/inbox-text'
 import type { ScreenTab } from '../../hooks/inbox-text'
 import { ghFinder, ghIn } from '../../hooks/gh'
 import { CLEARED_TOKENS, delegatesInHerdr, herdrCheckGate, herdrTokens } from '../../hooks/herdr'
+import type { EnvelopeSource } from '../../hooks/herdr'
 import { publishedSession, unpublishSession } from '../../hooks/herdr-app'
 import type { PublishFiles } from '../../hooks/herdr-app'
 import { endTurn, turnEnded } from '../../hooks/session-turns'
@@ -115,14 +116,51 @@ export function sessionCalls(context: HostContext) {
 
   const gh = ghFinder(run)
 
+  /** The shared inbox's writes, run one after another so the files land in the order of the changes. */
+  let sharedTail = Promise.resolve()
+
   /**
-   * Reports the session omp shows to the Herdr pane or app terminal it runs in. In an app terminal, each report's turn
-   * first publishes the session for the Herdr look, so the files land in the order of the changes. The labels name the
-   * session only once its file is written. `left` is a session omp no longer shows, whose file that turn removes first.
+   * Publishes the session omp shows to the shared inbox, in any terminal: running, which names this process, or, as
+   * omp leaves it, ended, which names none and dates its end. Each write reads the session at its turn, with the folder
+   * and file omp shows it from when asked. Resolves once that write is done or failed; a failure goes to the Herdr log.
+   */
+  function shareSession(id: string, isRunning: boolean): Promise<void> {
+    const shared = deps.shared
+    if (!shared) return Promise.resolve()
+    const file = memory.shownFile
+    const source = {
+      host: 'omp',
+      agent: OMP.agent,
+      sessionId: id,
+      terminal: '',
+      projectFolder: memory.shownCwd?.(),
+      version,
+      isNextBuild: deps.isNextBuild,
+      ...(isRunning && { pid: shared.pid }),
+      ...(file && { reopen: { kind: 'omp-session', file } }),
+    } satisfies Omit<EnvelopeSource, 'writtenAt'>
+    sharedTail = sharedTail
+      .then(async () => {
+        const s = await readState(dir, id)
+        const written = { ...source, writtenAt: deps.now(), isFetchingPrs: prFetches.isFetching(id) }
+        await publishedSession(publishFiles, shared.home, written, s, context.logHerdr)
+      })
+      .catch(() => undefined)
+
+    return sharedTail
+  }
+
+  /**
+   * Reports the session omp shows to the shared inbox, and to the Herdr pane or app terminal it runs in. In an app
+   * terminal, each report's turn first publishes the session for the Herdr look, so the files land in the order of the
+   * changes. The labels name the session only once its file is written. `left` is a session omp no longer shows, whose
+   * file that turn removes first.
    */
   function reportCounts(id: string, left?: string): void {
+    if (id !== memory.shownId) return
+    deps.background(shareSession(id, true))
     const target = deps.herdrTarget
-    if (!target || id !== memory.shownId) return
+    if (!target) return
     const appHome = target.kind === 'terminal' ? target.appHome : null
     deps.background(
       reportToHerdr(
@@ -324,6 +362,7 @@ export function sessionCalls(context: HostContext) {
     updateHostFor,
     reportCounts,
     reportEnded,
+    shareSession,
     prepare,
     continueFork,
     catchUpUnseen,
