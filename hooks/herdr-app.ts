@@ -133,7 +133,8 @@ export async function publishSession(
 
 /**
  * Publishes the session when there is an app home, and resolves whether its file now holds it. A host labels its
- * terminal with the session only then, so the labels never name a file that was not written. A failure goes to `log`.
+ * terminal with the session only then, so the labels never name a file that was not written. A failure goes to `log`,
+ * named by its home: the Herdr app's or the shared inbox.
  */
 export function publishedSession(
   files: PublishFiles,
@@ -147,7 +148,8 @@ export function publishedSession(
   return publishSession(files, appHome, source, session, log).then(
     () => true,
     (err: unknown) => {
-      log(`Herdr publish failed: ${err instanceof Error ? err.message : String(err)}`)
+      const target = typeof appHome === 'string' ? 'Herdr app' : 'Shared inbox'
+      log(`${target} publish failed: ${err instanceof Error ? err.message : String(err)}`)
       return false
     },
   )

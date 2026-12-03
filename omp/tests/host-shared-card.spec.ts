@@ -31,11 +31,13 @@ afterEach(endWorld)
 const A_PID = 101
 const B_PID = 202
 const home = () => join(w.dir, 'state')
-const shared = (pid: number) => ({ home: home(), pid, isAlive: (p: number) => p === A_PID || p === B_PID })
+/** The pids whose processes run, which a test empties of A's to end its session. */
+const alive = new Set<number>()
+const shared = (pid: number) => ({ home: home(), pid, isAlive: (p: number) => alive.has(p) })
 const published = (id: string) => JSON.parse(readFileSync(join(home(), 'inbox/sessions', `omp-${id}.json`), 'utf8'))
 const pressFolder = (id: string) => join(home(), 'inbox/presses', `omp-${id}`)
 
-type Answer = (questions: AskQuestion[]) => AskAnswer[] | undefined
+type Answer = (questions: AskQuestion[]) => AskAnswer[] | undefined | Promise<AskAnswer[] | undefined>
 
 /**
  * Two omp processes on one shared inbox: B shows s2 in a terminal, with an ask dialog that records what it was asked
@@ -43,13 +45,15 @@ type Answer = (questions: AskQuestion[]) => AskAnswer[] | undefined
  * handlers, so B's are kept aside and the harness's calls reach A.
  */
 async function twoHosts(answer: Answer = () => undefined, isTern = false) {
+  alive.clear()
+  alive.add(A_PID).add(B_PID)
   createInbox(pi(), { ...deps(), isTern, shared: shared(B_PID) })
   const b = tuiCtx(100)
   b.ctx.sessionManager = (makeCtx('s2') as any).sessionManager
   const asked: AskQuestion[][] = []
   b.ctx.ui.askDialog = async (questions: AskQuestion[]) => {
     asked.push(questions)
-    const results = answer(questions)
+    const results = await answer(questions)
     return results && { kind: 'submit', results }
   }
   await call('session_start', {}, b.ctx)
@@ -94,14 +98,56 @@ test("another session's question follows this session's items in the card, and i
   const a = published('s1')
   expect(b.asked[0]!.map(q => [q.header, q.question])).toEqual([
     [undefined, 'Task: Sign in to the registry'],
-    [sessionLabel(a), 'Use Node or Python?'],
+    [`${sessionLabel(a)} · omp`, 'Use Node or Python?'],
   ])
   expect(b.asked[0]![1]!.options.map(o => o.label)).toEqual(['Node', 'Python'])
-  expect(w.notices.at(-1)).toBe(`Sent to ${placeLabel(a)}`)
+  expect(w.notices.at(-1)).toBe(`Sent to omp in ${placeLabel(a)}`)
   await applied()
   expect(w.sent).toEqual([{ text: 'Re "Use Node or Python?": Node', options: { deliverAs: 'followUp' } }])
   expect(state('s1').ledger.items).toEqual([])
   expect(state('s2').ledger.items.map((i: { ask: string }) => i.ask)).toEqual(['Sign in to the registry'])
+  band.dispose()
+})
+
+test("an answer to another session's question that was answered there while the card was open is not sent, and says why", async () => {
+  const b = await twoHosts(async questions => {
+    const [item] = published('s1').session.ledger.items
+    await sendPress(
+      privateFiles(home()),
+      home(),
+      { host: 'omp', sessionId: 's1' },
+      {
+        format: 1,
+        id: 'p0',
+        pressedAt: w.clock,
+        press: { action: 'answer', id: item.id, option: 'Python' },
+        holds: NO_HOLDS,
+      },
+    )
+    await applied()
+    return [{ id: questions.at(-1)!.id, selectedOptions: ['Node'] }]
+  })
+  const band = await terminalBand(b)
+
+  await b.review()
+
+  expect(w.notices.at(-1)).toBe(`Not sent to omp in ${placeLabel(published('s1'))}: that item is no longer open there`)
+  expect(readdirSync(pressFolder('s1'))).toEqual([])
+  expect(state('s1').ledger.closed.map((c: { outcome: string }) => c.outcome)).toEqual(['Python'])
+  band.dispose()
+})
+
+test("an answer to another session's question is not sent once that session ended, and says so", async () => {
+  const b = await twoHosts(questions => {
+    alive.delete(A_PID)
+    return [{ id: questions.at(-1)!.id, selectedOptions: ['Node'] }]
+  })
+  const band = await terminalBand(b)
+
+  await b.review()
+
+  expect(w.notices.at(-1)).toBe(`Not sent to omp in ${placeLabel(published('s1'))}: that session ended`)
+  expect(readdirSync(pressFolder('s1'))).toEqual([])
   band.dispose()
 })
 

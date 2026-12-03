@@ -70,7 +70,7 @@ const buttonLabels = async (pane: Pick<Mounted, 'findAll'>, id: string) => {
   )
 }
 
-test('the Others tab draws another running session’s rows under its label, in their plan’s order, counted on the tab and in the band, in the terminal and desktop looks', async ($, on) => {
+test('the Others tab draws another running session’s rows under its label and host, in their plan’s order, counted on the tab and in the band, in the terminal and desktop looks', async ($, on) => {
   const { clock, own } = await started($, on)
   const envelope = other(own, 'other-1', 200)
   await publish(clock, envelope, 2)
@@ -109,6 +109,7 @@ test('the Others tab draws another running session’s rows under its label, in 
     }
     await clock.settle()
     expect(await texts(pane), `${look} group header`).toContain(sessionLabel(envelope))
+    expect((await texts(pane)).split('\n'), `${look} group host`).toContain('Claude Code')
     expect(await buttonLabels(pane, row!.id), `${look} buttons`).toEqual(planned)
   }
 })
@@ -156,6 +157,31 @@ test('a press on another session’s row writes a press file to that session, re
   expect(await texts(pane)).toContain('Nothing waits in other sessions')
   const band = await $.ui.mount({ plugin: 'inbox', surface: 'terminal', ...BAND })
   expect(await band.find({ text: /Others/ })).toBeUndefined()
+})
+
+test('an answer with an option other than the first reads that option once the session applied it', async ($, on) => {
+  const { clock, own } = await started($, on)
+  const envelope = other(own, 'other-1', 200)
+  await publish(clock, envelope, 2)
+  const itemId = envelope.session.ledger.items[0]!.id
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'tab-others' })
+  await clock.settle()
+
+  await pane.press({ key: `answer-claude-code:other-1/${itemId}-1` })
+  await clock.settle()
+  const [path] = Object.keys(w.written).filter(p => p.startsWith(`${STATE}/presses/claude-code-other-1/`))
+  const file = JSON.parse(w.written[path!]!)
+  expect(file.press).toEqual({ action: 'answer', id: itemId, option: 'no' })
+  const items: never[] = []
+  const ledger = { ...envelope.session.ledger, items }
+  await publish(
+    clock,
+    { ...envelope, session: { ...envelope.session, ledger }, lastPress: { id: file.id, outcome: 'applied' } },
+    3,
+  )
+  expect(await texts(pane)).toMatch(/✓\s+no\b/)
+  expect(await texts(pane)).not.toMatch(/✓\s+yes\b/)
 })
 
 test('a press whose file could not be written reads not sent, with why, and its button sends again', async ($, on) => {

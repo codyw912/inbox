@@ -7311,7 +7311,8 @@ function publishedSession(files, appHome, source, session, log) {
   return publishSession(files, appHome, source, session, log).then(
     () => true,
     (err) => {
-      log(`Herdr publish failed: ${err instanceof Error ? err.message : String(err)}`);
+      const target = typeof appHome === "string" ? "Herdr app" : "Shared inbox";
+      log(`${target} publish failed: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
   );

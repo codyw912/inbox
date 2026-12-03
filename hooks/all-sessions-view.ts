@@ -77,6 +77,26 @@ export function otherSessions(
     })
 }
 
+/**
+ * Why an answer to item `itemId` of `session` can no longer be sent, from the shared inbox's sessions as just read:
+ * that session ended, or the item is no longer open there, as `otherSessions` shows it. Null while it waits there.
+ */
+export function whyNotOpen(
+  envelopes: readonly HerdrEnvelope[],
+  session: SessionRef,
+  itemId: string,
+  isAlive: (pid: number) => boolean,
+  now: number,
+  settleWindowMs: number,
+): string | null {
+  const e = envelopes.find(x => isSameSession(x, session))
+  if (!e || !isRunning(e, isAlive)) return 'that session ended'
+  const [g] = otherSessions([e], null, isAlive, now, settleWindowMs)
+  const isOpen = g !== undefined && (g.questions.some(i => i.id === itemId) || g.rows.some(r => r.id === itemId))
+
+  return isOpen ? null : 'that item is no longer open there'
+}
+
 /** How many open items the groups hold, which the band counts as waiting in other sessions. */
 export const openCount = (groups: readonly SessionGroup[]): number =>
   groups.reduce((n, g) => n + g.questions.length + g.rows.length, 0)

@@ -14,6 +14,11 @@ export type SharedReview = {
   follow(id: string, show: (others: SessionGroup[]) => void, signal: AbortSignal): void
   /** Writes `press` for the omp, Claude Code or Codex that runs `session`, which applies it. */
   send(session: SessionRef, press: RowPress): Promise<void>
+  /**
+   * Reads the other sessions again, and resolves why an answer to item `itemId` of `session` can no longer be sent
+   * there, or null while it can.
+   */
+  whyClosed(): Promise<(session: SessionRef, itemId: string) => string | null>
 }
 
 /** What review needs beyond the questions: the tasks and findings, and their presses. */
@@ -105,14 +110,23 @@ export class DecisionSession {
   }
 
   /**
-   * Writes the presses for other sessions, in order, and says where each session's went. Once one for a session fails,
-   * the rest for it are not sent: a note must not reach an item whose answer did not.
+   * Writes the presses for other sessions, in order, and says where each session's went. The sessions are read again
+   * first, as the card may have stayed open while an item was answered elsewhere or its session ended: a press for an
+   * item no longer open in a running session is not sent, and says why. Once one for a session fails, the rest for it
+   * are not sent: a note must not reach an item whose answer did not.
    */
   private async send(sent: Answers['sent']): Promise<string[]> {
+    if (sent.length === 0) return []
+    const whyClosed = await this.host.shared!.whyClosed()
     const said = new Map<string, { text: string; isFailed: boolean }>()
     for (const { session, place, press } of sent) {
       const key = `${session.host}:${session.sessionId}`
       if (said.get(key)?.isFailed) continue
+      const closed = whyClosed(session, press.id)
+      if (closed) {
+        said.set(`${key}:${press.id}`, { text: `Not sent to ${place}: ${closed}`, isFailed: true })
+        continue
+      }
       try {
         await this.host.shared!.send(session, press)
         if (!said.has(key)) said.set(key, { text: `Sent to ${place}`, isFailed: false })

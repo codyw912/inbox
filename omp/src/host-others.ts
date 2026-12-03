@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 
 import type { LocalResult } from '../../types'
 import { envelopeIn, isRunning, isSharedFile, sendPress, sharedSessions } from '../../hooks/all-sessions'
-import { otherSessions } from '../../hooks/all-sessions-view'
+import { otherSessions, whyNotOpen } from '../../hooks/all-sessions-view'
 import { feedbackText } from '../../hooks/feedback'
 import { HERDR_FORMAT } from '../../hooks/herdr'
 import type { HerdrEnvelope } from '../../hooks/herdr'
@@ -13,11 +13,11 @@ import {
   failOthers,
   OTHERS_PRESS_WAIT_MS,
   openSessionResult,
+  pressedAction,
   pressOthers,
   settleOthers,
 } from '../../hooks/others-presses'
 import type { OthersPress } from '../../hooks/others-presses'
-import { actionId } from '../../hooks/press-labels'
 import type { RowPress } from '../../hooks/presses'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import type { SharedReview } from './decision-session'
@@ -105,8 +105,9 @@ function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: He
 }
 
 /**
- * Review's calls on the shared inbox, when omp has one: following the other running sessions, and writing presses for
- * them. Without one, none, and review shows this session alone.
+ * Review's calls on the shared inbox, when omp has one: following the other running sessions, reading them again to
+ * check an answer still has somewhere to go, and writing presses for them. Without one, none, and review shows this
+ * session alone.
  */
 export function sharedReview({ shared, now, settleWindowMs }: OthersDeps): { shared?: SharedReview } {
   if (!shared) return {}
@@ -124,6 +125,12 @@ export function sharedReview({ shared, now, settleWindowMs }: OthersDeps): { sha
           shown = text
           show(others)
         })
+      },
+      whyClosed: async () => {
+        const read = { list: (folder: string) => readdir(folder), read: (path: string) => readFile(path, 'utf8') }
+        const envelopes = await sharedSessions(read, home)
+        const at = now()
+        return (session, itemId) => whyNotOpen(envelopes, session, itemId, isAlive, at, settleWindowMs)
       },
       send: (session, press) => {
         const { id, pressedAt } = pressStamp(now())
@@ -201,11 +208,7 @@ export function othersPanel(
     press: (thisId, p) => {
       const row = rowOf(thisId, p.id)
       if (!row) return null
-      const action = row.row.actions.find(
-        a =>
-          actionId(a.press) === actionId(p) &&
-          (a.press.action !== 'answer' || (p.action === 'answer' && a.press.option === p.option)),
-      )
+      const action = pressedAction(row.row.actions, p)
       const { id, pressedAt } = pressStamp(now())
       const made = pressOthers(
         pending,

@@ -8521,6 +8521,17 @@ async function sendPress(files, home, ref, file) {
 var OTHERS_PRESS_WAIT_MS = 60000;
 var SENDING_TEXT = "Sending\u2026";
 var NOT_DELIVERED_TEXT = "Not delivered yet: that session may be busy";
+function pressedAction(actions, p) {
+  return actions.find(({ press: a }) => {
+    if (a.action !== p.action)
+      return false;
+    if (a.action === "answer" && p.action === "answer")
+      return a.option === p.option;
+    if (a.action === "step" && p.action === "step")
+      return a.step === p.step;
+    return true;
+  });
+}
 function pressOthers(pending, target, action, now, pressId) {
   const id = actionId(action.press);
   if (pending.some((p) => p.rowId === target.id && p.action === id && p.outcome === null))
@@ -12648,6 +12659,14 @@ function otherSessions(envelopes, thisSession, isAlive, now, settleWindowMs) {
     return [{ host: e.host, sessionId: e.sessionId, label: sessionLabel(e), place: placeLabel(e), questions, rows }];
   });
 }
+function whyNotOpen(envelopes, session, itemId, isAlive, now, settleWindowMs) {
+  const e = envelopes.find((x) => isSameSession(x, session));
+  if (!e || !isRunning(e, isAlive))
+    return "that session ended";
+  const [g] = otherSessions([e], null, isAlive, now, settleWindowMs);
+  const isOpen = g !== undefined && (g.questions.some((i) => i.id === itemId) || g.rows.some((r) => r.id === itemId));
+  return isOpen ? null : "that item is no longer open there";
+}
 var openCount = (groups) => groups.reduce((n, g) => n + g.questions.length + g.rows.length, 0);
 
 // src/decision-view.ts
@@ -12705,23 +12724,27 @@ function askOf({ questions, rows, others }) {
   return [
     ...questions.map((q) => questionAsk(`q:${q.id}`, q)),
     ...rows.map((row) => rowAsk(`r:${row.id}`, row)),
-    ...others.flatMap((g) => [
-      ...g.questions.map((i) => questionAsk(otherQuestionId(g, i.id), {
-        ask: i.ask,
-        options: i.options,
-        rec: i.rec,
-        reason: i.recReason,
-        context: i.context,
-        descriptions: i.optionDescriptions
-      }, g.label)),
-      ...g.rows.map((row) => rowAsk(otherRowId(g, row.id), row, g.label))
-    ])
+    ...others.flatMap((g) => othersAsks(g, `${g.label} \xB7 ${CLIENT_NAMES[g.host]}`))
+  ];
+}
+function othersAsks(g, label) {
+  return [
+    ...g.questions.map((i) => questionAsk(otherQuestionId(g, i.id), {
+      ask: i.ask,
+      options: i.options,
+      rec: i.rec,
+      reason: i.recReason,
+      context: i.context,
+      descriptions: i.optionDescriptions
+    }, label)),
+    ...g.rows.map((row) => rowAsk(otherRowId(g, row.id), row, label))
   ];
 }
 function otherPresses(others, a, typed) {
   const option = a.selectedOptions[0];
   for (const g of others) {
-    const to = (press) => ({ session: { host: g.host, sessionId: g.sessionId }, place: g.place, press });
+    const session = { host: g.host, sessionId: g.sessionId };
+    const to = (press) => ({ session, place: `${CLIENT_NAMES[g.host]} in ${g.place}`, press });
     const q = g.questions.find((x) => otherQuestionId(g, x.id) === a.id);
     if (q) {
       if (a.customInput?.trim())
@@ -13260,11 +13283,19 @@ class DecisionSession {
     return said.join(" \xB7 ");
   }
   async send(sent) {
+    if (sent.length === 0)
+      return [];
+    const whyClosed = await this.host.shared.whyClosed();
     const said = new Map;
     for (const { session, place, press } of sent) {
       const key = `${session.host}:${session.sessionId}`;
       if (said.get(key)?.isFailed)
         continue;
+      const closed = whyClosed(session, press.id);
+      if (closed) {
+        said.set(`${key}:${press.id}`, { text: `Not sent to ${place}: ${closed}`, isFailed: true });
+        continue;
+      }
       try {
         await this.host.shared.send(session, press);
         if (!said.has(key))
@@ -14500,7 +14531,8 @@ function publishedSession(files, appHome, source, session, log) {
   if (!appHome)
     return Promise.resolve(false);
   return publishSession(files, appHome, source, session, log).then(() => true, (err) => {
-    log(`Herdr publish failed: ${err instanceof Error ? err.message : String(err)}`);
+    const target = typeof appHome === "string" ? "Herdr app" : "Shared inbox";
+    log(`${target} publish failed: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   });
 }
@@ -15083,6 +15115,12 @@ function sharedReview({ shared, now, settleWindowMs }) {
           show(others);
         });
       },
+      whyClosed: async () => {
+        const read = { list: (folder) => readdir4(folder), read: (path) => readFile4(path, "utf8") };
+        const envelopes = await sharedSessions(read, home);
+        const at = now();
+        return (session, itemId) => whyNotOpen(envelopes, session, itemId, isAlive, at, settleWindowMs);
+      },
       send: (session, press) => {
         const { id, pressedAt } = pressStamp(now());
         return sendPress(files, home, session, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS });
@@ -15129,7 +15167,7 @@ function othersPanel({ shared, now, settleWindowMs }, copy) {
       const row = rowOf(thisId, p.id);
       if (!row)
         return null;
-      const action = row.row.actions.find((a) => actionId(a.press) === actionId(p) && (a.press.action !== "answer" || p.action === "answer" && a.press.option === p.option));
+      const action = pressedAction(row.row.actions, p);
       const { id, pressedAt } = pressStamp(now());
       const made = pressOthers(pending, row, { press: p, label: action?.label ?? "", kind: action?.kind ?? "talk" }, pressedAt, id);
       if (!made)

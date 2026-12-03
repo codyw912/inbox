@@ -6,7 +6,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { envelopeIn, isSameSession, isSharedFile, sendPress, sharedSessions } from '../../hooks/all-sessions'
 import type { HerdrEnvelope } from '../../hooks/herdr'
 import { openSessionElsewhere } from '../../hooks/others-open'
-import { failOthers, openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
+import { failOthers, openSessionResult, pressedAction, pressOthers, settleOthers } from '../../hooks/others-presses'
 import type { OthersPress } from '../../hooks/others-presses'
 import { othersTab } from '../../hooks/others-tab'
 import type { OthersRow, OthersTab } from '../../hooks/others-tab'
@@ -39,15 +39,6 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /** The rows of an Others tab, the running sessions' and the ended ones'. */
 const othersRows = (t: OthersTab): OthersRow[] => [...t.running, ...(t.ended?.groups ?? [])].flatMap(g => g.rows)
-
-/** Whether the press `p` is the press of the row button `a`, as the tab sends it: a reply carries its text. */
-function isPressOf(a: RowPress, p: RowPress): boolean {
-  if (a.action !== p.action) return false
-  if (a.action === 'answer' && p.action === 'answer') return a.option === p.option
-  if (a.action === 'step' && p.action === 'step') return a.step === p.step
-
-  return true
-}
 
 /**
  * Follows the sessions under the shared inbox's `home` by a watcher on its sessions folder and a read every
@@ -154,7 +145,7 @@ export function followOthers(home: string, now: () => number, log: (text: string
       opened.set(rowId, openSessionResult(row.openSession, now(), ask.openSession))
       return null
     }
-    const action = row.row.actions.find(a => isPressOf(a.press, ask.press))
+    const action = pressedAction(row.row.actions, ask.press)
     if (!action) return 'Not sent: that button is no longer offered.'
     const pressedAt = Math.max(now(), lastPressedAt + 1)
     lastPressedAt = pressedAt

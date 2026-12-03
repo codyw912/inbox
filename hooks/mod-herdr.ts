@@ -230,7 +230,7 @@ export function publishToHerdr(
   drawn: () => Promise<DrawnForHerdr>,
 ): Promise<boolean> {
   const files = herdrFiles(calls)
-  const logFailure = (err: unknown) => calls.log(`Herdr publish failed: ${message(err)}`)
+  const logFailure = (err: unknown) => calls.log(`Herdr app publish failed: ${message(err)}`)
   logReport = calls.log
 
   return reportToHerdr(

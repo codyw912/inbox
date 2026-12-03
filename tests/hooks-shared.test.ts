@@ -93,3 +93,17 @@ test('a press for a conversation whose shared file names another process is left
 
   expect(w.written[pressPath]).toBe(JSON.stringify(press))
 })
+
+test('a publish to the shared inbox that fails is logged as the shared inbox’s, not Herdr’s', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  world($, on, [], { HOME })
+  w.isMoveFailing = true
+
+  await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__inbox__record', kind: 'question', ask: 'Ship it?', options: ['yes', 'no'] })
+  await clock.settle()
+
+  const failed = w.logged.filter(line => line.includes('publish failed'))
+  expect(failed.length).toBeGreaterThan(0)
+  expect(failed.filter(line => !line.startsWith('Shared inbox publish failed: '))).toEqual([])
+})

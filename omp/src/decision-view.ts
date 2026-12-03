@@ -1,5 +1,6 @@
 import { rowKeyPlan } from '../../hooks/action-plan'
 import { openCount } from '../../hooks/all-sessions-view'
+import { CLIENT_NAMES } from '../../hooks/client-names'
 import type { RowPress } from '../../hooks/presses'
 import type { RowView } from '../../hooks/rows'
 import type { SessionGroup } from '../../hooks/all-sessions-view'
@@ -110,32 +111,37 @@ const otherRowId = (g: SessionGroup, id: string) => `o:${g.host}:${g.sessionId}:
 
 /**
  * The open questions, then tasks, then findings, as omp's ask dialog questions, and after them each other session's
- * questions, then its tasks and findings, with the session's label in their headers. A question's header says why it
- * was asked, and each choice carries its note, the recommended one also its reason. A task or finding reads as the
- * inbox's own lines do, as "Task: …", with its detail as the header, and offers its actions as choices. A typed answer
- * replies.
+ * questions, then its tasks and findings, with the session's label and host in their headers. A question's header says
+ * why it was asked, and each choice carries its note, the recommended one also its reason. A task or finding reads as
+ * the inbox's own lines do, as "Task: …", with its detail as the header, and offers its actions as choices. A typed
+ * answer replies.
  */
 export function askOf({ questions, rows, others }: Asked): AskQuestion[] {
   return [
     ...questions.map(q => questionAsk(`q:${q.id}`, q)),
     ...rows.map(row => rowAsk(`r:${row.id}`, row)),
-    ...others.flatMap(g => [
-      ...g.questions.map(i =>
-        questionAsk(
-          otherQuestionId(g, i.id),
-          {
-            ask: i.ask,
-            options: i.options,
-            rec: i.rec,
-            reason: i.recReason,
-            context: i.context,
-            descriptions: i.optionDescriptions,
-          },
-          g.label,
-        ),
+    ...others.flatMap(g => othersAsks(g, `${g.label} · ${CLIENT_NAMES[g.host]}`)),
+  ]
+}
+
+/** Another session's questions, then its tasks and findings, each headed by `label`. */
+function othersAsks(g: SessionGroup, label: string): AskQuestion[] {
+  return [
+    ...g.questions.map(i =>
+      questionAsk(
+        otherQuestionId(g, i.id),
+        {
+          ask: i.ask,
+          options: i.options,
+          rec: i.rec,
+          reason: i.recReason,
+          context: i.context,
+          descriptions: i.optionDescriptions,
+        },
+        label,
       ),
-      ...g.rows.map(row => rowAsk(otherRowId(g, row.id), row, g.label)),
-    ]),
+    ),
+    ...g.rows.map(row => rowAsk(otherRowId(g, row.id), row, label)),
   ]
 }
 
@@ -147,7 +153,8 @@ export function askOf({ questions, rows, others }: Asked): AskQuestion[] {
 function otherPresses(others: SessionGroup[], a: AskAnswer, typed: string): Answers['sent'] {
   const option = a.selectedOptions[0]
   for (const g of others) {
-    const to = (press: RowPress) => ({ session: { host: g.host, sessionId: g.sessionId }, place: g.place, press })
+    const session = { host: g.host, sessionId: g.sessionId }
+    const to = (press: RowPress) => ({ session, place: `${CLIENT_NAMES[g.host]} in ${g.place}`, press })
     const q = g.questions.find(x => otherQuestionId(g, x.id) === a.id)
     if (q) {
       if (a.customInput?.trim()) return [to({ action: 'type', id: q.id, text: typed })]

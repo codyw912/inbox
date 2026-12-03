@@ -242,3 +242,13 @@ test('a chat that never used the inbox tools is published by its hooks and updat
     await removeTempDir(home)
   }
 })
+
+test('Codex gives the MCP server the variables that place the shared inbox and the question history', () => {
+  const config = JSON.parse(readFileSync(new URL('../plugin/.mcp.json', import.meta.url), 'utf8'))
+  const passed: string[] = config.mcpServers.inbox.env_vars
+
+  assert.deepEqual(
+    ['XDG_STATE_HOME', 'HOME'].filter(name => !passed.includes(name)),
+    [],
+  )
+})

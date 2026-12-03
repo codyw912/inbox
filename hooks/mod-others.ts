@@ -6,11 +6,11 @@ import type { HerdrEnvelope } from './herdr'
 import { placeOf, privateFiles } from './mod-shared'
 import type { SharedCalls } from './mod-shared'
 import { openSessionElsewhere } from './others-open'
-import { failOthers, openSessionResult, pressOthers, settleOthers } from './others-presses'
+import { failOthers, openSessionResult, pressedAction, pressOthers, settleOthers } from './others-presses'
 import type { OthersPress } from './others-presses'
 import { othersTab } from './others-tab'
 import type { OthersRow, OthersTab } from './others-tab'
-import { actionId, pressText } from './press-labels'
+import { pressText } from './press-labels'
 import type { Effect } from './press-reducer'
 import type { RowPress } from './presses'
 import { SETTLED_MS } from './timing'
@@ -206,7 +206,7 @@ export function othersRowOf(id: string): OthersRow | null {
 async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: RowPress, now: number): Promise<void> {
   const home = others.home
   if (!home) return
-  const shown = row.row.actions.find(a => actionId(a.press) === actionId(p))
+  const shown = pressedAction(row.row.actions, p)
   const action = { press: p, label: shown?.label ?? pressText(p), kind: shown?.kind ?? ('talk' as const) }
   const pressedAt = Math.max(now, others.lastPressedAt + 1)
   others.lastPressedAt = pressedAt

@@ -1,3 +1,4 @@
+import { CLIENT_NAMES } from './client-names'
 import { emptyTab } from './empty-tab'
 import type { EmptyTab } from './empty-tab'
 import {
@@ -93,7 +94,7 @@ export function paneOthers(
   const rows = new Map(othersRows(tab).map(o => [o.id, rowOf(o)]))
   const group = (g: OthersGroup) =>
     section([
-      groupTitle(g.label, waitingCount(g.rows.map(r => r.row))),
+      groupTitle(g.label, waitingCount(g.rows.map(r => r.row)), undefined, false, CLIENT_NAMES[g.host]),
       ...titleGap(),
       ...divided(
         g.rows.map((r, n) => listRow(rows.get(r.id)!, childPos(n, g.rows.length))),
