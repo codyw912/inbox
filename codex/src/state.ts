@@ -132,11 +132,16 @@ export type SessionState = Session & {
    */
   prFetchPid?: number
   /**
-   * The process id of the MCP server that last served this chat, which owns it in the shared inbox: it applies the
-   * presses other sessions write for it, and delivers their messages. Hooks and updates publish the chat there from
-   * their own short-lived processes, so they name this one. Set only where the shared inbox is on.
+   * The process id of the MCP server that last served this chat. While it runs, it applies the presses other sessions
+   * write for the chat in the shared inbox as they land, and hooks and updates leave them to it. Set only where the
+   * shared inbox is on.
    */
   ownerPid?: number
+  /**
+   * The process id of the Codex process that runs this chat, as a hook found it, which the shared inbox names while it
+   * runs. Updates run detached from Codex, so they read it here. Set only where the shared inbox is on.
+   */
+  codexPid?: number
   /**
    * When a hook, an update or the MCP server in Herdr last changed this state, in ms, and always above the change
    * before it. Each of their changes sets it, even one that changes nothing else. A report to a Herdr pane carries it as

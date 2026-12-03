@@ -4,12 +4,13 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { sendPress } from '../../hooks/all-sessions'
+import { isRunning, sendPress } from '../../hooks/all-sessions'
 import { NO_HOLDS } from '../../hooks/timing'
-import { codexOnWrite, codexStore, privateFolder } from '../src/host'
+import { codexOnWrite, codexProcess, codexStore, privateFolder } from '../src/host'
 import { makeServer } from '../src/server'
 import { SETTLE_WINDOW_MS } from '../src/settle'
 import { followSharedCodexPresses } from '../src/server-herdr'
+import { drainSharedOnce } from '../src/shared-drain'
 import { readState, updateState } from '../src/state'
 import { fakeRunner, removeTempDir, tempDir } from './helpers'
 
@@ -75,6 +76,7 @@ async function seeded(dir: string) {
     ...s,
     root: '/repo',
     cliPath: '/apps/codex',
+    codexPid: process.pid,
     ledger: { ...s.ledger, nextId: 2, items: [QUESTION] },
   }))
 }
@@ -108,7 +110,7 @@ test('a chat the server serves is published to the shared inbox naming the serve
     onWrite: codexOnWrite(env, runner.exec, dir, now),
     ownerPid: process.pid,
     followHerdrPresses: apply => {
-      stop = followSharedCodexPresses(env, apply, () => undefined)
+      stop = followSharedCodexPresses(env, dir, apply, () => undefined)
     },
   })
   try {
@@ -159,28 +161,69 @@ test('a chat the server serves is published to the shared inbox naming the serve
   }
 })
 
-test("a hook's or update's write names the server that owns the chat, not its own process, and none once that server quit", async () => {
+test('the Codex process above a hook is found past a shell, and none when no parent is codex', async () => {
+  const parents: Record<string, string> = {
+    '50': '40 /bin/zsh',
+    '40': '7 /Applications/Codex.app/Contents/Resources/codex',
+  }
+  const ps = fakeRunner(args => {
+    const line = parents[args[4]!]
+    return line ? { code: 0, stdout: `${line}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' }
+  })
+  assert.equal(await codexProcess(ps.exec, 50), 40)
+  assert.equal(await codexProcess(ps.exec, 99), null)
+})
+
+test('a chat that never used the inbox tools is published by its hooks and updates naming the Codex process, and their runs apply and send an answer pressed elsewhere', async () => {
   const [dir, home] = [tempDir(), tempDir()]
   const env = { XDG_STATE_HOME: home }
   const file = join(home, 'inbox/sessions/s1.json')
-  await seeded(dir)
-  const store = codexStore(
-    dir,
-    's1',
-    Date.now,
-    codexOnWrite(env, fakeRunner(() => ({ code: 0, stdout: '', stderr: '' })).exec, dir, Date.now),
+  const envelope = () => JSON.parse(readFileSync(file, 'utf8'))
+  let at = Date.now()
+  const now = () => at
+  const runner = fakeRunner(args =>
+    args[1] === 'queue' ? { code: 0, stdout: 'Queued message q1\n', stderr: '' } : { code: 1, stdout: '', stderr: '' },
   )
+  const onWrite = codexOnWrite(env, runner.exec, dir, now)
+  const drainDeps = {
+    run: runner.exec,
+    now,
+    onWrite,
+    comparePage: '/plugin/dist/compare-page.html',
+    log: () => undefined,
+  }
   try {
-    await store.update(s => ({ ...s, stop: null }))
-    assert.equal(existsSync(file), false)
+    await seeded(dir)
+    await codexStore(dir, 's1', now, onWrite).update(s => ({ ...s, stop: null }))
+    assert.equal(envelope().pid, process.pid)
+    assert.equal(
+      isRunning(envelope(), pid => pid === process.pid),
+      true,
+    )
+    assert.equal((await readState(dir, 's1')).ownerPid, undefined)
 
-    await updateState(dir, 's1', s => ({ ...s, ownerPid: process.ppid }))
-    await store.update(s => ({ ...s, stop: null }))
-    assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, process.ppid)
+    await sendPress(pressFiles, home, 's1', {
+      format: 1,
+      id: 'p1',
+      pressedAt: at,
+      press: { action: 'answer', id: 'i1', option: 'Yes' },
+      holds: NO_HOLDS,
+    })
+    await drainSharedOnce(env, dir, 's1', drainDeps)
+    assert.equal(existsSync(join(home, 'inbox/presses/s1/p1.json')), false)
+    assert.deepEqual(envelope().session.ledger.items, [])
+    assert.deepEqual(envelope().lastPress, { id: 'p1', outcome: 'applied' })
 
-    await updateState(dir, 's1', s => ({ ...s, ownerPid: 2 ** 22 + 1 }))
-    await store.update(s => ({ ...s, stop: null }))
-    assert.equal('pid' in JSON.parse(readFileSync(file, 'utf8')), false)
+    at += SETTLE_WINDOW_MS
+    await drainSharedOnce(env, dir, 's1', drainDeps)
+    assert.deepEqual(
+      runner.calls.filter(args => args[2] === '--thread'),
+      [['/apps/codex', 'queue', '--thread', 's1', '--message', 'Re "Ship it?": Yes']],
+    )
+
+    await updateState(dir, 's1', s => ({ ...s, codexPid: 2 ** 22 + 1 }))
+    await codexStore(dir, 's1', now, onWrite).update(s => ({ ...s, stop: null }))
+    assert.equal('pid' in envelope(), false)
   } finally {
     await removeTempDir(dir)
     await removeTempDir(home)

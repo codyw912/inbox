@@ -159,11 +159,11 @@ export function herdrOnWrite(
 }
 
 /**
- * Publishes each written state to the shared inbox `env` places, or is undefined when `env` places none. A chat is
- * published once a server owns it, as its `ownerPid` says, and the file names that server while it runs: hooks and
- * updates run in their own short-lived processes, and only the server applies presses and delivers their messages.
- * Once the server quit, the file names no process, so the chat reads as ended, and `codex resume` opens it again. As
- * for Herdr, each publish runs under a lock and reads the newest saved state. Problems go to `log`.
+ * Publishes each written state to the shared inbox `env` places, or is undefined when `env` places none. Every chat is
+ * published, whether or not it used the inbox's tools, and the file names the Codex process that runs it, as its
+ * `codexPid` says, while that runs. Once Codex quit, the file names no process, so the chat reads as ended, and
+ * `codex resume` opens it again. As for Herdr, each publish runs under a lock and reads the newest saved state.
+ * Problems go to `log`.
  */
 function sharedOnWrite(env: NodeJS.ProcessEnv, dir: string, now: () => number, log: (text: string) => void) {
   const home = sharedHome(env)
@@ -173,16 +173,34 @@ function sharedOnWrite(env: NodeJS.ProcessEnv, dir: string, now: () => number, l
     const id = written.sessionId
     await withLock(`${statePath(dir, id)}.shared`, async () => {
       const s = await readState(dir, id)
-      const { ownerPid } = s
-      if (ownerPid === undefined) return
+      const { codexPid } = s
       const source: EnvelopeSource = {
         ...codexSource(id, s, '', s.writtenAt ?? now()),
-        ...(isProcessRunning(ownerPid) && { pid: ownerPid }),
+        ...(codexPid !== undefined && isProcessRunning(codexPid) && { pid: codexPid }),
         reopen: { kind: 'command', argv: ['codex', 'resume', id] },
       }
       await publishedSession(sharedFiles(home), home, source, s, log)
     }).catch(() => undefined)
   }
+}
+
+/** How many parents `codexProcess` climbs, past shells and wrappers, before it gives up. */
+const PARENTS_CLIMBED = 8
+
+/**
+ * The Codex process that runs a hook: the nearest of `pid` and its parents whose command is `codex`, as `ps` names it,
+ * since Codex may run a hook through a shell. Null when none is, or `ps` cannot tell.
+ */
+export async function codexProcess(run: Run, pid: number): Promise<number | null> {
+  for (let at = pid, i = 0; at > 1 && i < PARENTS_CLIMBED; i++) {
+    const r = await run(['ps', '-o', 'ppid=,comm=', '-p', String(at)], { cwd: '/', timeoutMs: 5000 }).catch(() => null)
+    const match = r?.code === 0 ? /^\s*(\d+)\s+(.+?)\s*$/.exec(r.stdout) : null
+    if (!match) return null
+    if (/(^|\/)codex$/.test(match[2]!)) return at
+    at = Number(match[1])
+  }
+
+  return null
 }
 
 /** Each written state's reports: to Herdr, as `herdrOnWrite` says, and to the shared inbox. Undefined for neither. */

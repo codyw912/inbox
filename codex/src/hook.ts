@@ -70,6 +70,8 @@ export type HookDeps = {
   /** Starts the Status call a hook claimed for the running turn, in a process of its own. */
   startStatusRefresh: (sessionId: string) => void
   onWrite?: OnWrite
+  /** The Codex process that runs this hook, which the state saves for the shared inbox. */
+  codexPid?: number
 }
 
 export async function handleHook(input: HookInput, deps: HookDeps): Promise<Record<string, unknown> | null> {
@@ -86,7 +88,9 @@ export async function handleHook(input: HookInput, deps: HookDeps): Promise<Reco
   const rolloutPath = input.agent_id ? null : input.transcript_path
   const withRollout = (s: SessionState): SessionState =>
     rolloutPath !== null && s.transcriptPath !== rolloutPath ? { ...s, transcriptPath: rolloutPath } : s
-  const withHost = (s: SessionState): SessionState => withRollout(withCli(s))
+  const withPid = (s: SessionState): SessionState =>
+    deps.codexPid !== undefined && s.codexPid !== deps.codexPid ? { ...s, codexPid: deps.codexPid } : s
+  const withHost = (s: SessionState): SessionState => withRollout(withCli(withPid(s)))
   let isMarkedBehind = false
   /**
    * Makes the reads of the rollout that the history check needs before the state lock, by checking the state

@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 
 import { findCli } from './cli'
 import { dataDir } from './data-dir'
-import { codexOnWrite } from './host'
+import { codexOnWrite, herdrLog } from './host'
+import { drainSharedOnce } from './shared-drain'
+import { COMPARE_PAGE_FILE } from '../../hooks/press-messages'
 import { readState, useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
 import { run } from './run'
@@ -27,6 +29,14 @@ async function main() {
   const records = existsSync(join(pluginRoot, NEXT_BUILD_MARK)) ? statusRecords(dir, sessionId) : undefined
   if (isStatusRefresh) await refreshStatus(dir, sessionId, ask, Date.now, onWrite, records)
   else await runUpdates(dir, sessionId, ask, Date.now, onWrite, records)
+  const deps = {
+    run,
+    now: Date.now,
+    onWrite,
+    comparePage: join(pluginRoot, 'dist', COMPARE_PAGE_FILE),
+    log: herdrLog(dir),
+  }
+  await drainSharedOnce(process.env, dir, sessionId, deps).catch(() => undefined)
 }
 
 main().catch(() => process.exit(0))

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 
 import type { Run } from '../../hooks/gh'
 import { privateFolder } from './host'
+import { statePath } from './state'
 import { sharedHome } from '../../hooks/all-sessions'
 import { herdrAppHome, herdrTarget } from '../../hooks/herdr'
 import { answerHerdrAsk, herdrAskInApp } from '../../hooks/herdr-ask'
@@ -16,7 +17,7 @@ import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '
 import type { PressFiles } from '../../hooks/herdr-app'
 import { isSessionFile } from '../../hooks/session-files'
 
-const pressFiles: PressFiles = {
+export const pressFiles: PressFiles = {
   list: folder => readdir(folder),
   read: async path => {
     const problem = pressFileProblem(await stat(path))
@@ -101,34 +102,54 @@ export function followCodexPresses(
   if (target?.kind !== 'terminal' || !target.appHome) return null
   const { appHome, terminal } = target
 
-  return followPressesIn(appHome, { host: 'codex', terminal }, root => mkdir(root, { recursive: true }), apply, log)
+  return followPressesIn(
+    appHome,
+    id => isPublishedHere(path => readFile(path, 'utf8'), appHome, id, { host: 'codex', terminal }),
+    root => mkdir(root, { recursive: true }),
+    apply,
+    log,
+  )
 }
 
 /**
- * Applies the presses other sessions write in the shared inbox `env` places for the Codex chats this server owns: those
- * whose published file names this process, as `ownerPid` saves it. Returns how to stop, or null when `env` places no
- * shared inbox.
+ * Applies the presses other sessions write in the shared inbox `env` places for the Codex chats this plugin's data
+ * folder `dir` holds. Every Codex process of the plugin may apply them, as hooks and updates do once per run: the state
+ * lock orders their writes, and taking each file by rename applies it once. Returns how to stop, or null when `env`
+ * places no shared inbox.
  */
 export function followSharedCodexPresses(
   env: NodeJS.ProcessEnv,
+  dir: string,
   apply: ApplyFile,
   log: (text: string) => void,
 ): (() => void) | null {
   const home = sharedHome(env)
-
   if (!home) return null
 
-  return followPressesIn(home, { host: 'codex', pid: process.pid }, root => privateFolder(home, root), apply, log)
+  return followPressesIn(
+    home,
+    id => hasState(dir, id),
+    root => privateFolder(home, root),
+    apply,
+    log,
+  )
 }
 
+/** Whether the data folder `dir` holds a state for chat `id`, so a press for it is this plugin's to apply. */
+export const hasState = (dir: string, id: string): Promise<boolean> =>
+  stat(statePath(dir, id)).then(
+    s => s.isFile(),
+    () => false,
+  )
+
 /**
- * Applies with `apply` the presses under `home` for the sessions whose published file names `owner`. The presses folder
+ * Applies with `apply` the presses under `home` for the sessions `owns` says are this process's. The presses folder
  * is made with `makeRoot`, then read at once, again once its watcher starts, on each change, and every `PRESS_POLL_MS`
  * in case the watcher missed a press. Returns how to stop.
  */
 function followPressesIn(
   home: string,
-  owner: Parameters<typeof isPublishedHere>[3],
+  owns: (sessionId: string) => Promise<boolean>,
   makeRoot: (root: string) => Promise<unknown>,
   apply: ApplyFile,
   log: (text: string) => void,
@@ -137,7 +158,7 @@ function followPressesIn(
 
   const drain = pressDrainer(
     pressFiles,
-    id => isPublishedHere(path => readFile(path, 'utf8'), home, id, owner),
+    owns,
     async (id, file) => {
       await apply(id, file)
       return true

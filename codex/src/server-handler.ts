@@ -47,11 +47,11 @@ function devPageIn(dir: string): () => Promise<string | null> {
 const HERDR_PRESSES = Symbol.for('inbox.herdrPresses')
 
 /** Applies the presses the Herdr look writes for this terminal's chats, and those other sessions write for this server's. */
-function followHerdrPresses(log: (text: string) => void) {
+function followHerdrPresses(dir: string, log: (text: string) => void) {
   return (apply: Parameters<typeof followCodexPresses>[1]) => {
     const shared = globalThis as { [HERDR_PRESSES]?: (() => void) | null }
     shared[HERDR_PRESSES]?.()
-    const stops = [followCodexPresses(process.env, apply, log), followSharedCodexPresses(process.env, apply, log)]
+    const stops = [followCodexPresses(process.env, apply, log), followSharedCodexPresses(process.env, dir, apply, log)]
     shared[HERDR_PRESSES] = () => stops.forEach(stop => stop?.())
   }
 }
@@ -84,7 +84,7 @@ export function createHandler(
     isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
     comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),
     onWrite: codexOnWrite(process.env, run, dir, Date.now, log),
-    followHerdrPresses: followHerdrPresses(log),
+    followHerdrPresses: followHerdrPresses(dir, log),
     ...(sharedHome(process.env) && { ownerPid: process.pid }),
     herdrAsk: codexHerdrAsk(process.env, join(here, 'herdr-mod')),
     openCatchUp: startUpdate && {

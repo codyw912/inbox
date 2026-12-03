@@ -237,5 +237,5 @@ export function makeSessionHost(
   }
   const open = (s: SessionState, target: string) => openTarget(deps.exec, files, target, s.root, s.home)
 
-  return { wakeAfterSettle, fetchPrsWhenDue, served, onPress, onHerdrFile }
+  return { wakeAfterSettle, fetchPrsWhenDue, served, onPress, onHerdrFile, hostFor }
 }
