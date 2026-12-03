@@ -27,18 +27,18 @@ import type { AgentTool, ToolAnswer } from '../../hooks/tools'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
+import { sessionView } from '../../hooks/session-view'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
 import type { Panel } from './controller'
 import { demoSource } from './demo'
-import { panelNode, reviewNode, writeReply } from './host-views'
+import { panelNode, runReview } from './host-views'
 import { styleOf } from './theme'
 import type { OmpState } from './state'
 import { useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
 import type { HistoryPlace } from '../../hooks/history-store'
 import { decisionSessions } from './decision-session'
-import type { Question } from './decision-session'
 import { OMP, TOOL_LABELS } from './texts'
 import { activityHandlers } from './host-activity'
 import { isUnattended, sessionIdOf } from './host-context'
@@ -295,46 +295,17 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   const sessions = sessionCalls(context)
   const { change } = sessions
   const turns = turnHandlers(context, sessions)
-  const decisions = decisionSessions(sessions.hostFor)
-  async function answer(ctx: ExtensionContext) {
+  const decisions = decisionSessions(ctx => ({
+    ...sessions.hostFor(ctx),
+    rows: s => {
+      const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS)
+      return [...needsYou.tasks, ...findings.rows].filter(r => r.state.is !== 'settled')
+    },
+    press: p => inbox.press(ctx, p, NO_HOLDS).then(outcome => outcome.error),
+  }))
+  const answer = async (ctx: ExtensionContext) => {
     const review = decisions.start(ctx)
-    if (!review || review.open) return
-    review.open = true
-    review.redraw()
-    const { signal: aborted } = review.lifetime
-    try {
-      // `i` leaves review for omp's reply editor, and review opens again once the editor closes.
-      for (;;) {
-        let stop = () => {}
-        const write = await ctx.ui
-          .custom<Question | null>(
-            (ui, _theme, _keys, done) => {
-              const view = reviewNode(
-                tui,
-                review,
-                () => ui.size().columns,
-                w => done(w ?? null),
-              )
-              stop = view.stop
-              return view.node
-            },
-            { signal: aborted },
-          )
-          .finally(() => stop())
-        if (!write || aborted.aborted) return
-        await writeReply(
-          review,
-          write,
-          prefill => ctx.ui.editor(write.ask, prefill, { signal: aborted }),
-          note => ctx.ui.notify(note, 'warning'),
-        )
-      }
-    } catch (error) {
-      if (!aborted.aborted) ctx.ui.notify(messageOf(error), 'warning')
-    } finally {
-      review.open = false
-      review.redraw()
-    }
+    if (review) await runReview(tui, ctx.ui, review)
   }
   pi.registerShortcut('ctrl+alt+i', { description: 'Answer inbox questions from the composer', handler: answer })
   context.saved = decisions.saved

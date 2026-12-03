@@ -1,10 +1,10 @@
 import { DecisionSession } from '../src/decision-session'
+import type { ReviewHost } from '../src/decision-session'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { readState, updateState } from '../src/state'
 import { questionsOf, sendReplies } from '../src/decision-replies'
 import type { OmpState } from '../src/state'
-import type { ReplyHost } from '../src/decision-replies'
 import { notePrompt } from '../../hooks/session-turns'
 import { OMP } from '../src/texts'
 import { endWorld, startWorld, w } from './host-harness'
@@ -45,7 +45,9 @@ async function fixture() {
       calls.push(text)
       return { state: 'accepted', queuedId: null }
     },
-  } satisfies ReplyHost
+    rows: () => [],
+    press: async () => null,
+  } satisfies ReviewHost
   const replies = questionsOf(initial).map(q => ({
     id: q.id,
     revision: q.revision,

@@ -1,23 +1,26 @@
-# Answering inbox questions in omp
+# Answering inbox items in omp
 
 A question appears as a single line above the prompt. Keep typing, switch splits, or press **Ctrl+Alt+I** (**Control+Option+I** on macOS) to answer in place. The transcript stays visible. Leaving review brings back your unfinished prompt. The review is drawn as pi-tui nodes, which Tern draws natively and other terminals paint as rows.
 
+Review shows the questions first, then the open tasks, then the open findings. A question lists every choice with its note, and the recommended choice carries the reason. A task or finding lists the actions the panel offers for it.
+
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Next / previous question |
-| `h` / `l`, then **Space** | Move to a choice and stage it |
+| `j` / `k` or **↓** / **↑** | Next / previous choice, or action |
+| `l` / `h`, **→** / **←** or **Tab** / **Shift+Tab** | Next / previous item |
+| **Space** | Stage the selected choice, or press the selected action |
 | `1`–`9` | Stage a numbered choice immediately. ★ marks the recommendation, ✓ your selection |
-| `i` | Write a reply in omp's reply editor, which opens with the reply you staged. Its footer names the key that keeps the reply. Esc leaves the staged reply as it was |
-| `v` | Read the full question, choices and context. Scroll with `j` / `k` and press `v` to return |
+| `i` | Write a reply in the composer, below the question. **Enter** starts a new line, **Esc** keeps the reply, **Ctrl+G** cancels. A reply to a task or finding is sent when you keep it |
+| `v` | Read the full text. Scroll with `j` / `k` and press `v` to return |
 | `x` | Clear the current staged reply |
-| **Enter** | Send the current staged reply |
+| **Enter** | Send the current staged reply, or press the selected action |
 | `s` or **Shift+Enter** | Send every staged reply together in question order |
 | `q` or **Esc** | Return to the prompt |
 | `?` | Show the key guide |
 
 Use `/inbox` if your terminal reserves the shortcut. Use `s` for a batch if your terminal sends the same keycode for Enter and Shift+Enter. In a configured Herdr app terminal, `/inbox` opens the Herdr panel and the shortcut opens composer review. Use `/inbox full` for Status, Asks, Finds and PR actions, or `/inbox demo` for the sample panel.
 
-Choices close the question on submission. A written reply keeps it available for further discussion. A busy agent receives a batch as one follow-up. Staged replies survive leaving and re-entering review in the active session. Switching sessions or restarting omp clears unsent drafts. If the agent revises or closes a question, its old answer is discarded.
+Choices close the question on submission. A written reply keeps it available for further discussion. A busy agent receives a batch as one follow-up. Staged replies survive leaving and re-entering review in the active session. Switching sessions or restarting omp clears unsent drafts. If the agent revises or closes a question, its old answer is discarded. An action on a task or finding runs at once, as it does in the panel.
 
 From this checkout, try the bundled extension in either terminal:
 

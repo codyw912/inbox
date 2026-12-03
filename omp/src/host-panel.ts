@@ -1,6 +1,6 @@
 import type { DecisionSession } from './decision-session'
-import { summaryLine } from './decision-view'
-import { fit } from './panel-text'
+import { clean, summaryLine, writingLines } from './decision-view'
+import { fit, wrapText } from './panel-text'
 import { version } from '../package.json'
 
 import type { PrPress } from '../../hooks/pr-press'
@@ -194,8 +194,16 @@ export function bandWidget(
   return {
     render: (width: number) => {
       const band = screen ? bandLines(screen, width, now(), style, '/inbox full to open ') : []
+      if (review?.writing) {
+        const { title, hint } = writingLines(review.writing)
+        const notice = review.notice ? [fit(style.tone('accent', review.notice), width)] : []
+        const titleLines = wrapText(clean(title), width)
+          .slice(0, 3)
+          .map(l => style.bold(l))
+        return [...band.slice(1), ...titleLines, fit(style.dim(hint), width), ...notice]
+      }
       if (review?.open) return band.slice(1)
-      if (!review?.current) return band
+      if (!review?.questions.length) return band
       return [fit(style.tone('accent', summaryLine(review, width)), width), ...band.slice(1)]
     },
     dispose() {

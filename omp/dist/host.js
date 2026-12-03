@@ -12206,71 +12206,101 @@ function summaryLine(review, width) {
   const count = width < 45 ? `${n} ask${n === 1 ? "" : "s"}` : `${n} question${n === 1 ? "" : "s"}`;
   const staged = review.drafts.size ? ` \xB7 ${review.drafts.size} staged` : "";
   const hint = width < 60 ? "/inbox" : "Ctrl+Alt+I";
-  return `${count}${staged} \xB7 ${hint} \xB7 ${clean(review.current?.ask ?? "")}`;
+  return `${count}${staged} \xB7 ${hint} \xB7 ${clean((review.current ?? review.questions[0])?.ask ?? "")}`;
+}
+function writingLines(target) {
+  return "question" in target ? { title: target.question.ask, hint: "Esc keep \xB7 Ctrl+G cancel \xB7 Enter new line" } : { title: target.row.title, hint: "Esc send \xB7 Ctrl+G cancel \xB7 Enter new line" };
 }
 var keys = [
-  "j/k   Next / previous question",
-  "h/l   Move between choices",
-  "Space or 1\u20139   Stage choice",
-  "i   Write reply \xB7 x   Clear",
-  "v   Read the full question and choices",
-  "Enter   Send current reply",
-  "s or Shift+Enter   Send staged",
+  "j/k or \u2193/\u2191   Move between choices",
+  "h/l or \u2190/\u2192   Previous / next item",
+  "Space or 1\u20139   Stage a choice",
+  "Enter   Send the current reply, or press the action",
+  "i   Write a reply \xB7 x   Clear",
+  "v   Read the full text",
+  "s or Shift+Enter   Send staged replies",
   "q or Esc   Return to prompt"
 ];
+var KIND_NAMES = { question: "Question", task: "Task", finding: "Finding" };
+function rowActions(row) {
+  const { keys, more } = rowKeyPlan(row, true);
+  return [...keys, ...more].flatMap((k) => k.slot === "retry" ? [{ label: k.label, press: k.press, isOut: false }] : k.slot === "allOptions" ? [] : [{ label: k.action.label, press: k.action.press, isOut: k.action.isOut }]);
+}
 function answerView(review, done) {
   let detail;
   let help = false;
+  function questionLines(q, width) {
+    const rows = [{ text: q.ask, tone: "strong", lines: 3 }];
+    if (q.context)
+      rows.push({ text: q.context, tone: "muted", lines: 2 });
+    const draft = review.drafts.get(q.id);
+    q.options.forEach((option, i) => {
+      const staged = draft?.kind === "choice" && draft.value === option;
+      rows.push({
+        text: `${i === review.choice ? "\u203A" : "\xB7"} ${i + 1} ${staged ? "\u2713 " : ""}${option}${option === q.rec ? " \u2605" : ""}`,
+        tone: i === review.choice ? "accent" : undefined,
+        action: `stage-${q.revision}-${i}`
+      });
+      const notes = [q.descriptions?.[option], option === q.rec && q.reason ? `Recommended: ${q.reason}` : null];
+      const note = notes.filter(Boolean).join(" \xB7 ");
+      if (note)
+        rows.push({ text: note, tone: "muted", lines: 2, indent: 4 });
+    });
+    if (draft?.kind === "text")
+      rows.push({ text: `\u2713 Reply: ${draft.value}`, tone: "accent", lines: 2 });
+    rows.push({
+      text: width < 70 ? "Space stage \xB7 i write \xB7 s send staged \xB7 ? keys" : "j/k pick \xB7 Space stage \xB7 i write \xB7 Enter send \xB7 s send staged \xB7 ? keys",
+      tone: "muted"
+    });
+    return rows;
+  }
+  function rowLines(row, width) {
+    const rows = [{ text: row.title, tone: "strong", lines: 3 }];
+    for (const text of [row.detail, row.fileName, row.holdsUpLine])
+      if (text)
+        rows.push({ text, tone: "muted", lines: 3 });
+    rowActions(row).forEach(({ label, isOut }, i) => rows.push({
+      text: `${i === review.choice ? "\u203A" : "\xB7"} ${label}${isOut ? "\u2026" : ""}`,
+      tone: i === review.choice ? "accent" : isOut ? "muted" : undefined,
+      action: `press-${row.id}-${i}`
+    }));
+    rows.push({
+      text: width < 70 ? "Enter press \xB7 i write \xB7 ? keys" : "j/k pick \xB7 Enter press \xB7 i write \xB7 h/l next \xB7 ? keys",
+      tone: "muted"
+    });
+    return rows;
+  }
   function lines(width) {
     const q = review.current;
+    const row = review.currentRow;
     if (help)
       return [...keys, "?   Close help"].map((text) => ({ text }));
-    if (detail && detail.revision !== q?.revision)
+    const shownId = q?.revision ?? row?.id;
+    if (detail && detail.id !== shownId)
       detail = undefined;
-    if (q && detail) {
-      const paragraphs = [
+    if (detail) {
+      const paragraphs = q ? [
         q.ask,
         q.context,
         ...q.options.flatMap((opt, i) => [`${i + 1}. ${opt}${opt === q.rec ? " \u2605" : ""}`, q.descriptions?.[opt]]),
         q.reason
-      ];
+      ] : [row?.title, row?.detail, row?.fileName, row?.holdsUpLine];
       const full = paragraphs.filter((p) => !!p).flatMap((p) => wrapText(clean(p), Math.max(1, width)));
-      const page = 5;
+      const page = 8;
       detail.offset = Math.max(0, Math.min(detail.offset, full.length - page));
       return [
         ...full.slice(detail.offset, detail.offset + page).map((text) => ({ text })),
         { text: "j/k scroll \xB7 v back", tone: "muted" }
       ];
     }
-    const rows = [];
-    if (q) {
-      rows.push({
-        text: `Question ${review.index + 1}/${review.questions.length} \xB7 ${review.drafts.size} staged`,
+    const kind = q ? "question" : row?.type;
+    const rows = kind ? [
+      {
+        text: `${review.index + 1}/${review.count} \xB7 ${KIND_NAMES[kind]}${review.drafts.size ? ` \xB7 ${review.drafts.size} staged` : ""}`,
         tone: "muted"
-      });
-      rows.push({ text: q.ask, tone: "strong", lines: 3 });
-      const draft = review.drafts.get(q.id);
-      const first = Math.max(0, Math.min(review.choice - 1, q.options.length - 3));
-      for (let i = first;i < Math.min(q.options.length, first + 3); i++) {
-        const option = q.options[i];
-        const staged = draft?.kind === "choice" && draft.value === option;
-        rows.push({
-          text: `${i === review.choice ? "\u203A" : "\xB7"} ${i + 1} ${staged ? "\u2713 " : ""}${option}${option === q.rec ? " \u2605" : ""}`,
-          tone: i === review.choice ? "accent" : undefined,
-          action: `stage-${q.revision}-${i}`
-        });
-      }
-      const selected = q.options[review.choice];
-      const detail = draft?.kind === "text" ? `\u2713 ${draft.value}` : selected && q.descriptions?.[selected] || selected === q.rec && q.reason || q.context;
-      if (detail)
-        rows.push({ text: detail, tone: "muted", lines: 2 });
-      rows.push({
-        text: width < 45 ? "i write \xB7 s send staged \xB7 ? keys" : "1\u20139 stage \xB7 i write \xB7 Enter send \xB7 s send staged \xB7 ? keys",
-        tone: "muted"
-      });
-    } else {
-      rows.push({ text: "No open questions." }, { text: "Esc back \xB7 /inbox full for all items", tone: "muted" });
-    }
+      },
+      ...q ? questionLines(q, width) : rowLines(row, width)
+    ] : [{ text: "Nothing waits on you." }, { text: "Esc back \xB7 /inbox full for all items", tone: "muted" }];
     if (review.notice)
       rows.push({ text: review.notice, tone: "accent", lines: 2 });
     return rows;
@@ -12281,12 +12311,24 @@ function answerView(review, done) {
     review.choice = i;
     review.stage(q, "choice", q.options[i]);
   }
+  function pressRow(row, i) {
+    const action = rowActions(row)[i];
+    if (!action || action.isOut || review.busy)
+      return;
+    review.choice = i;
+    if (action.press.action === "type")
+      done({ row });
+    else
+      review.press(action.press, action.label);
+  }
   function handleKey(key) {
     if (review.lifetime.signal.aborted)
       return;
-    if (detail && detail.revision === review.current?.revision) {
-      if (key === "j" || key === "k")
-        detail.offset += key === "j" ? 1 : -1;
+    const q = review.current;
+    const row = review.currentRow;
+    if (detail) {
+      if (key === "j" || key === "down" || key === "k" || key === "up")
+        detail.offset += key === "j" || key === "down" ? 1 : -1;
       else if (key === "v" || key === "escape")
         detail = undefined;
       else if (key === "q")
@@ -12297,55 +12339,90 @@ function answerView(review, done) {
       done();
     else if (key === "?")
       help = true;
-    else if (key === "j" || key === "k")
-      review.move(key === "j" ? 1 : -1);
-    else if (key === "enter" || key === "s" || key === "shift+enter")
-      review.send(key !== "enter");
-    else if (review.current && !review.busy) {
-      const q = review.current;
-      if (key === "v")
-        detail = { revision: q.revision, offset: 0 };
-      else if (key === "h" || key === "l")
-        review.choice = Math.max(0, Math.min(q.options.length - 1, review.choice + (key === "l" ? 1 : -1)));
-      else if (key === "space")
+    else if (key === "l" || key === "right" || key === "tab")
+      review.move(1);
+    else if (key === "h" || key === "left" || key === "shift+tab")
+      review.move(-1);
+    else if (key === "j" || key === "down")
+      review.pick(1);
+    else if (key === "k" || key === "up")
+      review.pick(-1);
+    else if (key === "s" || key === "shift+enter")
+      review.send(true);
+    else if (key === "v" && (q || row))
+      detail = { id: q?.revision ?? row.id, offset: 0 };
+    else if (row) {
+      if (key === "enter" || key === "space")
+        pressRow(row, review.choice);
+      else if (key === "i" && rowActions(row).some((a) => a.press.action === "type") && !review.busy)
+        done({ row });
+    } else if (key === "enter")
+      review.send(false);
+    else if (q && !review.busy) {
+      if (key === "space")
         choose(q, review.choice);
       else if (/^[1-9]$/.test(key))
         choose(q, Number(key) - 1);
       else if (key === "x")
         review.stage(q, "text", "");
       else if (key === "i")
-        done(q);
+        done({ question: q });
     }
   }
   function act(action) {
-    if (!review.current || help || detail || review.lifetime.signal.aborted)
+    if (help || detail || review.lifetime.signal.aborted)
       return;
-    const match = /^stage-([a-f0-9]+)-(\d+)$/.exec(action);
-    if (match?.[1] === review.current.revision)
-      choose(review.current, Number(match[2]));
+    const q = review.current;
+    const row = review.currentRow;
+    const stage = /^stage-([a-f0-9]+)-(\d+)$/.exec(action);
+    if (q && stage?.[1] === q.revision)
+      choose(q, Number(stage[2]));
+    const press = /^press-(.+)-(\d+)$/.exec(action);
+    if (row && press?.[1] === row.id)
+      pressRow(row, Number(press[2]));
   }
   return { lines, handleKey, act };
 }
 
 // src/host-views.ts
-async function writeReply(review, q, edit, warn) {
-  const draft = review.drafts.get(q.id);
-  const initial = draft?.kind === "text" ? draft.value : "";
-  let prefill = initial;
-  for (;; ) {
-    const value = await edit(prefill);
-    if (value === undefined || value === initial || review.stage(q, "text", value))
-      return;
-    if (review.lifetime.signal.aborted || q.revision !== review.current?.revision)
-      return;
-    if (review.notice)
-      warn(review.notice);
-    prefill = value;
-  }
-}
 function frames(tui) {
   const frame = tui.signal(0);
-  return { frame, redraw: () => frame.update((n) => n + 1) };
+  return { frame, redraw: () => frame.set(frame.peek() + 1) };
+}
+async function runReview(tui, ui, review) {
+  if (review.open)
+    return;
+  review.open = true;
+  review.notice = "";
+  review.redraw();
+  const { signal: aborted } = review.lifetime;
+  try {
+    for (;; ) {
+      let stop = () => {};
+      const target = await ui.custom((host, _theme, _keys, done) => {
+        const view = reviewNode(tui, review, () => host.size().columns, (w) => done(w ?? null));
+        stop = view.stop;
+        return view.node;
+      }, { signal: aborted }).finally(() => stop());
+      if (!target || aborted.aborted)
+        return;
+      const draft = "question" in target ? review.drafts.get(target.question.id) : undefined;
+      const initial = draft?.kind === "text" ? draft.value : "";
+      review.writing = target;
+      review.notice = "";
+      review.redraw();
+      await ui.custom((_host, _theme, _keys, done) => writeNode(tui, initial, (text) => review.keep(target, text, initial), () => done(null)), { signal: aborted }).finally(() => {
+        review.writing = null;
+        review.redraw();
+      });
+    }
+  } catch (error) {
+    if (!aborted.aborted)
+      ui.notify(error instanceof Error ? error.message : String(error), "warning");
+  } finally {
+    review.open = false;
+    review.redraw();
+  }
 }
 function reviewNode(tui, review, columns, done) {
   const view = answerView(review, done);
@@ -12366,7 +12443,7 @@ function reviewNode(tui, review, columns, done) {
       frame();
       return view.lines(columns()).map((line) => tui.jsx("text", {
         key: line.action,
-        spans: [{ t: clean(line.text), s: line.tone }],
+        spans: [{ t: " ".repeat(line.indent ?? 0) + clean(line.text), s: line.tone }],
         lines: line.lines ?? 1,
         wrap: line.lines ? "word" : "none",
         truncate: "end",
@@ -12375,6 +12452,57 @@ function reviewNode(tui, review, columns, done) {
     }
   });
   return { node, stop: review.subscribe(redraw) };
+}
+function writeNode(tui, initial, keep, close) {
+  const text = tui.signal(initial);
+  const cursor = tui.signal(initial.length);
+  const undos = [];
+  let isKeeping = false;
+  const apply = (edit) => {
+    const now = text.peek();
+    if (edit.len !== now.length)
+      return;
+    undos.push({ text: now, cursor: cursor.peek() });
+    text.set(now.slice(0, edit.from) + edit.text + now.slice(edit.to));
+    cursor.set(edit.cursor);
+  };
+  return tui.jsx("editor", {
+    role: "inbox.reply",
+    text,
+    cursor,
+    placeholder: "Write a reply",
+    maxLines: 8,
+    onEdit: apply,
+    onUndo: () => {
+      const last = undos.pop();
+      if (!last)
+        return;
+      text.set(last.text);
+      cursor.set(last.cursor);
+    },
+    onKey: (key) => {
+      if (key.kind === "release")
+        return false;
+      if (key.id === "ctrl+g")
+        close();
+      else if (key.id === "escape") {
+        if (isKeeping)
+          return true;
+        isKeeping = true;
+        keep(text.peek()).then((isKept) => {
+          isKeeping = false;
+          if (isKept)
+            close();
+        });
+      } else if (key.id === "enter") {
+        const at = cursor.peek();
+        apply({ from: at, to: at, text: `
+`, cursor: at + 1, len: text.peek().length });
+      } else
+        return false;
+      return true;
+    }
+  });
 }
 function panelNode(tui, open) {
   const { frame, redraw } = frames(tui);
@@ -12627,14 +12755,18 @@ async function sendReplies(host, input) {
 }
 
 // src/decision-session.ts
+var rowsKey = (rows) => JSON.stringify(rows.map((r) => [r.id, r.title, r.detail, r.state.is, r.actions.map((a) => [a.label, a.isOut])]));
+
 class DecisionSession {
   host;
   questions = [];
+  rows = [];
   index = 0;
   choice = 0;
   drafts = new Map;
   busy = false;
   open = false;
+  writing = null;
   notice = "";
   changedDraft = false;
   listeners = new Set;
@@ -12645,6 +12777,12 @@ class DecisionSession {
   get current() {
     return this.questions[this.index];
   }
+  get currentRow() {
+    return this.index < this.questions.length ? undefined : this.rows[this.index - this.questions.length];
+  }
+  get count() {
+    return this.questions.length + this.rows.length;
+  }
   subscribe(fn) {
     this.listeners.add(fn);
     return () => void this.listeners.delete(fn);
@@ -12654,18 +12792,27 @@ class DecisionSession {
       fn();
   }
   saved(state) {
-    const rows = questionsOf(state);
-    if (rows.length === this.questions.length && rows.every((q, i) => q.revision === this.questions[i]?.revision))
+    const questions = questionsOf(state);
+    const rows = this.host.rows(state);
+    const isSameQuestions = questions.length === this.questions.length && questions.every((q, i) => q.revision === this.questions[i]?.revision);
+    if (isSameQuestions && rowsKey(rows) === rowsKey(this.rows))
       return;
-    const previous = this.current;
-    this.questions = rows;
-    const retained = rows.findIndex((q) => q.id === previous?.id);
-    this.index = retained >= 0 ? retained : Math.max(0, Math.min(this.index, rows.length - 1));
-    if (this.current?.revision !== previous?.revision)
+    const previous = this.current ?? this.currentRow;
+    const previousRevision = this.current?.revision;
+    this.questions = questions;
+    this.rows = rows;
+    const ids = [...questions.map((q) => q.id), ...rows.map((r) => r.id)];
+    const retained = ids.indexOf(previous?.id ?? "");
+    this.index = retained >= 0 ? retained : Math.max(0, Math.min(this.index, ids.length - 1));
+    if (this.current ? this.current.revision !== previousRevision : retained < 0)
       this.choice = 0;
+    this.choice = Math.min(this.choice, Math.max(0, this.choiceCount - 1));
     if (!this.busy && this.prune())
       this.notice = "A staged question changed. Review remaining replies.";
     this.redraw();
+  }
+  get choiceCount() {
+    return this.current?.options.length ?? this.currentRow?.actions.length ?? 0;
   }
   prune() {
     let removed = false;
@@ -12679,12 +12826,16 @@ class DecisionSession {
     return removed;
   }
   move(by) {
-    if (!this.questions.length)
+    if (!this.count)
       return;
-    this.index = (this.index + by + this.questions.length) % this.questions.length;
+    this.index = (this.index + by + this.count) % this.count;
     const q = this.current;
-    const draft = this.drafts.get(q.id);
-    this.choice = Math.max(0, draft?.kind === "choice" ? q.options.indexOf(draft.value) : 0);
+    const draft = q && this.drafts.get(q.id);
+    this.choice = Math.max(0, q && draft?.kind === "choice" ? q.options.indexOf(draft.value) : 0);
+    this.redraw();
+  }
+  pick(by) {
+    this.choice = Math.max(0, Math.min(this.choiceCount - 1, this.choice + by));
     this.redraw();
   }
   stage(q, kind, value) {
@@ -12705,6 +12856,38 @@ class DecisionSession {
     }
     this.redraw();
     return false;
+  }
+  async press(p, label) {
+    if (this.busy || this.lifetime.signal.aborted)
+      return false;
+    this.busy = true;
+    this.notice = `${label}\u2026`;
+    this.redraw();
+    try {
+      const error = await this.host.press(p);
+      this.notice = error ?? `\u2713 ${label}`;
+      return error === null;
+    } catch (error) {
+      this.notice = error instanceof Error ? error.message : String(error);
+      return false;
+    } finally {
+      this.busy = false;
+      this.redraw();
+    }
+  }
+  async keep(target, text, initial) {
+    if (text === initial)
+      return true;
+    if ("question" in target)
+      return this.stage(target.question, "text", text) || target.question.revision !== this.current?.revision;
+    if (!text.trim())
+      return true;
+    if (text.length > 16000) {
+      this.notice = "Reply exceeds 16,000 characters.";
+      this.redraw();
+      return false;
+    }
+    return this.press({ action: "type", id: target.row.id, text }, "Sent reply");
   }
   async send(all) {
     if (this.busy || this.lifetime.signal.aborted)
@@ -12744,9 +12927,11 @@ function decisionSessions(hostFor) {
       return active.review;
     active?.review.lifetime.abort();
     const host = hostFor(ctx);
+    const isActive = () => active?.review === review && sessionIdOf(ctx) === id;
     const review = new DecisionSession({
       ...host,
-      deliver: (s, text, key) => active?.review === review && sessionIdOf(ctx) === id ? host.deliver(s, text, key) : Promise.resolve({ state: "rejected", reason: "The omp session changed." })
+      deliver: (s, text, key) => isActive() ? host.deliver(s, text, key) : Promise.resolve({ state: "rejected", reason: "The omp session changed." }),
+      press: (p) => isActive() ? host.press(p) : Promise.resolve("The omp session changed.")
     });
     active = { id, review, sawSave: false };
     host.read().then((s) => {
@@ -14536,9 +14721,15 @@ function bandWidget(ctx, inbox, tui, style, now, review) {
   return {
     render: (width) => {
       const band = screen ? bandLines(screen, width, now(), style, "/inbox full to open ") : [];
+      if (review?.writing) {
+        const { title, hint } = writingLines(review.writing);
+        const notice = review.notice ? [fit(style.tone("accent", review.notice), width)] : [];
+        const titleLines = wrapText(clean(title), width).slice(0, 3).map((l) => style.bold(l));
+        return [...band.slice(1), ...titleLines, fit(style.dim(hint), width), ...notice];
+      }
       if (review?.open)
         return band.slice(1);
-      if (!review?.current)
+      if (!review?.questions.length)
         return band;
       return [fit(style.tone("accent", summaryLine(review, width)), width), ...band.slice(1)];
     },
@@ -15177,34 +15368,19 @@ function createInbox(pi, deps = defaultDeps) {
   const sessions = sessionCalls(context);
   const { change } = sessions;
   const turns = turnHandlers(context, sessions);
-  const decisions = decisionSessions(sessions.hostFor);
-  async function answer(ctx) {
+  const decisions = decisionSessions((ctx) => ({
+    ...sessions.hostFor(ctx),
+    rows: (s) => {
+      const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS);
+      return [...needsYou.tasks, ...findings.rows].filter((r) => r.state.is !== "settled");
+    },
+    press: (p) => inbox.press(ctx, p, NO_HOLDS).then((outcome) => outcome.error)
+  }));
+  const answer = async (ctx) => {
     const review = decisions.start(ctx);
-    if (!review || review.open)
-      return;
-    review.open = true;
-    review.redraw();
-    const { signal: aborted } = review.lifetime;
-    try {
-      for (;; ) {
-        let stop = () => {};
-        const write = await ctx.ui.custom((ui, _theme, _keys, done) => {
-          const view = reviewNode(tui, review, () => ui.size().columns, (w) => done(w ?? null));
-          stop = view.stop;
-          return view.node;
-        }, { signal: aborted }).finally(() => stop());
-        if (!write || aborted.aborted)
-          return;
-        await writeReply(review, write, (prefill) => ctx.ui.editor(write.ask, prefill, { signal: aborted }), (note) => ctx.ui.notify(note, "warning"));
-      }
-    } catch (error) {
-      if (!aborted.aborted)
-        ctx.ui.notify(messageOf(error), "warning");
-    } finally {
-      review.open = false;
-      review.redraw();
-    }
-  }
+    if (review)
+      await runReview(tui, ctx.ui, review);
+  };
   pi.registerShortcut("ctrl+alt+i", { description: "Answer inbox questions from the composer", handler: answer });
   context.saved = decisions.saved;
   const start = (ctx, parentFile) => {

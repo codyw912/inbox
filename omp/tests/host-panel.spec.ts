@@ -6,21 +6,8 @@ import { isSubjectSeen, LOOK_MIN_MS } from '../../hooks/status-children'
 import { EMPTY_SESSION_STATUS } from '../../hooks/status-limits'
 import { NO_HOLDS } from '../../hooks/timing'
 import { createInbox } from '../src/host'
-import {
-  call,
-  deps,
-  endWorld,
-  makeCtx,
-  pi,
-  prompt,
-  record,
-  settle,
-  spansText,
-  startWorld,
-  state,
-  w,
-} from './host-harness'
-import type { DrawnNode } from './host-harness'
+import { call, deps, endWorld, makeCtx, pi, prompt, record, settle, startWorld, state, w } from './host-harness'
+import { painted, press, theme, tick, tuiCtx, until } from './tui-harness'
 
 beforeEach(startWorld)
 afterEach(endWorld)
@@ -142,63 +129,6 @@ test('the /inbox command reports the counts, and /inbox demo reports the demo co
   expect(w.notices[1]).not.toBe(w.notices[0])
 })
 
-const theme = {
-  dark: true,
-  bold: (s: string) => s,
-  inverse: (s: string) => s,
-  underline: (s: string) => s,
-  fg: (_color: string, s: string) => s,
-}
-
-/** Presses keys on a pi-tui node, as omp names them. */
-function press(node: DrawnNode, ...ids: string[]) {
-  for (const id of ids) node.handlers.onKey?.({ id, kind: 'press', raw: id, ...(id.length === 1 ? { text: id } : {}) })
-}
-
-/** The text of the review's lines. */
-const shownText = (node: DrawnNode): string => node.children().map(spansText).join(' ')
-
-/** The rows a canvas node paints at `width`. */
-function painted(node: DrawnNode, width: number): string {
-  const { paint } = node.props()
-  return typeof paint === 'function' ? paint(width).join('\n') : ''
-}
-
-/** `replies` are what omp's reply editor keeps, one per opening; once they run out it closes with Esc. */
-function tuiCtx(replies: string[] = []) {
-  const widgets: { key: string; content: unknown; options: unknown }[] = []
-  const components: any[] = []
-  const edits: { title: string; prefill?: string }[] = []
-  const renders = { count: 0 }
-  const base = makeCtx() as any
-  const ctx = {
-    ...base,
-    mode: 'tui',
-    setInterval: () => 0,
-    clearTimer: () => {},
-    ui: {
-      ...base.ui,
-      setWidget: (key: string, content: unknown, options: unknown) => widgets.push({ key, content, options }),
-      custom: (factory: any) =>
-        new Promise(resolve => {
-          const ui = { requestRender: () => renders.count++, size: () => ({ columns: 32, rows: 40 }) }
-          Promise.resolve(factory(ui, theme, {}, resolve)).then(component => components.push(component))
-        }),
-      editor: async (title: string, prefill?: string) => {
-        edits.push({ title, prefill })
-        return replies.shift()
-      },
-    },
-  }
-
-  return { ctx, widgets, components, edits, renders }
-}
-
-const tick = () => new Promise(resolve => setTimeout(resolve, 5))
-const until = async (isReady: () => boolean) => {
-  for (let n = 0; n < 400 && !isReady(); n++) await tick()
-}
-
 test('the band shows above the editor and redraws with the counts after a change', async () => {
   createInbox(pi(), deps())
   const { ctx, widgets, renders } = tuiCtx()
@@ -210,7 +140,7 @@ test('the band shows above the editor and redraws with the counts after a change
   expect(band.render(80).join('')).toContain('Nothing needed')
   const before = renders.count
   await record({ kind: 'task', ask: 'Try the CLI by hand' }, ctx)
-  await until(() => renders.count > before)
+  await until(() => band.render(80).join('').includes('Asks'))
   expect(renders.count).toBeGreaterThan(before)
   expect(band.render(80).join('')).toContain('Asks')
   expect(band.render(80).join('')).toContain('/inbox full to open')
@@ -396,63 +326,4 @@ test('a Status saved while the panel already shows the Status page starts a look
   await settle()
 
   expect(state().ledger.overview.lastLookAt).not.toBeNull()
-})
-
-test('questions appear passively and review keeps staged replies across leaving and reopening the composer', async () => {
-  createInbox(pi(), deps())
-  const { ctx, widgets, components, edits } = tuiCtx()
-  await call('session_start', {}, ctx)
-  const band = (widgets[0]!.content as any)({ requestRender() {} }, theme)
-  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
-  await record({ kind: 'question', ask: 'When to refresh?', options: ['Now', 'Later'], rec: 'Now' }, ctx)
-  expect(components).toHaveLength(0)
-  expect(band.render(80)).toHaveLength(1)
-  expect(band.render(80)[0]).toContain('Pick a store?')
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  const review = components[0]
-  expect(band.render(32)).toEqual([])
-  expect(review.props().role).toBe('inbox.questions')
-  press(review, '2', 'i')
-  // `i` opens omp's reply editor, and closing it with nothing written keeps the staged choice and reopens review.
-  await until(() => components.length === 2)
-  expect(edits).toEqual([{ title: 'Pick a store?', prefill: '' }])
-  const after = components[1]
-  press(after, 'j', '1', 'v')
-  expect(shownText(after)).toContain('scroll')
-  press(after, 'v', 'q')
-  await open
-  expect(band.render(32)[0]).toContain('2 staged')
-  expect(w.sent).toHaveLength(0)
-  const reopened = w.commands.get('inbox').handler('', ctx)
-  await until(() => components.length === 3)
-  const again = components[2]
-  press(again, 's', 's')
-  await until(() => shownText(again).includes('Sent 2 replies'))
-  expect(w.sent.map(m => m.text)).toEqual(['Re "Pick a store?": JSON\n\nRe "When to refresh?": Now'])
-  press(again, 'q')
-  await reopened
-  band.dispose()
-  await settle()
-})
-
-test('a written reply over the length limit opens the editor again with its text, and a shortened one is staged', async () => {
-  createInbox(pi(), deps())
-  const long = 'x'.repeat(16_001)
-  const { ctx, components, edits } = tuiCtx([long, 'Use JSON files'])
-  await call('session_start', {}, ctx)
-  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  press(components[0], 'i')
-  await until(() => components.length === 2)
-
-  expect(edits).toEqual([
-    { title: 'Pick a store?', prefill: '' },
-    { title: 'Pick a store?', prefill: long },
-  ])
-  expect(w.notices.at(-1)).toBe('Reply exceeds 16,000 characters.')
-  expect(shownText(components[1])).toContain('✓ Use JSON files')
-  press(components[1], 'q')
-  await open
 })

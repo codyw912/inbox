@@ -196,7 +196,10 @@ export const endAgent = (text: string, extra: Record<string, unknown> = {}, ctx:
 
 /** A pi-tui node as the tests read it, without importing omp's packages. */
 export type DrawnNode = {
-  handlers: { onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean }
+  handlers: {
+    onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean
+    onEdit?(edit: { type: 'edit'; from: number; to: number; text: string; cursor: number; len: number }): void
+  }
   props(): Record<string, unknown>
   children(): DrawnNode[]
 }
