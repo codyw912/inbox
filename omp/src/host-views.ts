@@ -2,6 +2,7 @@ import type { Panel } from './controller'
 import type { DecisionSession } from './decision-session'
 import { answersOf, askOf, waitingCounts } from './decision-view'
 import type { AskAnswer, AskQuestion } from './decision-view'
+import { fieldKey } from './field-keys'
 import { clickSpans, fit } from './panel-text'
 import { lineSpans } from './panel-spans'
 import type { NativePanel } from './panel-native'
@@ -390,25 +391,47 @@ export function panelNode<Node>(
   const { frame, redraw } = frames(tui)
   const panel = open(redraw)
   const field = { text: tui.signal(''), cursor: tui.signal(0) }
+  /** Where a Shift selection the root made in the field started, or null without one. */
+  let anchor: number | null = null
   /** The field's draft into the editor, after a key or click the panel applied. */
   const sync = () => {
     const text = panel.draft()
     if (text === null || text === field.text.peek()) return
     field.text.set(text)
     field.cursor.set(text.length)
+    anchor = null
   }
   const input = (key: string, text: string) => {
     panel.handleInput(key, text)
     sync()
     return true
   }
+  /**
+   * A key for the open field while Tern's editor does not hold the keys: it edits at the caret the editor shows, so
+   * arrows, Shift selections and Backspace work before a click. Enter and Esc go to the panel.
+   */
+  const fieldInput = (key: Key) => {
+    const draft = panel.draft()
+    if (draft === null || key.id === 'enter' || key.id === 'escape') return false
+    const next = fieldKey({ text: field.text.peek(), cursor: field.cursor.peek(), anchor }, key.id, key.text)
+    if (next === null) return false
+    anchor = next.anchor
+    field.text.set(next.text)
+    field.cursor.set(next.cursor)
+    if (next.text !== draft) panel.edit(next.text)
+    redraw()
+    return true
+  }
   /** Set while a key the editor has the focus for passes the root, so the editor edits with it. */
   let isEditorKey = false
   const keys = {
     onKey: (key: Key) => {
-      if (!isEditorKey) return key.kind === 'release' || input(key.id, key.text ?? '')
-      isEditorKey = false
-      return false
+      if (isEditorKey) {
+        isEditorKey = false
+        return false
+      }
+      if (key.kind === 'release') return true
+      return (isTern && fieldInput(key)) || input(key.id, key.text ?? '')
     },
     onPaste: (paste: { text: string }) => input('', paste.text),
   }
@@ -433,7 +456,8 @@ export function panelNode<Node>(
       const text = was.slice(0, edit.from) + edit.text + was.slice(edit.to)
       field.text.set(text)
       field.cursor.set(edit.cursor)
-      panel.edit(text)
+      anchor = null
+      if (text !== was) panel.edit(text)
     },
     onKey: (key: Key) => {
       if (key.kind === 'release') return false

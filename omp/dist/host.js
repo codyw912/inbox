@@ -13321,6 +13321,34 @@ function answersOf2({ questions, rows, others }, answers) {
   return result;
 }
 
+// src/field-keys.ts
+function fieldKey(field, key, typed) {
+  const { text, cursor, anchor } = field;
+  const isShift = key.startsWith("shift+");
+  const move = isShift ? key.slice("shift+".length) : key;
+  const to = move === "left" ? cursor - 1 : move === "right" ? cursor + 1 : move === "home" || move === "up" ? 0 : move === "end" || move === "down" ? text.length : null;
+  if (to !== null) {
+    const caret = Math.max(0, Math.min(text.length, to));
+    if (!isShift && anchor !== null && anchor !== cursor && (move === "left" || move === "right"))
+      return { text, cursor: move === "left" ? Math.min(anchor, cursor) : Math.max(anchor, cursor), anchor: null };
+    const start = isShift ? anchor ?? cursor : null;
+    return { text, cursor: caret, anchor: start === caret ? null : start };
+  }
+  const [from, end] = anchor === null || anchor === cursor ? [cursor, cursor] : [Math.min(anchor, cursor), Math.max(anchor, cursor)];
+  const replace = (a, b, insert) => ({
+    text: text.slice(0, a) + insert + text.slice(b),
+    cursor: a + insert.length,
+    anchor: null
+  });
+  if (key === "backspace")
+    return from < end ? replace(from, end, "") : replace(Math.max(0, cursor - 1), cursor, "");
+  if (key === "delete")
+    return from < end ? replace(from, end, "") : replace(cursor, Math.min(text.length, cursor + 1), "");
+  if (typed !== undefined && typed !== "")
+    return replace(from, end, typed.replace(/[\r\n]+/g, " "));
+  return null;
+}
+
 // src/host-views.ts
 function frames(tui) {
   const frame = tui.signal(0);
@@ -13599,25 +13627,45 @@ function panelNode(tui, isTern, columns, open) {
   const { frame, redraw } = frames(tui);
   const panel = open(redraw);
   const field = { text: tui.signal(""), cursor: tui.signal(0) };
+  let anchor = null;
   const sync = () => {
     const text = panel.draft();
     if (text === null || text === field.text.peek())
       return;
     field.text.set(text);
     field.cursor.set(text.length);
+    anchor = null;
   };
   const input = (key, text) => {
     panel.handleInput(key, text);
     sync();
     return true;
   };
+  const fieldInput = (key) => {
+    const draft = panel.draft();
+    if (draft === null || key.id === "enter" || key.id === "escape")
+      return false;
+    const next = fieldKey({ text: field.text.peek(), cursor: field.cursor.peek(), anchor }, key.id, key.text);
+    if (next === null)
+      return false;
+    anchor = next.anchor;
+    field.text.set(next.text);
+    field.cursor.set(next.cursor);
+    if (next.text !== draft)
+      panel.edit(next.text);
+    redraw();
+    return true;
+  };
   let isEditorKey = false;
   const keys = {
     onKey: (key) => {
-      if (!isEditorKey)
-        return key.kind === "release" || input(key.id, key.text ?? "");
-      isEditorKey = false;
-      return false;
+      if (isEditorKey) {
+        isEditorKey = false;
+        return false;
+      }
+      if (key.kind === "release")
+        return true;
+      return isTern && fieldInput(key) || input(key.id, key.text ?? "");
     },
     onPaste: (paste) => input("", paste.text)
   };
@@ -13643,7 +13691,9 @@ function panelNode(tui, isTern, columns, open) {
       const text = was.slice(0, edit.from) + edit.text + was.slice(edit.to);
       field.text.set(text);
       field.cursor.set(edit.cursor);
-      panel.edit(text);
+      anchor = null;
+      if (text !== was)
+        panel.edit(text);
     },
     onKey: (key) => {
       if (key.kind === "release")
