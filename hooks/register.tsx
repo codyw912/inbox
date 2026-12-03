@@ -110,6 +110,21 @@ import {
   type HerdrCalls,
 } from './mod-herdr'
 import { listenForSharedPresses, publishShared, type SharedCalls } from './mod-shared'
+import {
+  clickOthersTitle,
+  followOthers,
+  isOthersOn,
+  noteOpened,
+  openSessionText,
+  OTHERS_ENDED_FOLD,
+  othersNow,
+  othersRowOf,
+  sendOthersPress,
+  setEndedOpen,
+} from './mod-others'
+import { paneOthers } from './mod-others-pane'
+import { openSessionResult } from './others-presses'
+import type { OthersRow } from './others-tab'
 import { ago, cellWidth, turnReply } from './text'
 import { demoAfterPress, demoReplied, demoSent, type DemoSent } from './press-effects'
 import { isPressConfirmed, type Effect } from './press-reducer'
@@ -839,6 +854,7 @@ function later($: EngineInterface, waitMs: number, run: () => unknown) {
  * sample copy while the sample shows.
  */
 async function toggleRow($: EngineInterface, id: string | null, isAll?: unknown) {
+  if (id !== null && clickOthersTitle(id)) return redraw($)
   const [{ view, now }, tab, selection] = await Promise.all([drawnState($), readRowTab($), read($, SELECTION)])
   const toggle = id === null ? collapseKeyPress(view, tab, selection) : titlePress(view, tab, selection, now, id)
   if (tab === null || toggle === null) return
@@ -849,6 +865,34 @@ async function toggleRow($: EngineInterface, id: string | null, isAll?: unknown)
   if (isCollapsed) await update($, SELECTION, s => pinnedOn(s, tab, row, index))
   await saveCollapse($, row, isCollapsed)
   if (!isCollapsed) await select($, tab, row, index)
+}
+
+/** A press on another session's row in the Others tab, sent to that session. */
+async function pressOthersRow($: EngineInterface, row: OthersRow, p: RowPress) {
+  if (p.action === 'type') {
+    openFields.delete(p.id)
+    await Promise.all([
+      update($, TYPING, t => (t === p.id ? null : t)),
+      update($, DRAFTS, ({ [p.id]: _sent, ...rest }) => rest),
+    ])
+  }
+  await sendOthersPress(sharedCalls($), row, p, await $.clock.now())
+  await redraw($)
+}
+
+/** Open session on an ended session's row: copies the command that opens it, with its result on the row. */
+async function openOthersSession($: EngineInterface, id: string, surface: UiPressArgument['surface']) {
+  const text = openSessionText(id)
+  const at = await $.clock.now()
+  const effect = { is: 'copy' as const, text: text ?? '' }
+  noteOpened(id, openSessionResult(effect, at), at)
+  await redraw($)
+  const name = 'the command that opens it'
+  const error =
+    text === null ? 'no command opens it' : await perform($, { kind: 'copy', text, name, isCommand: true }, surface)
+  noteOpened(id, openSessionResult(effect, at, error), at)
+  await redraw($)
+  later($, SETTLED_MS, () => (noteOpened(id, null, at), redraw($)))
 }
 
 function commandCalls($: EngineInterface): EngineCalls {
@@ -1550,6 +1594,10 @@ async function showAsk($: EngineInterface, askId: string) {
 /** A set, not a toggle: a second click before the redraw posts the same state, so a double-click leaves it unfolded. */
 async function setFold($: EngineInterface, key: string, isUnfolded: unknown, isAll?: unknown) {
   const fold = foldOf(key)
+  if (key === OTHERS_ENDED_FOLD && typeof isUnfolded === 'boolean') {
+    setEndedOpen(isUnfolded)
+    return void (await redraw($))
+  }
   if (!fold || typeof isUnfolded !== 'boolean') return
   if (isAll) return foldAll($, isUnfolded)
   await ('kind' in fold
@@ -1724,6 +1772,8 @@ async function wakeForHeldSends($: EngineInterface) {
 }
 
 async function runPress($: EngineInterface, p: RowPress | PrPress, surface: UiPressArgument['surface']) {
+  const other = isPrPress(p) ? null : othersRowOf(p.id)
+  if (other && !isPrPress(p)) return pressOthersRow($, other, p)
   const mayStayOnRow = isPrPress(p)
     ? ['pr-open', 'pr-refresh', 'thread-open', 'log', 'check-rerun'].includes(p.action)
     : p.action === 'step'
@@ -2099,7 +2149,12 @@ async function initializeInbox($: EngineInterface) {
   const press = (id: string, f: HerdrFile) => herdrPress($, id, f)
   const herdr = await listenForHerdrPresses(herdrCalls($), () => conversation.id, press)
   const shared = listenForSharedPresses(sharedCalls($), () => conversation.id, press)
-  mod.stopHerdrPresses = () => (herdr(), shared())
+  const others = followOthers(
+    sharedCalls($),
+    () => conversation.id,
+    () => void redraw($),
+  )
+  mod.stopHerdrPresses = () => (herdr(), shared(), others())
   // After loadConversation, which brings saved state up to date. A band or pane drawn while the mod was off read no
   // state, so no state write draws it again.
   $.ui.invalidate('ui.render')
@@ -2784,7 +2839,7 @@ export const register: Register = on => {
       isHelp?: unknown
     } | null
     if (data?.isPointer === true) return r
-    const shown = isShownTab(data?.tab) ? data.tab : null
+    const shown = isShownTab(data?.tab, isOthersOn()) ? data.tab : null
     const followUp = typeof data?.key === 'string' ? followUpPresses.get(data.key) : undefined
     if (e.element === 'tabs' && data?.isHelp === true) await update($, IS_HELP_SHOWN, isShown => !isShown)
     else if (e.element === 'tabs' && shown) await showTab($, shown)
@@ -2863,15 +2918,16 @@ export const register: Register = on => {
       drawnState($),
       read($, THEME),
     ])
-    if (!stop && isBlankLedger(ledger) && !isMaybeStale(view, isUnread)) return next(e)
+    const othersCount = isOthersOn() ? othersNow(conversation.id, now).count : 0
+    if (!stop && isBlankLedger(ledger) && !isMaybeStale(view, isUnread) && othersCount === 0) return next(e)
     // Every mod shares the band, and a tree without the drawing from next(e)
     // hides what the mods after this one draw there.
     const theirs = await next(e)
     const pal = paletteFor(theme, lookOf(e.surface))
-    const counts = bandCounts(view).map(c => (
+    const counts = bandCounts(view, othersCount).map(c => (
       <Text>
         <Text>{c.label} </Text>
-        <Text color={pal.tone[c.id] ?? pal.mark[c.id]}>{c.count}</Text>
+        <Text color={c.id === 'others' ? undefined : (pal.tone[c.id] ?? pal.mark[c.id])}>{c.count}</Text>
       </Text>
     ))
 
@@ -3005,8 +3061,10 @@ export const register: Register = on => {
     ])
     const tab: Tab = isShownTab(savedTab) && isRowTab(savedTab) ? savedTab : 'needsYou'
     const isStatusShown = savedPage === 'overview'
-    const shownTab: ShownTab = isStatusShown ? 'overview' : tab
-    const tabList = shownTabs()
+    const isOthersShown = savedPage === 'others' && isOthersOn()
+    const shownTab: ShownTab = isStatusShown ? 'overview' : isOthersShown ? 'others' : tab
+    const tabList = shownTabs(isOthersOn())
+    const othersTab = isOthersOn() ? othersNow(conversation.id, now, true) : null
     if (!isHelpShown) paneState.newRows = showNewRows(paneState.newRows, shownTab, now)
     const tintEnd = endOfTints(look, view, now, ms => later($, ms, () => redraw($)))
     if (look === 'terminal')
@@ -3081,7 +3139,7 @@ export const register: Register = on => {
     )
 
     // The Status and Help draw no rows, so none are built while either shows.
-    const isListShown = !isStatusShown && !isHelpShown
+    const isListShown = !isStatusShown && !isHelpShown && !isOthersShown
     const lists = drawnLists(
       view,
       () => true,
@@ -3109,7 +3167,7 @@ export const register: Register = on => {
       findings: view.findings.count,
       prs: shownPrs.filter(x => x.state.is === 'open' && prNeedsYou(x.pr, isThreadSent)).length,
     }
-    const badgeOf = (id: ShownTab) => tabBadge(id, tabCounts)
+    const badgeOf = (id: ShownTab) => tabBadge(id, { ...tabCounts, others: othersTab?.count ?? 0 })
     const tabTone = (id: ShownTab) => (isRowTab(id) ? pal.tone[id] : undefined)
     const tabText = (id: ShownTab, name: string) => `${name}${badgeOf(id) === null ? '' : ` ${badgeOf(id)}`}`
     const hasRail = isInline && look === 'terminal' && e.props.bodyColumns >= INLINE_RAIL_AT
@@ -3182,53 +3240,51 @@ export const register: Register = on => {
       Button,
     })
     const { desktopFrame } = paneRowFrame({ space, Box })
-    const { listRow } = paneRows(
-      {
-        ...client,
-        indexOf,
-        at,
-        collapsed: new Set(view.collapsed),
-        Box,
-        space,
-        Text,
-        pal,
-        Input,
-        typing,
-        drafts,
-        look,
-        now,
-        isAgeInSide,
-        listColumns,
-        unbroken,
-        isInline,
-        e,
-        optionsShown,
-        blankLine,
-        Button,
-        settledLayout,
-        shownTab,
-        columnsFor,
-        gutterMark,
-        toned,
-        rowClientProps,
-        feedbackLabel,
-        pressedAge,
-        withDoneMark,
-        sideAge,
-        withSideAge,
-        unselectedLine,
-        branch,
-        desktopHairline,
-        rowActions,
-        desktopRowTextPt,
-        keyLines,
-        keyRow,
-        fieldActions,
-        actionRows,
-        desktopFrame,
-      },
-      handlers,
-    )
+    const rowsBase = {
+      ...client,
+      indexOf,
+      at,
+      collapsed: new Set(view.collapsed),
+      Box,
+      space,
+      Text,
+      pal,
+      Input,
+      typing,
+      drafts,
+      look,
+      now,
+      isAgeInSide,
+      listColumns,
+      unbroken,
+      isInline,
+      e,
+      optionsShown,
+      blankLine,
+      Button,
+      settledLayout,
+      shownTab,
+      columnsFor,
+      gutterMark,
+      toned,
+      rowClientProps,
+      feedbackLabel,
+      pressedAge,
+      withDoneMark,
+      sideAge,
+      withSideAge,
+      unselectedLine,
+      branch,
+      desktopHairline,
+      rowActions,
+      desktopRowTextPt,
+      keyLines,
+      keyRow,
+      fieldActions,
+      actionRows,
+      desktopFrame,
+    }
+    const { listRow } = paneRows(rowsBase, handlers)
 
     const shownError = footerError(shownTab, view.status, view.statusPage.error)
 
@@ -3340,6 +3396,15 @@ export const register: Register = on => {
       },
       handlers,
     )
+    const othersPage =
+      isOthersShown && othersTab && !isHelpShown
+        ? paneOthers(
+            rowsBase,
+            { view, terminalText, inlineText, divided, emptyState, section, sections, groupTitle, titleGap, foldRow },
+            { ...handlers, openSession: (id, surface) => openOthersSession($, id, surface), redraw: () => redraw($) },
+            othersTab,
+          )
+        : null
 
     const { prsView } = panePrBlocks({
       look,
@@ -3452,7 +3517,15 @@ export const register: Register = on => {
       if (to) void selectStatusRow($, to.id)
     }
     const moveBy = (by: number) =>
-      isHelpShown ? undefined : isStatusShown ? moveStatus(by) : canMove ? move(by) : undefined
+      isHelpShown
+        ? undefined
+        : isStatusShown
+          ? moveStatus(by)
+          : othersPage
+            ? othersPage.move(by)
+            : canMove
+              ? move(by)
+              : undefined
     // Claude Code sends a key no Button binds to the prompt and gives it the keyboard, so the keys
     // stay bound when there is nothing to move to or close.
     const moveKeys: KeyAction[] = [
@@ -3463,7 +3536,8 @@ export const register: Register = on => {
         label: 'Collapse',
         hotkey: COLLAPSE_KEY,
         kind: 'view',
-        onPress: () => (isListShown && !isHelpShown ? toggleRow($, null) : undefined),
+        onPress: () =>
+          othersPage ? othersPage.collapse() : isListShown && !isHelpShown ? toggleRow($, null) : undefined,
       },
       {
         key: 'fold-all',
@@ -3481,7 +3555,7 @@ export const register: Register = on => {
       onPress: () => void showTab($, id),
     }))
 
-    const selectedRow = isStatusShown || isHelpShown ? undefined : rows[tab][at]
+    const selectedRow = isStatusShown || isHelpShown ? undefined : othersPage ? othersPage.selected : rows[tab][at]
     const selectedActions = selectedRow && !view.collapsed.includes(selectedRow.id) ? rowActions(selectedRow) : null
     const statusRowKeys = statusKeyRow && !isHelpShown ? statusKeys(statusKeyRow) : []
     const rowKeys = [
@@ -3524,11 +3598,13 @@ export const register: Register = on => {
       ? helpView()
       : isStatusShown
         ? statusView()
-        : tab === 'findings'
-          ? findingsView()
-          : tab === 'prs'
-            ? prsView()
-            : needsYouView()
+        : othersPage
+          ? othersPage.othersView()
+          : tab === 'findings'
+            ? findingsView()
+            : tab === 'prs'
+              ? prsView()
+              : needsYouView()
     const drawn = (
       <Box flexDirection="column" minHeight={e.props.scroll.bodyRows} backgroundColor={pal.body}>
         {showsDemoNotices ? (

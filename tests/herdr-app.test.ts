@@ -251,7 +251,7 @@ describe('listenForHerdrPresses', () => {
       read: async path => (path.endsWith('/sessions/s1.json') ? published : Promise.reject(new Error('ENOENT'))),
       list: async folder => {
         reads.push(folder)
-        return [{ name: 'p.json', kind: 'file' }]
+        return [{ name: 'p.json', kind: 'file', mtimeMs: 0 }]
       },
       stat: async () => ({ kind: 'other', isLink: false }),
       spawn: argv => {

@@ -21,7 +21,8 @@ export type SharedCalls = HerdrCalls & {
 /** Where this process publishes, once both are known. The process runs every conversation it switches to. */
 let place: { home: string; pid: number } | null = null
 
-async function placeOf(calls: SharedCalls) {
+/** Where this process publishes in the shared inbox, or null while the shared inbox or the pid is not known. */
+export async function placeOf(calls: SharedCalls) {
   if (place) return place
   const home = sharedHome(await calls.stateEnv())
   const pid = home ? await ownPid(calls).catch(() => null) : null
@@ -36,7 +37,7 @@ const FILE_TIMEOUT_MS = 5000
  * The file calls a publish makes, keeping the shared inbox to its owner: the engine's write sets no mode, so `mkdir`
  * and `chmod` make the inbox's folders 0700 and each file 0600, set while it still has its temporary name.
  */
-function privateFiles(calls: SharedCalls, home: string): PublishFiles {
+export function privateFiles(calls: SharedCalls, home: string): PublishFiles {
   const run = async (argv: string[]) => {
     const r = await calls.run(argv, { cwd: '/', timeoutMs: FILE_TIMEOUT_MS })
     if (r.code !== 0) throw new Error(`${argv[0]} exited ${r.code}: ${r.stderr.trim()}`)
