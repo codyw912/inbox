@@ -48,6 +48,7 @@ import { herdrLog, ompPresses, startOmpInHerdrApp } from './host-presses'
 import { ompHerdrAsk } from './host-herdr-ask'
 import { sharedInbox, sweptShared } from './host-shared'
 import type { SharedInbox } from './host-shared'
+import { sharedReview } from './host-others'
 import { bandWidget, panelCalls } from './host-panel'
 import type { Inbox } from './host-panel'
 import { sessionCalls } from './host-sessions'
@@ -307,6 +308,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   const turns = turnHandlers(context, sessions)
   const decisions = decisionSessions(ctx => ({
     ...sessions.hostFor(ctx),
+    ...sharedReview(deps),
     rows: s => {
       const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS)
       return [...needsYou.tasks, ...findings.rows].filter(r => r.state.is !== 'settled')

@@ -27,6 +27,7 @@ import type { OmpState } from './state'
 import { OMP } from './texts'
 import { sessionIdOf } from './host-context'
 import type { HostContext, OmpContext } from './host-context'
+import { privateFiles } from './host-presses'
 import { conversationOf } from './omp-messages'
 
 /** Added to the settle window so the timer fires after the window has fully passed. */
@@ -118,6 +119,7 @@ export function sessionCalls(context: HostContext) {
 
   /** The shared inbox's writes, run one after another so the files land in the order of the changes. */
   let sharedTail = Promise.resolve()
+  const sharedFiles = deps.shared && privateFiles(deps.shared.home)
 
   /**
    * Publishes the session omp shows to the shared inbox, in any terminal: running, which names this process, or, as
@@ -126,7 +128,7 @@ export function sessionCalls(context: HostContext) {
    */
   function shareSession(id: string, isRunning: boolean): Promise<void> {
     const shared = deps.shared
-    if (!shared) return Promise.resolve()
+    if (!shared || !sharedFiles) return Promise.resolve()
     const file = memory.shownFile
     const source = {
       host: 'omp',
@@ -143,7 +145,7 @@ export function sessionCalls(context: HostContext) {
       .then(async () => {
         const s = await readState(dir, id)
         const written = { ...source, writtenAt: deps.now(), isFetchingPrs: prFetches.isFetching(id) }
-        await publishedSession(publishFiles, shared.home, written, s, context.logHerdr)
+        await publishedSession(sharedFiles, shared.home, written, s, context.logHerdr)
       })
       .catch(() => undefined)
 

@@ -192,12 +192,16 @@ export function bandWidget(
 
   const unsubscribe = review?.subscribe(() => tui.requestRender())
   return {
-    /** The band's lines. Without `isSummaryDrawn`, the line for the open questions is left to the caller. */
+    /**
+     * The band's lines. Without `isSummaryDrawn`, the line for what waits is left to the caller. This session's
+     * questions take the place of its count line; what waits only in other sessions goes above it.
+     */
     render: (width: number, isSummaryDrawn = true) => {
       const band = screen ? bandLines(screen, width, now(), style, '/inbox full to open ') : []
-      if (review?.open || (review?.questions.length && !isSummaryDrawn)) return band.slice(1)
-      if (!review?.questions.length) return band
-      return [fit(style.tone('accent', summaryLine(review, width)), width), ...band.slice(1)]
+      if (review?.open) return band.slice(1)
+      if (!review?.isWaiting) return band
+      const rest = review.questions.length > 0 ? band.slice(1) : band
+      return isSummaryDrawn ? [fit(style.tone('accent', summaryLine(review, width)), width), ...rest] : rest
     },
     dispose() {
       stop()

@@ -1,6 +1,6 @@
 import { watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
-import { appendFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -9,7 +9,7 @@ import { pressFolder } from '../../hooks/herdr'
 import type { HerdrTarget } from '../../hooks/herdr'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
 import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
-import type { PressFiles } from '../../hooks/herdr-app'
+import type { PressFiles, PublishFiles } from '../../hooks/herdr-app'
 import type { HerdrModResult, ModFiles } from '../../hooks/herdr-install'
 import { startInHerdrApp } from '../../hooks/herdr-start'
 import type { SweepFiles } from '../../hooks/herdr-sweep'
@@ -71,6 +71,39 @@ export const startFiles: ModFiles & SweepFiles = {
 }
 
 /**
+ * The folders under the shared inbox this process made or checked private. A folder mkdir makes takes the mode it is
+ * given, which the umask can only narrow, so only folders another build made before need setting, once.
+ */
+const privateFolders = new Set<string>()
+
+/**
+ * Makes `folder` in the shared inbox at `home`, and sets it and each folder above it up to `<home>/inbox` so only
+ * their owner can open them: other users on the machine must not read the sessions there or write presses for them.
+ */
+export async function privateFolder(home: string, folder: string): Promise<void> {
+  await mkdir(folder, { recursive: true, mode: 0o700 })
+  const top = `${home}/inbox`
+  for (let f = folder; f === top || f.startsWith(`${top}/`); f = dirname(f)) {
+    if (!privateFolders.has(f)) {
+      await chmod(f, 0o700)
+      privateFolders.add(f)
+    }
+    if (f === top) break
+  }
+}
+
+/** Node's file calls for writing to the shared inbox at `home`: folders only their owner opens, files only it reads. */
+export const privateFiles = (home: string): PublishFiles => ({
+  write: async (path, text) => {
+    await privateFolder(home, dirname(path))
+    await writeFile(path, text, { mode: 0o600 })
+  },
+  move: (from, to) => rename(from, to),
+  remove: path => rm(path, { force: true }),
+  removeFolder: path => rm(path, { recursive: true, force: true }),
+})
+
+/**
  * In a Herdr app terminal, keeps the inbox's mod in the app current with the copy beside the bundle, in
  * `dist/herdr-mod`, and removes the published sessions no live terminal can show, as `startInHerdrApp` says. Does
  * nothing outside an app terminal.
@@ -96,8 +129,15 @@ export type OmpPresses = {
   stop(): void
 }
 
-/** A home whose press folders omp drains, and whom a session's file there names while this omp runs it. */
-type PressPlace = { home: string; owner: Parameters<typeof isPublishedHere>[3] }
+/**
+ * A home whose press folders omp drains, whom a session's file there names while this omp runs it, and how to make a
+ * press folder there.
+ */
+type PressPlace = {
+  home: string
+  owner: Parameters<typeof isPublishedHere>[3]
+  makeFolder: (folder: string) => Promise<unknown>
+}
 
 /**
  * Applies the presses written for the session omp shows, with `apply`: in a Herdr app terminal those the Herdr look
@@ -113,8 +153,17 @@ export function ompPresses(
 ): OmpPresses {
   const places: PressPlace[] = []
   if (target?.kind === 'terminal' && target.appHome)
-    places.push({ home: target.appHome, owner: { host: 'omp', terminal: target.terminal } })
-  if (shared) places.push({ home: shared.home, owner: { host: 'omp', pid: shared.pid } })
+    places.push({
+      home: target.appHome,
+      owner: { host: 'omp', terminal: target.terminal },
+      makeFolder: folder => mkdir(folder, { recursive: true }),
+    })
+  if (shared)
+    places.push({
+      home: shared.home,
+      owner: { host: 'omp', pid: shared.pid },
+      makeFolder: folder => privateFolder(shared.home, folder),
+    })
   let stopFollowing: (() => void)[] = []
 
   const stop = () => {
@@ -122,7 +171,7 @@ export function ompPresses(
     stopFollowing = []
   }
 
-  const followPlace = (ctx: OmpContext, { home, owner }: PressPlace): (() => void) | null => {
+  const followPlace = (ctx: OmpContext, { home, owner, makeFolder }: PressPlace): (() => void) | null => {
     const id = sessionIdOf(ctx)
     let folder: string
     try {
@@ -143,7 +192,7 @@ export function ompPresses(
     const watchFolder = (wake: () => void) => {
       let isStopped = false
       let watcher: FSWatcher | null = null
-      void mkdir(folder, { recursive: true })
+      void makeFolder(folder)
         .then(() => {
           if (isStopped) return
           watcher = watch(folder, () => wake())

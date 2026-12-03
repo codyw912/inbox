@@ -1,6 +1,6 @@
 import type { Panel } from './controller'
 import type { DecisionSession } from './decision-session'
-import { answersOf, askOf } from './decision-view'
+import { answersOf, askOf, waitingCounts } from './decision-view'
 import type { AskAnswer, AskQuestion } from './decision-view'
 import { clickSpans, fit } from './panel-text'
 import { lineSpans } from './panel-spans'
@@ -40,7 +40,7 @@ type ReviewUi = {
  */
 export async function runReview(ui: ReviewUi, review: DecisionSession) {
   if (review.open) return
-  const asked = { questions: review.questions, rows: review.rows }
+  const asked = { questions: review.questions, rows: review.rows, others: review.others }
   const questions = askOf(asked)
   if (questions.length === 0) return ui.notify('Nothing waits on you. /inbox full shows the closed items.', 'info')
   if (!ui.askDialog) return ui.notify('This omp cannot show questions here. /inbox full shows them.', 'warning')
@@ -89,8 +89,9 @@ function ternLines<Node>(tui: Tui<Node>, lines: string[], width: number): Node[]
 
 /**
  * The band in Tern: its lines as text nodes, which Tern draws natively. `open` builds the band's rows with the redraw
- * they call, and they are disposed when omp drops the widget. While questions wait, the band leads with them: how
- * many, the first one, and an Answer button that opens review, as Ctrl+Alt+I does.
+ * they call, and they are disposed when omp drops the widget. While anything waits here or in another session, the
+ * band leads with it: how many, this session's first question, and an Answer button that opens review, as Ctrl+Alt+I
+ * does.
  */
 export function bandNode<Node>(
   tui: Tui<Node>,
@@ -103,16 +104,15 @@ export function bandNode<Node>(
   const band = open(redraw)
   tui.onCleanup(() => band.dispose())
   const summary = (r: DecisionSession) => {
-    const n = r.questions.length
     return tui.jsx('row', {
       role: 'inbox.band.asks',
       gap: 'sm',
       align: 'center',
       onAction: answer,
       children: [
-        tui.jsx('text', { spans: [{ t: `${n} question${n === 1 ? '' : 's'}`, s: 'warning' }], shrink: 0 }),
+        tui.jsx('text', { spans: [{ t: waitingCounts(r, Infinity).join(' · '), s: 'warning' }], shrink: 0 }),
         tui.jsx('text', {
-          spans: [{ t: r.questions[0]!.ask, s: 'muted' }],
+          spans: [{ t: r.questions[0]?.ask ?? '', s: 'muted' }],
           wrap: 'none',
           truncate: 'end',
           grow: 1,
@@ -128,7 +128,7 @@ export function bandNode<Node>(
       const width = ternColumns(columns())
       // omp draws the context meter over the line just above the composer, so the band ends with a blank one.
       const lines = ternLines(tui, [...band.render(width, false), ''], width)
-      return review?.questions.length && !review.open ? [summary(review), ...lines] : lines
+      return review?.isWaiting && !review.open ? [summary(review), ...lines] : lines
     },
   })
 }

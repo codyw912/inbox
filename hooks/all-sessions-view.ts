@@ -6,7 +6,7 @@ import type { RowView } from './rows'
 import { sessionView } from './session-view'
 
 /** Another running session's open items, as the shared inbox shows them. */
-type SessionGroup = {
+export type SessionGroup = {
   id: string
   host: ClientId
   /** Where it runs and what it is for, as "inbox · tern-inbox · Inbox plugin". */

@@ -1,3 +1,4 @@
+import type { SessionGroup } from '../../hooks/all-sessions-view'
 import type { RowPress } from '../../hooks/presses'
 import type { RowView } from '../../hooks/rows'
 import { isUnattended, sessionIdOf, type OmpContext } from './host-context'
@@ -6,22 +7,41 @@ import type { OmpState } from './state'
 
 export type Question = ReturnType<typeof questionsOf>[number]
 
+/** The other sessions of the shared inbox, which review shows after this session's items and sends presses to. */
+export type SharedReview = {
+  /** Shows the other running sessions but `id` that have open items, at once and on each change, until `signal` aborts. */
+  follow(id: string, show: (others: SessionGroup[]) => void, signal: AbortSignal): void
+  /** Writes `press` for the omp, Claude Code or Codex that runs `sessionId`, which applies it. */
+  send(sessionId: string, press: RowPress): Promise<void>
+}
+
 /** What review needs beyond the questions: the tasks and findings, and their presses. */
 export type ReviewHost = ReplyHost & {
   /** The open tasks, then the open findings, of a saved state, as the panel draws their rows. */
   rows(s: OmpState): RowView[]
   /** Presses a task's or finding's action. Resolves with why it failed, or null. */
   press(p: RowPress): Promise<string | null>
+  /** The shared inbox's other sessions. Without a shared inbox, review shows only this session. */
+  shared?: SharedReview
 }
 
-/** What the person answered in review: the replies to questions, sent together, and the presses on rows. */
-export type Answers = { replies: Reply[]; presses: { press: RowPress; label: string }[] }
+/**
+ * What the person answered in review: the replies to questions, sent together, the presses on rows, and the presses
+ * for other sessions' items, in order, with where each goes.
+ */
+export type Answers = {
+  replies: Reply[]
+  presses: { press: RowPress; label: string }[]
+  sent: { session: string; place: string; press: RowPress }[]
+}
 
 /** The open questions, tasks and findings of the current omp session. Only answering writes to its ledger. */
 export class DecisionSession {
   questions: Question[] = []
   /** The open tasks, then the open findings. Review shows them after the questions. */
   rows: RowView[] = []
+  /** The other running sessions with open items. Review shows them after this session's. */
+  others: SessionGroup[] = []
   busy = false
   open = false
   private listeners = new Set<() => void>()
@@ -38,6 +58,16 @@ export class DecisionSession {
     for (const fn of this.listeners) fn()
   }
 
+  /** Whether anything waits on the person here or in another session, which the band's summary line counts. */
+  get isWaiting() {
+    return this.questions.length > 0 || this.others.length > 0
+  }
+
+  showOthers(others: SessionGroup[]) {
+    this.others = others
+    this.redraw()
+  }
+
   saved(state: OmpState) {
     this.questions = questionsOf(state)
     this.rows = this.host.rows(state)
@@ -48,7 +78,7 @@ export class DecisionSession {
    * Sends the replies as one message, then runs the presses in order. Resolves with what to tell the person: what was
    * sent and done, or why something was not.
    */
-  async answer({ replies, presses }: Answers): Promise<string> {
+  async answer({ replies, presses, sent }: Answers): Promise<string> {
     if (this.busy || this.lifetime.signal.aborted) return ''
     this.busy = true
     const said: string[] = []
@@ -65,11 +95,31 @@ export class DecisionSession {
         const error = await this.host.press(press).catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
         said.push(error ?? `✓ ${label}`)
       }
+      said.push(...(await this.send(sent)))
     } finally {
       this.busy = false
       this.redraw()
     }
     return said.join(' · ')
+  }
+
+  /**
+   * Writes the presses for other sessions, in order, and says where each session's went. Once one for a session fails,
+   * the rest for it are not sent: a note must not reach an item whose answer did not.
+   */
+  private async send(sent: Answers['sent']): Promise<string[]> {
+    const said = new Map<string, { text: string; isFailed: boolean }>()
+    for (const { session, place, press } of sent) {
+      if (said.get(session)?.isFailed) continue
+      try {
+        await this.host.shared!.send(session, press)
+        if (!said.has(session)) said.set(session, { text: `Sent to ${place}`, isFailed: false })
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error)
+        said.set(session, { text: `Not sent to ${place}: ${why}`, isFailed: true })
+      }
+    }
+    return [...said.values()].map(s => s.text)
   }
 }
 
@@ -91,6 +141,7 @@ export function decisionSessions(hostFor: (ctx: OmpContext) => ReviewHost) {
       press: p => (isActive() ? host.press(p) : Promise.resolve('The omp session changed.')),
     })
     active = { id, review, sawSave: false }
+    host.shared?.follow(id, others => review.showOthers(others), review.lifetime.signal)
     void host
       .read()
       .then(s => {
