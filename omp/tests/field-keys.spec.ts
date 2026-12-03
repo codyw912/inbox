@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test'
 
 import { fieldKey } from '../src/field-keys'
 import type { FieldCaret } from '../src/field-keys'
+import type { Panel } from '../src/controller'
+import { panelNode } from '../src/host-views'
 
 /** `text` with its caret at the end after each key in turn, a key's typed text after a colon ("t:abc"). */
 function typed(text: string, keys: string[]): FieldCaret {
@@ -32,4 +34,32 @@ test('Backspace and Delete remove the character before and after the caret, and 
 
 test('a key that does not edit leaves the field to the panel', () => {
   expect(fieldKey({ text: 'a', cursor: 1, anchor: null }, 'tab', undefined)).toBeNull()
+})
+
+test('in Tern every key reaches the root, which edits the field once at the caret a click in the editor set', () => {
+  type Node = { kind: string; props: Record<string, any> }
+  const signal = <T>(value: T) => Object.assign(() => value, { set: (v: T) => void (value = v), peek: () => value })
+  let draft = ''
+  const panel = {
+    draft: () => draft,
+    edit: (text: string) => void (draft = text),
+    handleInput: () => {},
+  } as unknown as Panel
+  const nodes: Node[] = []
+  const jsx = (kind: string, props: Record<string, any>): Node => nodes[nodes.push({ kind, props }) - 1]!
+  const { node } = panelNode(
+    { jsx, signal, onCleanup: () => {} },
+    true,
+    () => 80,
+    () => panel,
+  )
+  const editor = nodes.find(n => n.kind === 'editor')!
+  expect(editor.props.onKey).toBeUndefined()
+  const key = (id: string, text?: string) => node.props.onKey({ id, text, kind: 'press' })
+  for (const ch of 'Bring it back slowly') key(ch, ch)
+  // A click in the editor's text moves its caret to just after "back".
+  editor.props.onEdit({ from: 20, to: 20, text: '', cursor: 13, len: 20 })
+  for (let n = 0; n < 4; n++) key('shift+left')
+  key('', 'forward')
+  expect(draft).toBe('Bring it forward slowly')
 })

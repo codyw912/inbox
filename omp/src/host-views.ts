@@ -377,10 +377,10 @@ type TextEdit = { from: number; to: number; text: string; cursor: number; len: n
  * as keycaps, and the open field, a reply's or the goal's, as Tern's editor. Each click reaches the target
  * `handleClick` reads, so a click does what the key does.
  *
- * The editor is one node, made once so it keeps Tern's focus across redraws. Until the person clicks into it, the root
- * takes every key and the panel types them into the field, which the editor then shows. Once it has the focus, it
- * edits as omp's prompt does and reports each edit, and Enter and Esc still send and cancel through the panel's keys.
- * A key that reaches it after the field closed goes to the panel.
+ * The editor is one node, made once so it keeps Tern's focus across redraws. It only shows the field: the root takes
+ * every key, the editor's too, and edits the field at its caret, so a click into it cannot leave a second caret that
+ * Tern's editing moves while the panel's own redraws reset it. A click in its text still moves the caret, and Enter
+ * and Esc still send and cancel through the panel's keys.
  */
 export function panelNode<Node>(
   tui: Tui<Node>,
@@ -406,10 +406,7 @@ export function panelNode<Node>(
     sync()
     return true
   }
-  /**
-   * A key for the open field while Tern's editor does not hold the keys: it edits at the caret the editor shows, so
-   * arrows, Shift selections and Backspace work before a click. Enter and Esc go to the panel.
-   */
+  /** A key for the open field, which edits it at its caret. Enter, Esc and a key that edits nothing go to the panel. */
   const fieldInput = (key: Key) => {
     const draft = panel.draft()
     if (draft === null || key.id === 'enter' || key.id === 'escape') return false
@@ -422,18 +419,10 @@ export function panelNode<Node>(
     redraw()
     return true
   }
-  /** Set while a key the editor has the focus for passes the root, so the editor edits with it. */
-  let isEditorKey = false
   const keys = {
-    onKey: (key: Key) => {
-      if (isEditorKey) {
-        isEditorKey = false
-        return false
-      }
-      if (key.kind === 'release') return true
-      return (isTern && fieldInput(key)) || input(key.id, key.text ?? '')
-    },
-    onPaste: (paste: { text: string }) => input('', paste.text),
+    onKey: (key: Key) => key.kind === 'release' || (isTern && fieldInput(key)) || input(key.id, key.text ?? ''),
+    onPaste: (paste: { text: string }) =>
+      (isTern && fieldInput({ id: '', text: paste.text, kind: 'press' })) || input('', paste.text),
   }
   if (!isTern) {
     const node = tui.jsx('canvas', {
@@ -458,11 +447,6 @@ export function panelNode<Node>(
       field.cursor.set(edit.cursor)
       anchor = null
       if (text !== was) panel.edit(text)
-    },
-    onKey: (key: Key) => {
-      if (key.kind === 'release') return false
-      isEditorKey = panel.draft() !== null && key.id !== 'enter' && key.id !== 'escape'
-      return !isEditorKey && input(key.id, key.text ?? '')
     },
   })
   const click = (target: string) => {

@@ -13656,18 +13656,9 @@ function panelNode(tui, isTern, columns, open) {
     redraw();
     return true;
   };
-  let isEditorKey = false;
   const keys = {
-    onKey: (key) => {
-      if (isEditorKey) {
-        isEditorKey = false;
-        return false;
-      }
-      if (key.kind === "release")
-        return true;
-      return isTern && fieldInput(key) || input(key.id, key.text ?? "");
-    },
-    onPaste: (paste) => input("", paste.text)
+    onKey: (key) => key.kind === "release" || isTern && fieldInput(key) || input(key.id, key.text ?? ""),
+    onPaste: (paste) => isTern && fieldInput({ id: "", text: paste.text, kind: "press" }) || input("", paste.text)
   };
   if (!isTern) {
     const node = tui.jsx("canvas", {
@@ -13694,12 +13685,6 @@ function panelNode(tui, isTern, columns, open) {
       anchor = null;
       if (text !== was)
         panel.edit(text);
-    },
-    onKey: (key) => {
-      if (key.kind === "release")
-        return false;
-      isEditorKey = panel.draft() !== null && key.id !== "enter" && key.id !== "escape";
-      return !isEditorKey && input(key.id, key.text ?? "");
     }
   });
   const click = (target) => {
