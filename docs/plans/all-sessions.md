@@ -1,0 +1,46 @@
+# One inbox across sessions
+
+Status: building. Phase 1 is built: the shared home, the owner check, the sweep and the grouped view, in `hooks/all-sessions.ts` and `hooks/all-sessions-view.ts`. Phases 2 to 5 are not built.
+
+Today each session has its own inbox. A person who runs five sessions has five inboxes, and sees one at a time. In omp the review card then works much like omp's own ask tool. This plan adds one place where every session's open questions, tasks and findings show together, and where the person can answer them.
+
+It changes the settled tradeoff "One session at a time" in `docs/principles.md`. The person decided it: "an inbox where all questions, tasks, todos for operator, etc go to a common place that can be quickly seen by the operator."
+
+The person asked for omp first: it must work in omp in any terminal, and draw natively in Tern, as omp itself does there. The other looks come later.
+
+## What the person sees in omp
+
+- **The band counts every session.** The line above the prompt counts what waits here and, after it, what waits in other sessions, as "2 questions · 3 in other sessions". In Tern its Answer button opens the card for both.
+- **One card for everything.** Ctrl+Alt+I, `/inbox` or Answer opens omp's ask card on this session's open questions, tasks and findings, then every other running session's. Each item from another session carries that session in its header, as "inbox · tern-inbox · Inbox plugin", so the person knows whose agent hears the answer. The card folds every item but the open one, so many sessions still scan at a glance.
+- **Answers reach their own session.** An answer to another session's item goes to that session, which applies it and tells its agent, as it would for an answer made there. The notice after the card says where each went, as "Sent to inbox · tern-inbox", and the row there shows the press's own feedback.
+- **Ended sessions.** A session whose omp has quit keeps its items for 7 days. The card leaves them out, since no agent is there to hear an answer, and `/inbox full` lists them with Open session, which switches omp to that session.
+- **Sessions of other hosts.** Claude Code and Codex sessions show too once those hosts write the shared files (phase 5). Until then the card shows omp sessions only.
+
+This session's own items come first and show once.
+
+## Data shape
+
+The hosts already publish each session for the Herdr look, and apply presses the look writes, with `publishSession`, `pressDrainer` and the `HerdrEnvelope` and `PressFile` formats in `hooks/herdr.ts`, `hooks/herdr-app.ts` and `hooks/herdr-press-file.ts`. The shared inbox uses the same code and formats, with a home that does not depend on Herdr: the state folder the question history uses, `$XDG_STATE_HOME`, else `~/.local/state`.
+
+- `<state>/inbox/sessions/<id>.json`: the session's envelope, written by the host that runs it, by temporary file and rename, on each save. The envelope gains two optional fields: `pid`, the process that owns the session, and `reopen`, how to open it again (for omp, the session file's path).
+- `<state>/inbox/presses/<id>/<press>.json`: a press made in another session. The owner claims each file by renaming it, applies it with the shared reducer, and records the outcome in `lastHerdrPress`, which its next write carries.
+- **Running or ended.** A session runs when its `pid` is alive and still publishes it. A host that ends a session leaves its file. A sweep removes files whose owner has ended for over 7 days.
+- **Who applies a press.** Only the owner: `pressDrainer` asks `owns(id)`, which is true when the file names this host and this process's `pid`.
+
+A shared module, `hooks/all-sessions.ts`, owns the home, the owner check, the sweep, and the view: the other sessions' open items, grouped by session, with each group's label and whether it runs.
+
+## Phases
+
+Each phase lands on its own, with `./scripts/check.sh` green.
+
+1. **Shared home and view.** `hooks/all-sessions.ts` and its tests: the home path, the owner check, the sweep, and the grouped view that leaves out this session and ended ones. The `all-sessions` feature id in `hooks/clients.ts`, and the principle change.
+2. **omp publishes and applies.** omp writes its sessions to the shared home on each save, with `pid` and `reopen`, and drains its press folder there, in any terminal. Tests with two omp hosts on one home: one presses, the other applies and delivers.
+3. **The card and band.** The card lists other sessions' items after this session's, and sends their answers as press files. The band adds the other-sessions count. Terminal and Tern both, checked live in each with two omp sessions.
+4. **Ended sessions and Open session.** `/inbox full` lists ended sessions with Open session, which calls omp's `switchSession`.
+5. **Claude Code and Codex publish.** Each writes its sessions to the shared home and drains its presses there, so their items show in omp's card. Their own looks draw nothing new yet.
+
+## Risks
+
+- The Claude Code engine types are missing from this checkout, so phase 5's mod part needs an interactive session to type-check and try.
+- A press waits for the owner's next drain: at once while its folder watcher runs, else within 10 seconds.
+- A session open in Herdr and in the shared home records both look's presses in one `lastHerdrPress`. Each outcome carries its press id, so a look still reads its own.
