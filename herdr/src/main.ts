@@ -68,15 +68,20 @@ import { fitEl, spacedEls } from './paint-space'
 import { EDGE, END_SPACE, LINE, onSize, paneFit, TEXT } from './paint-theme'
 import type { Paint, Theme } from './paint-theme'
 import { PressQueue } from './press-queue'
-import type { PressTarget } from './press-queue'
 import { herdrIo } from './io'
-import { runHere } from './run-here'
+import { othersIo } from './others-io'
+import { OthersLook } from './others-look'
+import { sendThrough } from './send'
 import { screenOf } from './screen'
 import { AGE_TICK_MS, LOOK_TICK_MS, REREAD_MS, StatusLook, isPaneShown, statusDrawn, writeLook } from './status-look'
 
 type SessionPresses = { drafts: Record<string, Draft>; confirmed: SentText[]; queue: PressQueue }
+type Press = Extract<Does, { is: 'press' }>
 
 const { herdrRun, probe, queueIo } = herdrIo({ exec, hc, readTextFile, writeTextFile })
+const focusTerminal = (terminal: string) =>
+  terminals().some(t => t.address === terminal) && (run('pane.focus', { terminal }), true)
+const sharedIo = othersIo({ run: herdrRun, readTextFile, watchFolder, focus: focusTerminal })
 
 type Timer = { cancel(): void }
 
@@ -116,6 +121,7 @@ export default class Inbox extends View {
   outTimer: Timer | null = null
   drawTimer: Timer | null = null
   look = new StatusLook()
+  others = new OthersLook(sharedIo)
 
   init(_props: unknown, cx: Context): void {
     this.focus = cx.focus_handle()
@@ -129,6 +135,7 @@ export default class Inbox extends View {
     cx.timer.every(REREAD_MS, cx => this.sessionId && this.load(this.sessionId, cx))
     cx.timer.every(AGE_TICK_MS, cx => cx.notify())
     cx.timer.every(LOOK_TICK_MS, cx => cx.spawn(() => this.checkLook()))
+    this.others.start(cx)
   }
 
   holds(now: number): Holds {
@@ -277,56 +284,21 @@ export default class Inbox extends View {
     if (text === '') return
     const isGoal = rowId === GOAL_KEYS_ID
     const label = isGoal && this.view ? goalSubmitLabel(this.view.statusPage) : ROW_COPY.send
-    const isSent = this.send({ action: 'type', id: rowId, text }, [], label, cx, isGoal ? undefined : text)
+    const isOthers = this.ui.tab === 'others'
+    const press = { action: 'type' as const, id: rowId, text }
+    const isSent = isOthers
+      ? this.others.reply(rowId, text, cx)
+      : this.send(press, [], label, cx, isGoal ? undefined : text)
+    if (isSent && isOthers) delete this.drafts[rowId]
     this.ui = afterSend(this.ui, rowId, isSent)
     this.closeStaleField()
   }
 
-  /**
-   * Sends a press through the queue: the look runs its opens and copies, with the task's clipboard, then writes the
-   * press file and wakes the host on the terminal the session file names. Returns whether the press went.
-   */
-  send(
-    press: Extract<Does, { is: 'press' }>['press'],
-    effects: Extract<Does, { is: 'press' }>['effects'],
-    label: string,
-    cx: Context,
-    reply?: string,
-  ): boolean {
-    const read = this.read?.is === 'read' ? this.read : null
-    const target: PressTarget | null =
-      this.sessionId && read && this.view
-        ? {
-            appHome: appHome(),
-            sessionId: this.sessionId,
-            terminal: read.envelope.terminal,
-            view: this.view,
-            holds: this.holds(Date.now()),
-            projectFolder: read.projectFolder,
-          }
-        : null
-    const sent = this.queue.send(target, press, effects, label, reply)
-    cx.notify()
-    if (sent.is === 'refused') return false
-    const queue = this.queue
-    const projectFolder = target?.projectFolder ?? null
-    cx.spawn(async cx => {
-      await sent.finish(
-        (effects, pending) =>
-          runHere(effects, pending, {
-            run: herdrRun,
-            probe,
-            home: home(),
-            projectFolder,
-            copy: t => cx.write_to_clipboard(t),
-          }),
-        () => cx.notify(),
-      )
-      cx.notify()
-      if (queue === this.queue) this.checkOutsAt(queue.nextCheckAt(), cx)
-    })
+  /** Sends a press through the queue, as `sendThrough` does. Returns whether the press went. */
+  send(press: Press['press'], effects: Press['effects'], label: string, cx: Context, reply?: string): boolean {
+    const io = { appHome: appHome(), run: herdrRun, probe, home: home() }
 
-    return true
+    return sendThrough(this, io, press, effects, label, cx, reply)
   }
 
   press(b: Button, cx: Context, isAll = false): void {
@@ -343,13 +315,14 @@ export default class Inbox extends View {
     } else if (d.is === 'type') this.type(d)
     else if (d.is === 'send') this.submit(d.rowId, cx)
     else if (d.is === 'leave') this.leave(d.rowId, d.isDiscard, cx)
+    else if (d.is === 'others' || d.is === 'open-session') this.others.press(d, cx)
     cx.notify()
   }
 
   /** Collapses or expands row `id`. The look draws it at once, and a host that saves collapses saves it. */
   collapse(id: string, isCollapsed: boolean, cx: Context, isSelecting = true): void {
     const read = this.read?.is === 'read' ? this.read : null
-    if (this.sessionId === null || read === null) return
+    if (this.sessionId === null || read === null || this.ui.tab === 'others') return
     const c = { isCollapsed, at: Date.now() }
     this.collapses = { ...this.collapses, [id]: c }
     if (isSelecting) this.ui = withCollapsed(this.ui, id, isCollapsed)
@@ -386,6 +359,7 @@ export default class Inbox extends View {
         now,
         holds: this.holds(now),
         queue: this.queue,
+        others: this.others.screen(this.sessionId, now),
       })
     let screen = screenFor(this.ui)
     const inbox = screen.is === 'inbox' ? screen : null

@@ -79,7 +79,7 @@ const openRow = (blocks: Block[]) => rowsOf(blocks).find(r => r.isSelected)?.id
 test('closing the open row opens the next row that waits after it, keeps it once the row folds, and Undo reopens it', () => {
   const ui = uiOn('needsYou', { selected: 'd13' })
   const closing = withDismissedAsk('d13', NOW - 500)
-  const moved = withClosedSelection(ui, rowWaits(demoScreen(), 'needsYou'), rowWaits(closing, 'needsYou'))
+  const moved = withClosedSelection(ui, rowWaits(demoScreen(), ui), rowWaits(closing, ui))
   expect(moved.selected).toBe('d15')
   expect(openRow(tabBlocks(closing, moved))).toBe('d15')
   expect(openRow(tabBlocks(withDismissedAsk('d13', NOW - SETTLED_MS - 5000), moved))).toBe('d15')
@@ -90,7 +90,7 @@ test('closing the open row opens the next row that waits after it, keeps it once
 
 test('a selected row that did not wait, such as a handed-off one, stays open', () => {
   const ui = uiOn('needsYou', { selected: 'd18' })
-  const waits = rowWaits(demoScreen(), 'needsYou')
+  const waits = rowWaits(demoScreen(), uiOn('needsYou'))
   expect(waits.find(r => r.id === 'd18')?.isWaiting).toBe(false)
   expect(withClosedSelection(ui, waits, waits)).toBe(ui)
   expect(openRow(tabBlocks(demoScreen(), ui))).toBe('d18')

@@ -1,4 +1,4 @@
-import type { FoldKind } from '../../types'
+import type { FoldKind, PressKind } from '../../types'
 import type { BannerView } from '../../hooks/banners'
 import type { Feedback } from '../../hooks/feedback'
 import type { Effect } from '../../hooks/press-reducer'
@@ -46,7 +46,8 @@ export type ViewChange =
  * What a button does. `press` goes to the host in a press file. `effects` are what the press opens, copies or
  * refreshes, which the look shows as under way, and runs itself when each one is an open or a copy. `type` opens the
  * row's field with `text` in it and `hint` as its placeholder, `send` sends the field's words, and `leave` closes the field, dropping its draft
- * when `isDiscard`.
+ * when `isDiscard`. `others` sends a press on an Others row to the session that owns it, and `open-session` runs Open
+ * session on an ended session's row.
  */
 export type Does =
   | { is: 'view'; change: ViewChange }
@@ -55,6 +56,8 @@ export type Does =
   | { is: 'type'; rowId: string; text: string; hint: string }
   | { is: 'send'; rowId: string }
   | { is: 'leave'; rowId: string; isDiscard: boolean }
+  | { is: 'others'; rowId: string; press: RowPress; label: string; kind: PressKind }
+  | { is: 'open-session'; rowId: string }
   | { is: 'nothing' }
 
 /** A button a shared plan lists, as the look draws it. `hotkey` presses it while its row is selected. */

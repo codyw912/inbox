@@ -40,7 +40,10 @@ function stepRow(blocks: Block[], by: 1 | -1): string | null {
   return rows[next]?.id ?? null
 }
 
-/** The press of the Undo the undo key presses on a row tab: the one whose row or PR closed last. */
+/**
+ * The press of the Undo the undo key presses on a row tab: the one whose row or PR closed last. The Others tab offers
+ * none: `othersTab` keeps a row another session closed with its result and no buttons, and Undo stays in that session.
+ */
 export function tabUndo(view: SessionView, tab: ShownTab, shownSince: number): RowPress | PrPress | null {
   if (tab === 'overview' || tab === 'others') return null
   const rows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows]
