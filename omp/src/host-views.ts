@@ -205,6 +205,28 @@ function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, width: number, click: (
   if (b.kind === 'row') return rowNode(tui, b)
   if (b.kind === 'note') return textNode(tui, undefined, b.text)
   if (b.kind === 'lines') return jsx('col', { key: 'painted', children: ternLines(tui, b.lines, width) })
+  if (b.kind === 'banner')
+    return jsx('card', {
+      tone: b.tone,
+      role: 'inbox.panel.notice',
+      children: [
+        jsx('text', { spans: [{ t: b.lead, s: 'strong' }, ...(b.body ? [{ t: ` ${b.body}` }] : [])], wrap: 'word' }),
+      ],
+    })
+  if (b.kind === 'key' || b.kind === 'legend')
+    return jsx('row', {
+      role: `inbox.panel.${b.kind}`,
+      gap: 'sm',
+      align: 'baseline',
+      children: [
+        jsx('text', {
+          spans: b.kind === 'key' ? [{ t: b.keys, s: 'strong' }] : [b.mark],
+          shrink: 0,
+          min: { w: `${b.kind === 'key' ? b.column : 2}ch` },
+        }),
+        jsx('text', { spans: [{ t: b.kind === 'key' ? b.does : b.words, s: 'muted' }], wrap: 'word', grow: 1 }),
+      ],
+    })
   if (b.kind === 'heading')
     return jsx('row', {
       key: b.id,

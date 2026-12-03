@@ -8,7 +8,8 @@ import { foldGlyph } from '../../hooks/fold-chevron'
 import { UNDO_KEY } from '../../hooks/help'
 import { optionBody, optionReasonLine, replyHint, shownOptionDescriptions } from '../../hooks/rows'
 import { stopBanner } from '../../hooks/banners'
-import { resultGlyph } from '../../hooks/timing'
+import { resultGlyph, runningMark } from '../../hooks/timing'
+import { textMark } from '../../hooks/marks'
 import { buttonTarget, focusOf, resolveSelected, rowTarget, undoTarget } from './panel-keys'
 import { AGENT, HERDR_ASK_ID, STOP_ID, isSelectable, isShut, linesOf } from './panel-lines'
 import type { Button, Entry, Line } from './panel-lines'
@@ -81,9 +82,16 @@ type NativeHeading = {
   aside: string | null
 }
 type NativeNote = { kind: 'note'; text: NativeText }
-/** Lines the panel paints as text: the Status page, PRs and Help, which do not draw natively yet. */
+/** Lines the panel paints as text: the Status page, which does not draw natively yet. */
 type NativeLines = { kind: 'lines'; lines: string[] }
-export type NativeBlock = NativeRow | NativeFold | NativeHeading | NativeNote | NativeLines
+/** A notice in the body, as the PRs tab's GitHub notice. */
+type NativeBanner = { kind: 'banner'; tone: NativeTone; lead: string; body: string | null }
+/** A key Help lists, its keys in a column `column` cells wide, and what it does. */
+type NativeKey = { kind: 'key'; keys: string; does: string; column: number }
+/** A mark Help lists, and what it means. */
+type NativeLegend = { kind: 'legend'; mark: NativeSpan; words: string }
+export type NativeBlock =
+  NativeRow | NativeFold | NativeHeading | NativeNote | NativeLines | NativeBanner | NativeKey | NativeLegend
 
 export const BANNER_TONES: Record<BannerTone, NativeTone> = {
   error: 'error',
@@ -191,8 +199,8 @@ function rowOf(line: Line, isSelected: boolean, d: NativeDraw): NativeRow {
     age: line.age !== null && line.settled === null ? ago(now - line.age) : null,
     lines,
     buttons:
-      isOpen && !isClosedUp && !isTyping
-        ? line.buttons.map((b, i) => buttonOf(b, i === focused, buttonTarget(line.id, i)))
+      line.isTabButtons || (isOpen && !isClosedUp && !isTyping)
+        ? line.buttons.map((b, i) => buttonOf(b, isSelected && i === focused, buttonTarget(line.id, i)))
         : [],
     field:
       isOpen && isTyping
@@ -250,6 +258,13 @@ export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
         count: e.count || null,
         aside: e.aside ?? null,
       })
+    } else if (e.kind === 'banner')
+      into.push({ kind: 'banner', tone: BANNER_TONES[e.banner.tone], lead: e.banner.lead, body: e.banner.body })
+    else if (e.kind === 'key') into.push({ kind: 'key', keys: e.key.keys, does: e.key.does, column: e.column })
+    else if (e.kind === 'legend') {
+      const { entry } = e
+      const glyph = entry.isRunning ? runningMark(d.now) : textMark(entry.mark)
+      into.push({ kind: 'legend', mark: span(glyph, muted(entry.tone)), words: entry.words })
     } else if (e.kind === 'note')
       into.push({
         kind: 'note',

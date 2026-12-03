@@ -11,7 +11,6 @@ import { entriesOf } from './panel-entries'
 import { CLOSE_TARGET, tabTarget } from './panel-keys'
 import { BANNER_TONES, blocksOf } from './panel-native-rows'
 import type { NativeBlock, NativeButton, NativeTone } from './panel-native-rows'
-import { isListedTab } from './panel-others'
 import { TONE_TOKENS } from './panel-spans'
 import { footerHints, modelText } from './panel-tabs'
 import type { PanelScreen, PanelUi } from './panel'
@@ -38,8 +37,8 @@ export type NativePanel = {
 /** The body `drawPanel` painted for a tab that does not draw natively yet, and whether it scrolls. */
 type PaintedBody = { body: string[]; isPageScrolling: boolean }
 
-/** Whether the shown tab draws natively: Asks, Finds and Others. The Status page, PRs and Help draw painted lines. */
-export const isNativeTab = (ui: PanelUi) => !ui.isHelpShown && isListedTab(ui.tab) && ui.tab !== 'prs'
+/** Whether the shown tab draws natively: every tab and Help but the Status page, which draws painted lines. */
+export const isNativeTab = (ui: PanelUi) => ui.isHelpShown || ui.tab !== 'overview'
 
 /** A hint's key as keycaps: "←→" as two, "j k" as two, and a named key as one. */
 const keycaps = (key: string) => (key.includes(' ') ? key.split(' ') : /^[←→↑↓]+$/u.test(key) ? [...key] : [key])

@@ -5,6 +5,8 @@ import type { OthersTab } from '../../hooks/others-tab'
 import { INITIAL_UI } from '../src/panel'
 import type { PanelScreen, PanelUi } from '../src/panel'
 import { handleClick, handleKey } from '../src/panel-keys'
+import { entriesOf } from '../src/panel-entries'
+import { linesOf } from '../src/panel-lines'
 import { describePanel } from '../src/panel-native'
 import type { NativeBlock, NativeFold, NativeRow } from '../src/panel-native-rows'
 import { NOW, firstQuestion, plannedLabels, screenOf } from './panel-harness'
@@ -136,4 +138,26 @@ test('a click on a native button reaches the press its key does', () => {
   expect(keyed.length).toBeGreaterThan(1)
   for (const b of keyed)
     expect(handleClick(screen, ui, b.target, NOW).press).toEqual(handleKey(screen, ui, b.keys[0]!, NOW).press!)
+})
+
+test("PRs draw each row's plan buttons in order, the tab's own buttons always, and a click reaches its key's press", () => {
+  const screen = screenOf()
+  const ui: PanelUi = { ...INITIAL_UI, tab: 'prs' }
+  const lines = linesOf(entriesOf(screen, ui, 'prs', NOW)).filter(
+    l => l.buttons.length > 0 && !l.isTabButtons && !l.isFolded,
+  )
+  for (const line of lines) {
+    const on = { ...ui, selectedId: line.id }
+    const row = rowsOf(describe(screen, on).body).find(r => r.id === line.id)!
+    expect(row.buttons.map(b => b.label)).toEqual(line.buttons.map(b => b.label))
+    for (const b of row.buttons.filter(b => b.keys.length > 0 && !b.isOut))
+      expect(handleClick(screen, on, b.target, NOW).press).toEqual(handleKey(screen, on, b.keys[0]!, NOW).press!)
+  }
+  expect(lines.length).toBeGreaterThan(0)
+})
+
+test('Help draws its keys and marks natively', () => {
+  const kinds = describe(screenOf(), { ...INITIAL_UI, isHelpShown: true }).body.map(b => b.kind)
+  expect(kinds).toContain('key')
+  expect(kinds).toContain('legend')
 })

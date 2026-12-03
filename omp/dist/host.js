@@ -10574,7 +10574,7 @@ function rowOf(line, isSelected, d) {
     head,
     age: line.age !== null && line.settled === null ? ago(now - line.age) : null,
     lines,
-    buttons: isOpen && !isClosedUp && !isTyping ? line.buttons.map((b, i) => buttonOf(b, i === focused, buttonTarget(line.id, i))) : [],
+    buttons: line.isTabButtons || isOpen && !isClosedUp && !isTyping ? line.buttons.map((b, i) => buttonOf(b, isSelected && i === focused, buttonTarget(line.id, i))) : [],
     field: isOpen && isTyping ? { hint: line.row ? replyHint(line.row, AGENT) : "Your reply", text: ui.drafts[line.id]?.text ?? "" } : null,
     status: statusUnder ? [...mark ? [mark] : [], span(statusUnder.text, muted(statusUnder.tone))] : null,
     undo: line.settled?.undo ? {
@@ -10619,6 +10619,14 @@ function blocksOf(entries, d) {
         count: e.count || null,
         aside: e.aside ?? null
       });
+    } else if (e.kind === "banner")
+      into.push({ kind: "banner", tone: BANNER_TONES2[e.banner.tone], lead: e.banner.lead, body: e.banner.body });
+    else if (e.kind === "key")
+      into.push({ kind: "key", keys: e.key.keys, does: e.key.does, column: e.column });
+    else if (e.kind === "legend") {
+      const { entry } = e;
+      const glyph = entry.isRunning ? runningMark(d.now) : textMark(entry.mark);
+      into.push({ kind: "legend", mark: span(glyph, muted(entry.tone)), words: entry.words });
     } else if (e.kind === "note")
       into.push({
         kind: "note",
@@ -10643,7 +10651,7 @@ function blocksOf(entries, d) {
 }
 
 // src/panel-native.ts
-var isNativeTab = (ui) => !ui.isHelpShown && isListedTab2(ui.tab) && ui.tab !== "prs";
+var isNativeTab = (ui) => ui.isHelpShown || ui.tab !== "overview";
 var keycaps = (key) => key.includes(" ") ? key.split(" ") : /^[\u2190\u2192\u2191\u2193]+$/u.test(key) ? [...key] : [key];
 function describePanel(screen, ui, now, painted) {
   const { view } = screen;
@@ -13239,6 +13247,28 @@ function blockNode(tui, b, width, click) {
     return textNode(tui, undefined, b.text);
   if (b.kind === "lines")
     return jsx("col", { key: "painted", children: ternLines(tui, b.lines, width) });
+  if (b.kind === "banner")
+    return jsx("card", {
+      tone: b.tone,
+      role: "inbox.panel.notice",
+      children: [
+        jsx("text", { spans: [{ t: b.lead, s: "strong" }, ...b.body ? [{ t: ` ${b.body}` }] : []], wrap: "word" })
+      ]
+    });
+  if (b.kind === "key" || b.kind === "legend")
+    return jsx("row", {
+      role: `inbox.panel.${b.kind}`,
+      gap: "sm",
+      align: "baseline",
+      children: [
+        jsx("text", {
+          spans: b.kind === "key" ? [{ t: b.keys, s: "strong" }] : [b.mark],
+          shrink: 0,
+          min: { w: `${b.kind === "key" ? b.column : 2}ch` }
+        }),
+        jsx("text", { spans: [{ t: b.kind === "key" ? b.does : b.words, s: "muted" }], wrap: "word", grow: 1 })
+      ]
+    });
   if (b.kind === "heading")
     return jsx("row", {
       key: b.id,
