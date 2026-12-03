@@ -401,7 +401,17 @@ export type EnvelopeSource = {
   version?: string
   /** Whether the host's folder holds `NEXT_BUILD_MARK`, which adds "next" to the version. */
   isNextBuild?: boolean
+  /**
+   * The process that runs the session, in a file the shared inbox holds. A host that ends the session writes it once
+   * more without one, so a file names a process only while that process runs the session.
+   */
+  pid?: number
+  /** How to open the session again once it ended. A file from an older host has none. */
+  reopen?: Reopen
 }
+
+/** How to open a session again: for omp, its session file, which omp's `switchSession` takes. */
+type Reopen = { kind: 'omp-session'; file: string }
 
 /**
  * The file a host publishes for the Herdr look. It has `projectFolder` only when that is an absolute path. `trimmed` is set when the host left out closed items the view does not

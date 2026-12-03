@@ -75,7 +75,8 @@ const PRESS_TARGETS: Record<RowPress['action'] | PrPress['action'], 'id' | 'ref'
   'pr-clear-finished': null,
 }
 
-const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+export const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x)
 
 const isTimes = (x: unknown): x is Record<string, number> =>
   isRecord(x) && Object.values(x).every(at => typeof at === 'number')

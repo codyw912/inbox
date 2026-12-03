@@ -41,21 +41,23 @@ export function pressFileProblem(info: { isFile(): boolean; size: number }): str
   return info.size > PRESS_FILE_LIMIT_BYTES ? `over ${PRESS_FILE_LIMIT_BYTES} bytes` : null
 }
 
-/** Whether the session's published file names `host` and `terminal`. False when it is missing or not JSON. */
+/**
+ * Who runs a published session: the host, and the Herdr terminal it publishes from or, in the shared inbox, its
+ * process.
+ */
+type Owner = { host: ClientId } & ({ terminal: string } | { pid: number })
+
+/** Whether the session's published file names `owner`. False when it is missing or not JSON. */
 export async function isPublishedHere(
   read: (path: string) => Promise<string>,
   appHome: string,
   sessionId: string,
-  host: ClientId,
-  terminal: string,
+  owner: Owner,
 ): Promise<boolean> {
   try {
-    const envelope = JSON.parse(await read(publishedSessionPath(appHome, sessionId))) as {
-      host?: unknown
-      terminal?: unknown
-    } | null
+    const envelope = JSON.parse(await read(publishedSessionPath(appHome, sessionId))) as Record<string, unknown> | null
 
-    return envelope?.host === host && envelope.terminal === terminal
+    return Object.entries(owner).every(([field, value]) => envelope?.[field] === value)
   } catch {
     return false
   }

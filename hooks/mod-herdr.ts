@@ -298,7 +298,7 @@ export async function listenForHerdrPresses(
   const { terminal } = target
   const drain = pressDrainer(
     herdrFiles(calls),
-    id => isPublishedHere(calls.read, appHome, id, 'claude-code', terminal),
+    id => isPublishedHere(calls.read, appHome, id, { host: 'claude-code', terminal }),
     apply,
     calls.log,
   )

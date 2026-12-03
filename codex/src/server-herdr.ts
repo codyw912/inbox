@@ -101,7 +101,7 @@ export function followCodexPresses(
 
   const drain = pressDrainer(
     pressFiles,
-    id => isPublishedHere(path => readFile(path, 'utf8'), appHome, id, 'codex', terminal),
+    id => isPublishedHere(path => readFile(path, 'utf8'), appHome, id, { host: 'codex', terminal }),
     async (id, file) => {
       await apply(id, file)
       return true

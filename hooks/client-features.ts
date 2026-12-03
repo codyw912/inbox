@@ -69,3 +69,4 @@ export type FeatureId =
   | 'collapse-rows'
   | 'fold-all'
   | 'suggested-goal'
+  | 'all-sessions'

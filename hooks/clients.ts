@@ -1,17 +1,19 @@
 import type { FeatureId } from './client-features'
+import { OMP_SUPPORT } from './clients-omp'
 
 /**
  * How each host supports each feature. `full` means the host does what the shared flow
  * describes. `different` means the person gets the feature another way. `unsupported` means the person gets none of it.
  * `docs/looks.md` explains each feature that is not `full` in "Differences on purpose", in a row whose first column
- * names the feature id in backticks. `hooks/client-features.ts` lists the feature ids. `scripts/check-structure.mjs`
- * fails when such a row is missing, and reads this file with the TypeScript AST, so write each entry as an object literal.
+ * names the feature id in backticks. `hooks/client-features.ts` lists the feature ids, and `hooks/clients-omp.ts` holds
+ * omp's entry. `scripts/check-structure.mjs` fails when such a row is missing, and reads these files with the
+ * TypeScript AST, so write each entry as an object literal, and a client's support as one or as a constant's name.
  */
 
 /** Terminal and desktop share the Claude Code host. */
 export type ClientId = 'claude-code' | 'codex' | 'omp'
 
-type Support = { kind: 'full' } | { kind: 'different' | 'unsupported'; reason: string }
+export type Support = { kind: 'full' } | { kind: 'different' | 'unsupported'; reason: string }
 
 type Client = { support: Record<FeatureId, Support> }
 
@@ -113,6 +115,11 @@ export const CLIENTS: Record<ClientId, Client> = {
           'The engine binds a hotkey by its letter and ignores Shift, so the terminal folds every fold or opens them all with the w key. The desktop pane takes no keys, so it reads an Option-click on a fold: the Claude app reports `alt` on a click, which a VM run showed. The engine types say the pointer event of a Client carries the modifier keys the terminal reported held, and no terminal run has shown an Option-click folding all there.',
       },
       'suggested-goal': { kind: 'full' },
+      'all-sessions': {
+        kind: 'unsupported',
+        reason:
+          'The person asked for omp first. Claude Code publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md.',
+      },
     },
   },
   codex: {
@@ -286,108 +293,12 @@ export const CLIENTS: Record<ClientId, Client> = {
         kind: 'different',
         reason: 'Clicks only, as for the goal: the Codex Status has no row selection.',
       },
-    },
-  },
-  omp: {
-    support: {
-      'catch-up': { kind: 'full' },
-      'failed-update-recovery': { kind: 'full' },
-      'ledger-behind-state': { kind: 'full' },
-      'dialog-outcome': { kind: 'full' },
-      'dialog-answer': {
-        kind: 'different',
-        reason:
-          'The ask dialog blocks the turn, and the inbox copies a dialog only once it ended, so no open dialog is left for an inbox answer to close.',
-      },
-      'dialog-answer-closes-copy': { kind: 'full' },
-      'dialog-descriptions': { kind: 'full' },
-      'tool-output-urls': { kind: 'full' },
-      'pr-link-from-output': { kind: 'full' },
-      'pr-arrivals': { kind: 'full' },
-      'prs-empty-hint': { kind: 'full' },
-      'gh-signed-out-notice': { kind: 'full' },
-      'link-open-rule': { kind: 'full' },
-      'fork-ledger': { kind: 'full' },
-      'band-and-stop-rows': {
-        kind: 'different',
-        reason:
-          "omp's band cannot take keys, so Resume is a button in the panel. omp classes a stop from the request's HTTP status and message, so it never names billing or a reset time.",
-      },
-      'exchange-trigger': {
-        kind: 'different',
-        reason:
-          "omp's `before_agent_start` event carries only the prompt text, so every turn has words and none reads as started by something else.",
-      },
-      'settle-window': { kind: 'full' },
-      'fold-on-typed-message': { kind: 'full' },
-      'fold-waits-for-list-use': {
-        kind: 'different',
-        reason: "omp's panel takes keys only, so a row due to fold waits on keys.",
-      },
-      'version-label': { kind: 'full' },
-      'status-tab': { kind: 'full' },
-      'turn-working': { kind: 'full' },
-      'host-task-list': { kind: 'full' },
-      'hooks-need-trust': {
+      'all-sessions': {
         kind: 'unsupported',
-        reason: "omp runs an installed extension's events without asking anyone to trust them.",
-      },
-      'compare-in-background': { kind: 'full' },
-      'compare-page': { kind: 'full' },
-      'running-marks': { kind: 'full' },
-      'title-tint': { kind: 'different', reason: 'Steps the fade in 6 colors.' },
-      'weight-transitions': { kind: 'unsupported', reason: 'An ANSI line is bold or not.' },
-      'pending-answer-mark': { kind: 'full' },
-      'tab-symbols': { kind: 'full' },
-      'dim-pressed-button': {
-        kind: 'different',
         reason:
-          'The panel already draws a follow-up such as Discuss dim, and has no dimmer style, so an out follow-up looks as it does at rest until it is focused. Its key still does nothing.',
+          'The person asked for omp first. Codex publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md.',
       },
-      'herdr-sidebar': { kind: 'full' },
-      'herdr-look': { kind: 'full' },
-      'omp-decisions': { kind: 'full' },
-      'herdr-open': { kind: 'full' },
-      'herdr-install': { kind: 'full' },
-      'status-children': {
-        kind: 'different',
-        reason:
-          "omp's extension events report subagents and bash calls. omp's reference names no event for a workflow run, so those do not show.",
-      },
-      'child-names': { kind: 'full' },
-      'status-failed-warning': { kind: 'full' },
-      'asks-holds-up-line': { kind: 'full' },
-      'asks-tree': { kind: 'full' },
-      'asks-context-line': { kind: 'full' },
-      'earlier-answers': { kind: 'full' },
-      'status-mid-turn-refresh': { kind: 'full' },
-      'ran-call-activity': { kind: 'full' },
-      'ran-call-delegates': { kind: 'full' },
-      'tool-result-line': { kind: 'full' },
-      'status-call-records': { kind: 'full' },
-      'pr-order': { kind: 'full' },
-      'pr-rank-again': { kind: 'full' },
-      'clear-merged-and-closed-prs': { kind: 'full' },
-      'pr-check-rerun': { kind: 'full' },
-      'pr-fetch-notice': { kind: 'full' },
-      'help-page': {
-        kind: 'different',
-        reason: 'The panel takes keys only, so `?` opens Help, and no button does.',
-      },
-      'status-view-ask': { kind: 'full' },
-      'status-goal': { kind: 'full' },
-      'status-done-fold': { kind: 'full' },
-      'status-named-fold': { kind: 'full' },
-      'status-parent-fold': { kind: 'full' },
-      'seen-on-screen': { kind: 'full' },
-      'status-idle-age': { kind: 'full' },
-      'question-back-stays-open': { kind: 'full' },
-      'collapse-rows': { kind: 'full' },
-      'fold-all': {
-        kind: 'different',
-        reason: 'The panel takes keys only, so the w key folds every fold or opens them all, and no click does.',
-      },
-      'suggested-goal': { kind: 'full' },
     },
   },
+  omp: { support: OMP_SUPPORT },
 }

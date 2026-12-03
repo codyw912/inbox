@@ -3302,9 +3302,13 @@ function historyStart(files, now) {
 function isEarlierShown(start, now) {
   return now - start >= BASELINE_MS;
 }
-function historyFolder(env) {
+function stateFolder(env) {
   const state = env.XDG_STATE_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.local/state` : "");
-  return state ? `${state.replace(/\/+$/, "")}/inbox/questions` : null;
+  return state ? state.replace(/\/+$/, "") : null;
+}
+function historyFolder(env) {
+  const state = stateFolder(env);
+  return state === null ? null : `${state}/inbox/questions`;
 }
 
 // ../hooks/history-store.ts

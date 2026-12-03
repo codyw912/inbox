@@ -3,7 +3,10 @@
 export const SHARED = [
   'arrivals',
   'children',
+  'all-sessions',
+  'all-sessions-view',
   'clients',
+  'clients-omp',
   'client-features',
   'collapse',
   'conversation',

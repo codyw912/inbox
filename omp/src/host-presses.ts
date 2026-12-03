@@ -126,7 +126,7 @@ export function ompPresses(
       }
       const drain = pressDrainer(
         pressFiles,
-        sessionId => isPublishedHere(path => readFile(path, 'utf8'), appHome, sessionId, 'omp', terminal),
+        sessionId => isPublishedHere(path => readFile(path, 'utf8'), appHome, sessionId, { host: 'omp', terminal }),
         async (_id, file) => {
           await apply(ctx, file)
           return true

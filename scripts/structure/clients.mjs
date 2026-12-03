@@ -7,8 +7,11 @@ import { API, nameOf, propertiesOf, propertyOf, ts } from './ts.mjs'
 const FEATURE_ID = /^[a-z]+(-[a-z]+)*$/
 const DIFFERENCE_TABLES = { 'claude-code': 'main', codex: 'main', omp: 'omp' }
 
-/** The files the record is read from: `CLIENTS` from the first, `FeatureId` from whichever declares it. */
-const RECORD_FILES = ['hooks/clients.ts', 'hooks/client-features.ts']
+/**
+ * The files the record is read from: `CLIENTS` from the first, `FeatureId` from whichever declares it, and a client's
+ * support written as a constant's name from the constant in whichever declares it.
+ */
+const RECORD_FILES = ['hooks/clients.ts', 'hooks/client-features.ts', 'hooks/clients-omp.ts']
 
 function parityRecord(root) {
   if (!existsSync(join(root, RECORD_FILES[0]))) return null
@@ -18,25 +21,17 @@ function parityRecord(root) {
     const absolutes = paths.map(path => join(root, path))
     const snapshot = api.updateSnapshot({ openFiles: absolutes })
     const record = { features: [], clients: new Map() }
+    const constants = new Map()
+    let clients = null
     const visit = node => {
       if (ts.isTypeAliasDeclaration(node) && node.name.text === 'FeatureId') {
         const members = ts.isUnionTypeNode(node.type) ? node.type.types : [node.type]
         record.features = members.flatMap(t =>
           ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) ? [t.literal.text] : [],
         )
-      } else if (ts.isVariableDeclaration(node) && node.name.text === 'CLIENTS' && node.initializer) {
-        for (const client of propertiesOf(node.initializer)) {
-          const support = new Map()
-          for (const entry of propertiesOf(propertyOf(client.initializer, 'support') ?? client.initializer)) {
-            const kind = propertyOf(entry.initializer, 'kind')
-            const reason = propertyOf(entry.initializer, 'reason')
-            support.set(nameOf(entry.name), {
-              kind: kind && ts.isStringLiteral(kind) ? kind.text : null,
-              reason: reason && ts.isStringLiteral(reason) ? reason.text : '',
-            })
-          }
-          record.clients.set(nameOf(client.name), support)
-        }
+      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        constants.set(node.name.text, node.initializer)
+        if (node.name.text === 'CLIENTS') clients = node.initializer
       }
       node.forEachChild(visit)
     }
@@ -45,6 +40,19 @@ function parityRecord(root) {
       const source = project?.program.getSourceFile(absolute) ?? project?.program.getSourceFile(realpathSync(absolute))
       if (!source) throw new Error(`Cannot parse ${paths[n]}.`)
       visit(source)
+    }
+    const literal = node => (node && ts.isIdentifier(node) ? constants.get(node.text) : node)
+    for (const client of clients ? propertiesOf(clients) : []) {
+      const support = new Map()
+      for (const entry of propertiesOf(literal(propertyOf(client.initializer, 'support')) ?? client.initializer)) {
+        const kind = propertyOf(entry.initializer, 'kind')
+        const reason = propertyOf(entry.initializer, 'reason')
+        support.set(nameOf(entry.name), {
+          kind: kind && ts.isStringLiteral(kind) ? kind.text : null,
+          reason: reason && ts.isStringLiteral(reason) ? reason.text : '',
+        })
+      }
+      record.clients.set(nameOf(client.name), support)
     }
 
     return record

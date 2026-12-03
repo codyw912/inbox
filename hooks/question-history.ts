@@ -150,9 +150,19 @@ export function isEarlierShown(start: number, now: number): boolean {
   return now - start >= BASELINE_MS
 }
 
-/** The history folder: `$XDG_STATE_HOME/inbox/questions`, else `~/.local/state/inbox/questions`. Null with neither. */
-export function historyFolder(env: Readonly<Record<string, string | undefined>>): string | null {
+/**
+ * The folder every host keeps the inbox's state under, beside each other: `$XDG_STATE_HOME`, else `~/.local/state`,
+ * without a trailing slash. Null with neither.
+ */
+export function stateFolder(env: Readonly<Record<string, string | undefined>>): string | null {
   const state = env.XDG_STATE_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.local/state` : '')
 
-  return state ? `${state.replace(/\/+$/, '')}/inbox/questions` : null
+  return state ? state.replace(/\/+$/, '') : null
+}
+
+/** The history folder: `$XDG_STATE_HOME/inbox/questions`, else `~/.local/state/inbox/questions`. Null with neither. */
+export function historyFolder(env: Readonly<Record<string, string | undefined>>): string | null {
+  const state = stateFolder(env)
+
+  return state === null ? null : `${state}/inbox/questions`
 }
