@@ -115,11 +115,7 @@ export const CLIENTS: Record<ClientId, Client> = {
           'The engine binds a hotkey by its letter and ignores Shift, so the terminal folds every fold or opens them all with the w key. The desktop pane takes no keys, so it reads an Option-click on a fold: the Claude app reports `alt` on a click, which a VM run showed. The engine types say the pointer event of a Client carries the modifier keys the terminal reported held, and no terminal run has shown an Option-click folding all there.',
       },
       'suggested-goal': { kind: 'full' },
-      'all-sessions': {
-        kind: 'unsupported',
-        reason:
-          'The person asked for omp first. Claude Code publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md.',
-      },
+      'all-sessions': { kind: 'full' },
     },
   },
   codex: {
@@ -293,11 +289,7 @@ export const CLIENTS: Record<ClientId, Client> = {
         kind: 'different',
         reason: 'Clicks only, as for the goal: the Codex Status has no row selection.',
       },
-      'all-sessions': {
-        kind: 'unsupported',
-        reason:
-          'The person asked for omp first. Codex publishes its sessions to the shared inbox in phase 5 of docs/plans/all-sessions.md.',
-      },
+      'all-sessions': { kind: 'full' },
     },
   },
   omp: { support: OMP_SUPPORT },
