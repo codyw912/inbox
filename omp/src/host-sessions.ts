@@ -8,6 +8,7 @@ import type { ScreenTab } from '../../hooks/inbox-text'
 import { ghFinder, ghIn } from '../../hooks/gh'
 import { CLEARED_TOKENS, delegatesInHerdr, herdrCheckGate, herdrTokens } from '../../hooks/herdr'
 import type { EnvelopeSource } from '../../hooks/herdr'
+import { sharedHomeOf } from '../../hooks/all-sessions'
 import { publishedSession, unpublishSession } from '../../hooks/herdr-app'
 import type { PublishFiles } from '../../hooks/herdr-app'
 import { endTurn, turnEnded } from '../../hooks/session-turns'
@@ -145,7 +146,7 @@ export function sessionCalls(context: HostContext) {
       .then(async () => {
         const s = await readState(dir, id)
         const written = { ...source, writtenAt: deps.now(), isFetchingPrs: prFetches.isFetching(id) }
-        await publishedSession(sharedFiles, shared.home, written, s, context.logHerdr)
+        await publishedSession(sharedFiles, sharedHomeOf(shared.home, 'omp'), written, s, context.logHerdr)
       })
       .catch(() => undefined)
 

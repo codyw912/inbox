@@ -1,7 +1,7 @@
 import type { LocalResult } from '../types'
-import { isRunning } from './all-sessions'
+import { isRunning, isSameSession } from './all-sessions'
+import type { SessionRef } from './all-sessions'
 import { placeLabel, sessionLabel } from './all-sessions-view'
-import type { ClientId } from './clients'
 import type { HerdrEnvelope } from './herdr'
 import { othersFeedback, openSessionEffect } from './others-presses'
 import type { OpenSessionEffect, OthersPress } from './others-presses'
@@ -10,10 +10,12 @@ import type { RowView } from './rows'
 import { sessionView } from './session-view'
 
 /** A row of the Others tab: another session's open question, task or finding, as that session's own look builds it. */
-export type OthersRow = {
-  /** Unique across sessions, the session's id and the item's own. The row's `row.id` is the same, and its buttons' presses carry `itemId`. */
+export type OthersRow = SessionRef & {
+  /**
+   * Unique across sessions, as `<host>:<session id>/<item id>`. The row's `row.id` is the same, and its buttons' presses
+   * carry `itemId`.
+   */
   id: string
-  sessionId: string
   itemId: string
   isRunning: boolean
   /**
@@ -26,9 +28,9 @@ export type OthersRow = {
 }
 
 /** One other session in the Others tab, headed by its label. */
-export type OthersGroup = {
+export type OthersGroup = SessionRef & {
+  /** Unique across sessions, as `<host>:<session id>`. */
   id: string
-  host: ClientId
   /** As "inbox · tern-inbox · Inbox plugin". */
   label: string
   /** As "inbox · tern-inbox", which says where a press went. */
@@ -54,6 +56,9 @@ export type OthersTab = {
 const ENDED_TITLE = 'Ended sessions'
 const ENDED_HINT = 'No agent runs these now, so only Dismiss is sent. Open session to answer there.'
 
+/** An Others group's id, unique across sessions: its host's, then its session's. */
+const othersGroupId = (s: SessionRef) => `${s.host}:${s.sessionId}`
+
 const TYPE_ORDER: readonly RowView['type'][] = ['question', 'task', 'finding']
 
 /** `rows` with each of `kept` placed after the last row of its type or an earlier one, so it stays in its block. */
@@ -69,7 +74,8 @@ function withKept(rows: OthersRow[], kept: OthersRow[]): OthersRow[] {
 
 type OthersInput = {
   envelopes: readonly HerdrEnvelope[]
-  thisId: string | null
+  /** The session the look shows, which the tab leaves out, or null. */
+  thisSession: SessionRef | null
   isAlive: (pid: number) => boolean
   now: number
   settleWindowMs: number
@@ -86,10 +92,12 @@ function groupOf(e: HerdrEnvelope, input: OthersInput): { group: OthersGroup; op
   const own = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows].filter(
     r => r.state.is !== 'settled',
   )
-  const presses = input.presses.filter(p => p.sessionId === e.sessionId).toSorted((a, b) => a.at - b.at)
+  const presses = input.presses.filter(p => isSameSession(p, e)).toSorted((a, b) => a.at - b.at)
+  const groupId = othersGroupId(e)
   const openSession = running ? null : openSessionEffect(e)
   const othersRow = (id: string, itemId: string, row: RowView): OthersRow => ({
     id,
+    host: e.host,
     sessionId: e.sessionId,
     itemId,
     isRunning: running,
@@ -97,8 +105,7 @@ function groupOf(e: HerdrEnvelope, input: OthersInput): { group: OthersGroup; op
     openSession,
   })
   const rows = own.map(r => {
-    // Unique across sessions: the session's id, then the item's own.
-    const o = othersRow(`${e.sessionId}/${r.id}`, r.id, r)
+    const o = othersRow(`${groupId}/${r.id}`, r.id, r)
     const onRow = presses.filter(p => p.rowId === o.id)
     const last = onRow.at(-1)
     const actions = (running ? r.actions : r.actions.filter(a => a.press.action === 'dismiss')).map(a => ({
@@ -119,24 +126,32 @@ function groupOf(e: HerdrEnvelope, input: OthersInput): { group: OthersGroup; op
   )
   if (all.length === 0) return null
   const at = Math.max(0, ...own.map(r => r.at ?? 0)) || e.writtenAt
-  const group = { id: e.sessionId, host: e.host, label: sessionLabel(e), place: placeLabel(e), isRunning: running, at }
+  const group = {
+    id: groupId,
+    host: e.host,
+    sessionId: e.sessionId,
+    label: sessionLabel(e),
+    place: placeLabel(e),
+    isRunning: running,
+    at,
+  }
 
   return { group: { ...group, rows: all }, open: own.length }
 }
 
 /**
- * The Others tab: the open questions, tasks and findings of every session in the shared inbox but `thisId`, grouped by
+ * The Others tab: the open questions, tasks and findings of every session in the shared inbox but `thisSession`, grouped by
  * session, each row built as that session's own look builds it, with the feedback of the presses made here. Running
  * sessions come first, newest wait first, then the ended ones in one fold, newest first. A row a press here closed
  * stays in place with its result until `settleOthers` drops the press.
  */
 export function othersTab(input: OthersInput): OthersTab {
-  const built = input.envelopes.filter(e => e.sessionId !== input.thisId).flatMap(e => groupOf(e, input) ?? [])
+  const built = input.envelopes.filter(e => !isSameSession(e, input.thisSession)).flatMap(e => groupOf(e, input) ?? [])
   const running = built.filter(b => b.group.isRunning).toSorted((a, b) => b.group.at - a.group.at)
   const ended = input.envelopes
-    .filter(e => built.some(b => !b.group.isRunning && b.group.id === e.sessionId))
+    .filter(e => built.some(b => !b.group.isRunning && isSameSession(b.group, e)))
     .toSorted((a, b) => b.writtenAt - a.writtenAt)
-    .map(e => built.find(b => b.group.id === e.sessionId)!.group)
+    .map(e => built.find(b => isSameSession(b.group, e))!.group)
 
   return {
     running: running.map(b => b.group),

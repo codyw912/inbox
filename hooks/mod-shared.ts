@@ -1,4 +1,4 @@
-import { sharedHome } from './all-sessions'
+import { sharedHome, sharedHomeOf } from './all-sessions'
 import { followPresses, isPublishedHere, pressDrainer, publishedSession } from './herdr-app'
 import type { ApplyPress, PublishFiles } from './herdr-app'
 import { herdrFiles } from './mod-herdr'
@@ -84,7 +84,13 @@ export function publishShared(calls: SharedCalls, isEnding: boolean, drawn: () =
       ...(!isEnding && { pid: at.pid }),
       reopen: { kind: 'command' as const, argv: ['claude', '--resume', id] },
     }
-    await publishedSession(privateFiles(calls, at.home), at.home, source, session, calls.log)
+    await publishedSession(
+      privateFiles(calls, at.home),
+      sharedHomeOf(at.home, 'claude-code'),
+      source,
+      session,
+      calls.log,
+    )
   })
   publishing = turn.catch(() => undefined)
 
@@ -99,14 +105,15 @@ export function publishShared(calls: SharedCalls, isEnding: boolean, drawn: () =
 export function listenForSharedPresses(calls: SharedCalls, sessionId: () => string, apply: ApplyPress): () => void {
   const owns = async (id: string) => {
     const at = await placeOf(calls)
-    return at !== null && isPublishedHere(calls.read, at.home, id, { host: 'claude-code', pid: at.pid })
+    const home = at && sharedHomeOf(at.home, 'claude-code')
+    return home !== null && isPublishedHere(calls.read, home, id, { host: 'claude-code', pid: at!.pid })
   }
   const drain = pressDrainer(herdrFiles(calls), owns, apply, calls.log)
 
   return followPresses(
     async () => {
       const at = await placeOf(calls)
-      if (at) await drain(at.home, sessionId())
+      if (at) await drain(sharedHomeOf(at.home, 'claude-code'), sessionId())
     },
     () => () => undefined,
     (ms, fn) => {

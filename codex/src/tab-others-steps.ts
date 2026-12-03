@@ -1,4 +1,5 @@
 import { steppedIndex } from '../../hooks/action-plan'
+import { CLIENT_NAMES } from '../../hooks/client-names'
 import type { OthersGroup, OthersTab } from '../../hooks/others-tab'
 import { stepRow } from '../../hooks/row-motion'
 import { PRESS_GUARD_MS } from '../../hooks/timing'
@@ -70,7 +71,7 @@ function stepSections(
   const sections: OthersSection[] = groups.map(g => ({
     id: g.id,
     title: g.label,
-    host: g.host,
+    host: CLIENT_NAMES[g.host],
     rows: g.rows.map(o => othersRow(o, v.at)),
   }))
   for (const [n, s] of last.entries())

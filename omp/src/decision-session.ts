@@ -1,3 +1,4 @@
+import type { SessionRef } from '../../hooks/all-sessions'
 import type { SessionGroup } from '../../hooks/all-sessions-view'
 import type { RowPress } from '../../hooks/presses'
 import type { RowView } from '../../hooks/rows'
@@ -11,8 +12,8 @@ export type Question = ReturnType<typeof questionsOf>[number]
 export type SharedReview = {
   /** Shows the other running sessions but `id` that have open items, at once and on each change, until `signal` aborts. */
   follow(id: string, show: (others: SessionGroup[]) => void, signal: AbortSignal): void
-  /** Writes `press` for the omp, Claude Code or Codex that runs `sessionId`, which applies it. */
-  send(sessionId: string, press: RowPress): Promise<void>
+  /** Writes `press` for the omp, Claude Code or Codex that runs `session`, which applies it. */
+  send(session: SessionRef, press: RowPress): Promise<void>
 }
 
 /** What review needs beyond the questions: the tasks and findings, and their presses. */
@@ -32,7 +33,7 @@ export type ReviewHost = ReplyHost & {
 export type Answers = {
   replies: Reply[]
   presses: { press: RowPress; label: string }[]
-  sent: { session: string; place: string; press: RowPress }[]
+  sent: { session: SessionRef; place: string; press: RowPress }[]
 }
 
 /** The open questions, tasks and findings of the current omp session. Only answering writes to its ledger. */
@@ -110,13 +111,14 @@ export class DecisionSession {
   private async send(sent: Answers['sent']): Promise<string[]> {
     const said = new Map<string, { text: string; isFailed: boolean }>()
     for (const { session, place, press } of sent) {
-      if (said.get(session)?.isFailed) continue
+      const key = `${session.host}:${session.sessionId}`
+      if (said.get(key)?.isFailed) continue
       try {
         await this.host.shared!.send(session, press)
-        if (!said.has(session)) said.set(session, { text: `Sent to ${place}`, isFailed: false })
+        if (!said.has(key)) said.set(key, { text: `Sent to ${place}`, isFailed: false })
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
-        said.set(session, { text: `Not sent to ${place}: ${why}`, isFailed: true })
+        said.set(key, { text: `Not sent to ${place}: ${why}`, isFailed: true })
       }
     }
     return [...said.values()].map(s => s.text)

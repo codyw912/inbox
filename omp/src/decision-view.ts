@@ -105,8 +105,8 @@ const rowAsk = (id: string, row: RowView, label?: string): AskQuestion => ({
 })
 
 /** The card ids of another session's question and row, which name the session so they never meet this session's. */
-const otherQuestionId = (session: string, id: string) => `o:${session}:q:${id}`
-const otherRowId = (session: string, id: string) => `o:${session}:r:${id}`
+const otherQuestionId = (g: SessionGroup, id: string) => `o:${g.host}:${g.sessionId}:q:${id}`
+const otherRowId = (g: SessionGroup, id: string) => `o:${g.host}:${g.sessionId}:r:${id}`
 
 /**
  * The open questions, then tasks, then findings, as omp's ask dialog questions, and after them each other session's
@@ -122,7 +122,7 @@ export function askOf({ questions, rows, others }: Asked): AskQuestion[] {
     ...others.flatMap(g => [
       ...g.questions.map(i =>
         questionAsk(
-          otherQuestionId(g.id, i.id),
+          otherQuestionId(g, i.id),
           {
             ask: i.ask,
             options: i.options,
@@ -134,7 +134,7 @@ export function askOf({ questions, rows, others }: Asked): AskQuestion[] {
           g.label,
         ),
       ),
-      ...g.rows.map(row => rowAsk(otherRowId(g.id, row.id), row, g.label)),
+      ...g.rows.map(row => rowAsk(otherRowId(g, row.id), row, g.label)),
     ]),
   ]
 }
@@ -147,15 +147,15 @@ export function askOf({ questions, rows, others }: Asked): AskQuestion[] {
 function otherPresses(others: SessionGroup[], a: AskAnswer, typed: string): Answers['sent'] {
   const option = a.selectedOptions[0]
   for (const g of others) {
-    const to = (press: RowPress) => ({ session: g.id, place: g.place, press })
-    const q = g.questions.find(x => otherQuestionId(g.id, x.id) === a.id)
+    const to = (press: RowPress) => ({ session: { host: g.host, sessionId: g.sessionId }, place: g.place, press })
+    const q = g.questions.find(x => otherQuestionId(g, x.id) === a.id)
     if (q) {
       if (a.customInput?.trim()) return [to({ action: 'type', id: q.id, text: typed })]
       if (!option) return []
       const note = a.note?.trim() ? [to({ action: 'type', id: q.id, text: a.note })] : []
       return [to({ action: 'answer', id: q.id, option }), ...note]
     }
-    const row = g.rows.find(x => otherRowId(g.id, x.id) === a.id)
+    const row = g.rows.find(x => otherRowId(g, x.id) === a.id)
     if (row) {
       const action = rowActions(row).find(x => x.label === option)
       return [

@@ -1,4 +1,4 @@
-import { sharedHome } from '../../hooks/all-sessions'
+import { sharedHome, sharedHomeOf } from '../../hooks/all-sessions'
 import type { Run } from '../../hooks/gh'
 import { pressDrainer } from '../../hooks/herdr-app'
 import { wakeAfterSettle } from '../../hooks/host-press'
@@ -49,6 +49,6 @@ export async function drainSharedOnce(env: NodeJS.ProcessEnv, dir: string, id: s
     },
     log,
   )
-  await drain(home, id)
+  await drain(sharedHomeOf(home, 'codex'), id)
   await wakeAfterSettle(hostFor(id))
 }

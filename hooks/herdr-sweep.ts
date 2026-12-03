@@ -1,9 +1,10 @@
 import type { Run } from './gh'
-import { HERDR_FORMAT, publishedSessionsFolder, SESSION_LABEL } from './herdr'
+import { HERDR_FORMAT, SESSION_LABEL } from './herdr'
 import { unpublishSession } from './herdr-app'
 import { modTemporaryWrittenAt } from './herdr-install'
 import type { PublishFiles } from './herdr-app'
 import { isSessionFile } from './session-files'
+import { publishedSessionsFolder } from './publish-home'
 
 /** How old a published session must be before a sweep may remove it. */
 export const SWEEP_AFTER_MS = 24 * 60 * 60 * 1000

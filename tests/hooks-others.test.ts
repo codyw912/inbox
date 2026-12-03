@@ -25,14 +25,14 @@ async function started($: Engine, on: Parameters<typeof world>[1]) {
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__inbox__record', kind: 'question', ask: 'Ship it?', options: ['yes', 'no'] })
   await clock.settle()
-  const own = JSON.parse(w.written[`${STATE}/sessions/session-1.json`]!) as HerdrEnvelope
+  const own = JSON.parse(w.written[`${STATE}/sessions/claude-code-session-1.json`]!) as HerdrEnvelope
 
   return { clock, own }
 }
 
 /** Writes another session's file, as its host would, with a new file time, and waits for the next read. */
 async function publish(clock: Clock, envelope: HerdrEnvelope, at: number) {
-  const path = `${STATE}/sessions/${envelope.sessionId}.json`
+  const path = `${STATE}/sessions/${envelope.host}-${envelope.sessionId}.json`
   w.written[path] = JSON.stringify(envelope)
   w.writtenAt[path] = at
   await clock.advance(POLL_MS)
@@ -76,7 +76,7 @@ test('the Others tab draws another running session’s rows under its label, in 
   await publish(clock, envelope, 2)
   const [row] = othersTab({
     envelopes: [envelope],
-    thisId: 'session-1',
+    thisSession: { host: 'claude-code', sessionId: 'session-1' },
     isAlive: () => true,
     now: NOW,
     settleWindowMs: SETTLED_MS,
@@ -118,19 +118,21 @@ test('a press on another session’s row writes a press file to that session, re
   const envelope = other(own, 'other-1', 200)
   await publish(clock, envelope, 2)
   const itemId = envelope.session.ledger.items[0]!.id
-  const id = `other-1/${itemId}`
+  const id = `claude-code:other-1/${itemId}`
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'tab-others' })
   await clock.settle()
 
   await pane.press({ key: `answer-${id}-0` })
   await clock.settle()
-  const pressPaths = () => Object.keys(w.written).filter(p => p.startsWith(`${STATE}/presses/other-1/`))
+  const pressPaths = () => Object.keys(w.written).filter(p => p.startsWith(`${STATE}/presses/claude-code-other-1/`))
   expect(pressPaths()).toHaveLength(1)
   const file = JSON.parse(w.written[pressPaths()[0]!]!)
   expect(file.press).toEqual({ action: 'answer', id: itemId, option: 'yes' })
   expect(
-    w.ran.some(argv => argv[0] === 'chmod' && argv[1] === '600' && argv[3]!.startsWith(`${STATE}/presses/other-1/`)),
+    w.ran.some(
+      argv => argv[0] === 'chmod' && argv[1] === '600' && argv[3]!.startsWith(`${STATE}/presses/claude-code-other-1/`),
+    ),
   ).toBe(true)
   expect(await texts(pane)).toContain('Sending…')
 
@@ -156,11 +158,35 @@ test('a press on another session’s row writes a press file to that session, re
   expect(await band.find({ text: /Others/ })).toBeUndefined()
 })
 
+test('a press whose file could not be written reads not sent, with why, and its button sends again', async ($, on) => {
+  const { clock, own } = await started($, on)
+  const envelope = other(own, 'other-1', 200)
+  await publish(clock, envelope, 2)
+  const id = `claude-code:other-1/${envelope.session.ledger.items[0]!.id}`
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'tab-others' })
+  await clock.settle()
+  const pressPaths = () =>
+    Object.keys(w.written).filter(p => p.startsWith(`${STATE}/presses/claude-code-other-1/`) && p.endsWith('.json'))
+
+  w.isMoveFailing = true
+  await pane.press({ key: `answer-${id}-0` })
+  await clock.settle()
+  w.isMoveFailing = false
+  expect(pressPaths()).toEqual([])
+  expect(await texts(pane)).toContain('Not sent: mv exited 1: mv: rename failed')
+
+  await pane.press({ key: `answer-${id}-0` })
+  await clock.settle()
+  expect(pressPaths()).toHaveLength(1)
+  expect(await texts(pane)).toContain('Sending…')
+})
+
 test('an ended session’s rows wait in a fold, closed at first, where Open session copies the command that resumes it', async ($, on) => {
   const { clock, own } = await started($, on)
   const envelope = other(own, 'other-2')
   await publish(clock, envelope, 2)
-  const id = `other-2/${envelope.session.ledger.items[0]!.id}`
+  const id = `claude-code:other-2/${envelope.session.ledger.items[0]!.id}`
 
   for (const look of ['terminal', 'desktop'] as const) {
     const pane =

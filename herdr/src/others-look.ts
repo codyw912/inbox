@@ -1,19 +1,26 @@
-import { sendPress, sharedHome, sharedSessions } from '../../hooks/all-sessions'
-import { publishedSessionsFolder } from '../../hooks/herdr'
+import {
+  envelopeIn,
+  isSameSession,
+  isSharedFile,
+  sendPress,
+  sharedHome,
+  sharedSessions,
+} from '../../hooks/all-sessions'
+import type { SessionRef } from '../../hooks/all-sessions'
 import type { HerdrEnvelope } from '../../hooks/herdr'
 import { openSessionElsewhere } from '../../hooks/others-open'
-import { openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
+import { failOthers, openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
 import type { OthersPress } from '../../hooks/others-presses'
 import { othersTab } from '../../hooks/others-tab'
 import type { OthersRow, OthersTab } from '../../hooks/others-tab'
 import { actionLabel } from '../../hooks/rows'
-import { isSessionFile } from '../../hooks/session-files'
 import { SETTLED_MS } from '../../hooks/timing'
 import type { LocalResult } from '../../types'
 import type { Does } from './blocks'
 import type { OthersScreen } from './draw-others'
 import type { OthersIo } from './others-io'
 import { newPressId } from './press-file'
+import { publishedSessionsFolder } from '../../hooks/publish-home'
 
 /** How often the tab reads the shared inbox again, for new sessions and processes that stopped, as omp's card does. */
 export const OTHERS_POLL_MS = 10_000
@@ -46,6 +53,7 @@ export class OthersLook {
   home: string | null = null
   pending: OthersPress[] = []
   isWatched = false
+  /** The sessions read, by their file's name. */
   private envelopes = new Map<string, HerdrEnvelope>()
   private alive = new Set<number>()
   private opened: Record<string, LocalResult> = {}
@@ -97,28 +105,35 @@ export class OthersLook {
     const home = this.home
     if (home === null) return
     const folder = publishedSessionsFolder(home)
-    const names = (await this.io.list(folder).catch(() => [])).filter(isSessionFile)
-    const idOf = (name: string) => name.slice(0, -'.json'.length)
+    const names = (await this.io.list(folder).catch(() => [])).filter(isSharedFile)
     const named = changed === 'all' ? [] : changed
     const isWhole = changed === 'all' || named.some(p => p === folder || p === `${folder}/`)
-    const stale = names.filter(n => isWhole || !this.envelopes.has(idOf(n)) || named.includes(`${folder}/${n}`))
+    const stale = names.filter(n => isWhole || !this.envelopes.has(n) || named.includes(`${folder}/${n}`))
     const read = await sharedSessions({ list: async () => stale, read: this.io.read }, home)
-    const listed = new Set(names.map(idOf))
-    for (const id of this.envelopes.keys()) if (!listed.has(id)) this.envelopes.delete(id)
-    for (const name of stale) this.envelopes.delete(idOf(name))
-    for (const e of read) this.envelopes.set(e.sessionId, e)
+    const listed = new Set(names)
+    for (const name of this.envelopes.keys()) if (!listed.has(name)) this.envelopes.delete(name)
+    for (const name of stale) {
+      const e = envelopeIn(read, name)
+      if (e) this.envelopes.set(name, e)
+      else this.envelopes.delete(name)
+    }
     const pids = [...this.envelopes.values()].flatMap(e => (e.pid === undefined ? [] : [e.pid]))
     this.alive = await this.io.alive(pids).catch(() => this.alive)
     this.pending = settleOthers(this.pending, [...this.envelopes.values()], Date.now())
   }
 
-  /** The tab as it stands at `now`, for the session `thisId` the look follows, or null while the shared inbox is off. */
-  screen(thisId: string | null, now: number): OthersScreen | null {
+  /** The session `ref` as last read, or undefined. */
+  private envelopeOf(ref: SessionRef): HerdrEnvelope | undefined {
+    return [...this.envelopes.values()].find(e => isSameSession(e, ref))
+  }
+
+  /** The tab as it stands at `now`, for the session the look follows, or null while the shared inbox is off. */
+  screen(thisSession: SessionRef | null, now: number): OthersScreen | null {
     if (this.home === null) return null
     this.opened = Object.fromEntries(Object.entries(this.opened).filter(([, r]) => now - r.at < OPENED_SHOWN_MS))
     this.last = othersTab({
       envelopes: [...this.envelopes.values()],
-      thisId,
+      thisSession,
       isAlive: pid => this.alive.has(pid),
       now,
       settleWindowMs: SETTLED_MS,
@@ -126,7 +141,7 @@ export class OthersLook {
       opened: this.opened,
     })
 
-    return { tab: this.last, agentOf: id => this.envelopes.get(id)?.agent ?? '' }
+    return { tab: this.last, agentOf: ref => this.envelopeOf(ref)?.agent ?? '' }
   }
 
   private rowOf(id: string): OthersRow | null {
@@ -136,8 +151,8 @@ export class OthersLook {
 
   /**
    * Runs a press on an Others row: Open session, or a press written as a file into the owning session's press folder.
-   * The row reads "Sending…" at once. A write that fails reads as not confirmed, and the button takes a press again
-   * once that result folds. Whether the press went: false for a row that is gone, or a button whose press is still out.
+   * The row reads "Sending…" at once. A write that fails reads as not sent, with why, and the button takes a press
+   * again at once. Whether the press went: false for a row that is gone, or a button whose press is still out.
    */
   press(d: OthersDoes, cx: PressCx): boolean {
     const row = this.rowOf(d.rowId)
@@ -149,9 +164,9 @@ export class OthersLook {
     if (made === null) return false
     this.pending = made.pending
     cx.spawn(async cx => {
-      await sendPress(this.io.files(home), home, row.sessionId, made.file).catch(() => {
-        const failed = { is: 'passed' as const, at: Date.now() }
-        this.pending = this.pending.map(p => (p.pressId === made.file.id ? { ...p, outcome: failed } : p))
+      await sendPress(this.io.files(home), home, row, made.file).catch((err: unknown) => {
+        const why = err instanceof Error ? err.message : String(err)
+        this.pending = failOthers(this.pending, made.file.id, why, Date.now())
       })
       cx.notify()
     })
@@ -173,7 +188,7 @@ export class OthersLook {
    * opens the session again, as `openSessionElsewhere` gives it.
    */
   private open(row: OthersRow, cx: PressCx): boolean {
-    const e = this.envelopes.get(row.sessionId)
+    const e = this.envelopeOf(row)
     if (!e) return false
     const at = Date.now()
     if (e.terminal && this.io.focus(e.terminal)) {

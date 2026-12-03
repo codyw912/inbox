@@ -18,8 +18,8 @@ const A_PID = 101
 const B_PID = 202
 const home = () => join(w.dir, 'state')
 const shared = (pid: number) => ({ home: home(), pid, isAlive: (p: number) => p === A_PID || p === B_PID })
-const sessionPath = (id: string) => join(home(), 'inbox/sessions', `${id}.json`)
-const pressFolder = (id: string) => join(home(), 'inbox/presses', id)
+const sessionPath = (id: string) => join(home(), 'inbox/sessions', `omp-${id}.json`)
+const pressFolder = (id: string) => join(home(), 'inbox/presses', `omp-${id}`)
 
 type Options = {
   columns?: number
@@ -69,7 +69,7 @@ async function othersPanel({ columns = 100, isAsked = true, isTern = false, isLi
 
 /** Writes an ended copy of s1 as s3, whose omp session file opens it again. */
 async function endedSession() {
-  await until(() => readdirSync(join(home(), 'inbox/sessions')).includes('s1.json'))
+  await until(() => readdirSync(join(home(), 'inbox/sessions')).includes('omp-s1.json'))
   const ended = { ...JSON.parse(readFileSync(sessionPath('s1'), 'utf8')), sessionId: 's3', pid: 999 }
   writeFileSync(sessionPath('s3'), JSON.stringify({ ...ended, reopen: { kind: 'omp-session', file: '/s/s3.jsonl' } }))
 }

@@ -5,7 +5,7 @@ import { SETTLED_MS } from '../hooks/timing'
 import { w, world } from './hooks-world'
 
 const HOME = '/home/person'
-const FILE = `${HOME}/.local/state/inbox/sessions/session-1.json`
+const FILE = `${HOME}/.local/state/inbox/sessions/claude-code-session-1.json`
 const envelope = () => JSON.parse(w.written[FILE]!)
 
 test('each change publishes the conversation to the shared inbox naming its Claude Code process, and the end writes it once more naming none', async ($, on) => {
@@ -45,7 +45,7 @@ test('each change publishes the conversation to the shared inbox naming its Clau
 test('an answer another session writes to the shared inbox is applied, sent as the person’s prompt, and reported in the next file', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   world($, on, [], { HOME })
-  const pressPath = `${HOME}/.local/state/inbox/presses/session-1/p1.json`
+  const pressPath = `${HOME}/.local/state/inbox/presses/claude-code-session-1/p1.json`
 
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__inbox__record', kind: 'question', ask: 'Ship it?', options: ['yes', 'no'] })
@@ -73,7 +73,7 @@ test('an answer another session writes to the shared inbox is applied, sent as t
 test('a press for a conversation whose shared file names another process is left for that process', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   world($, on, [], { HOME })
-  const pressPath = `${HOME}/.local/state/inbox/presses/session-1/p1.json`
+  const pressPath = `${HOME}/.local/state/inbox/presses/claude-code-session-1/p1.json`
 
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'mcp__inbox__record', kind: 'task', ask: 'Ship it' })

@@ -1,7 +1,8 @@
-import { HERDR_FORMAT, pressFolder } from '../../hooks/herdr'
+import { HERDR_FORMAT } from '../../hooks/herdr'
 import type { PrPress } from '../../hooks/pr-press'
 import type { RowPress } from '../../hooks/presses'
 import type { Holds } from '../../hooks/timing'
+import { pressFolder } from '../../hooks/publish-home'
 
 /** The label the look sets on the session's terminal after it writes a press, so a host following `hc events` reads it. */
 export const PRESS_LABEL = 'inbox.press'

@@ -1,5 +1,7 @@
 import { firstWaiting, rowKeyPlan } from '../../hooks/action-plan'
 import type { RowWait } from '../../hooks/action-plan'
+import type { SessionRef } from '../../hooks/all-sessions'
+import { CLIENT_NAMES } from '../../hooks/client-names'
 import { emptyTab } from '../../hooks/empty-tab'
 import { OPEN_SESSION } from '../../hooks/others-presses'
 import type { OthersGroup, OthersRow, OthersTab } from '../../hooks/others-tab'
@@ -10,7 +12,7 @@ import { button, emptyBlock } from './blocks'
 import type { Block, Button, RowBlock } from './blocks'
 
 /** What the Others tab draws from: the shared tab, and the agent each session names, for a reply field's hint. */
-export type OthersScreen = { tab: OthersTab; agentOf: (sessionId: string) => string }
+export type OthersScreen = { tab: OthersTab; agentOf: (session: SessionRef) => string }
 
 /** The id the ended sessions' fold keeps in `LookUi.statusUnfolded` while it is open. It starts folded. */
 export const ENDED_FOLD = 'others ended'
@@ -78,13 +80,13 @@ function groupBlocks(g: OthersGroup, selected: string | null, others: OthersScre
     mark: null,
     buttons: [],
     isLabel: false,
-    aside: g.host,
+    aside: CLIENT_NAMES[g.host],
   }
   const rows = g.rows.map((r): Block => {
     const block = rowOf(r.row, selected)
     const isOpen = block.isSelected && block.field === null
 
-    return { ...block, buttons: isOpen ? othersButtons(r, shown.includes(r.id), others.agentOf(r.sessionId)) : [] }
+    return { ...block, buttons: isOpen ? othersButtons(r, shown.includes(r.id), others.agentOf(r)) : [] }
   })
 
   return [heading, ...rows]

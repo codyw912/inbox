@@ -21,6 +21,7 @@ export const SHARED = [
   'hc-terminals',
   'herdr',
   'herdr-app',
+  'publish-home',
   'herdr-ask',
   'herdr-install',
   'herdr-open',

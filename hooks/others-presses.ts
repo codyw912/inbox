@@ -1,4 +1,6 @@
 import type { LocalResult, PressKind } from '../types'
+import { isSameSession } from './all-sessions'
+import type { SessionRef } from './all-sessions'
 import type { Feedback } from './feedback'
 import { doneLabel } from './feedback'
 import { HERDR_FORMAT } from './herdr'
@@ -23,13 +25,15 @@ const SENDING_TEXT = 'Sending…'
 /** What a press reads once it waited `OTHERS_PRESS_WAIT_MS` with no word from its session. */
 const NOT_DELIVERED_TEXT = 'Not delivered yet: that session may be busy'
 
-/** The press's outcome as its session's file records it, or `passed` when it records a later press and not this one. */
-type OthersOutcome = { is: 'applied' | 'stale' | 'passed'; at: number }
+/**
+ * The press's outcome as its session's file records it, `passed` when it records a later press and not this one, or
+ * `failed` when its file could not be written, so no host can apply it.
+ */
+type OthersOutcome = { is: 'applied' | 'stale' | 'passed'; at: number } | { is: 'failed'; why: string; at: number }
 
 /** A press made in the Others tab, from when it was pressed until its outcome has shown for `SETTLED_MS`. */
-export type OthersPress = {
+export type OthersPress = SessionRef & {
   pressId: string
-  sessionId: string
   /** The Others row's id, unique across sessions. */
   rowId: string
   /** The item's own id in its session, which the press file carries. */
@@ -48,7 +52,7 @@ export type OthersPress = {
 }
 
 /** A row of the Others tab, as far as a press on it needs. */
-type PressedRow = { id: string; sessionId: string; itemId: string; isRunning: boolean; row: RowView }
+type PressedRow = SessionRef & { id: string; itemId: string; isRunning: boolean; row: RowView }
 
 /**
  * The press of `action` on an Others row: the file to send to the row's session, and the presses pending with it. Null
@@ -66,6 +70,7 @@ export function pressOthers(
   if (pending.some(p => p.rowId === target.id && p.action === id && p.outcome === null)) return null
   const press: OthersPress = {
     pressId,
+    host: target.host,
     sessionId: target.sessionId,
     rowId: target.id,
     itemId: target.itemId,
@@ -91,12 +96,12 @@ export function pressOthers(
  */
 export function settleOthers(
   pending: readonly OthersPress[],
-  envelopes: readonly Pick<HerdrEnvelope, 'sessionId' | 'lastPress'>[],
+  envelopes: readonly Pick<HerdrEnvelope, 'host' | 'sessionId' | 'lastPress'>[],
   now: number,
 ): OthersPress[] {
   return pending.flatMap(p => {
     if (p.outcome) return now - p.outcome.at > SETTLED_MS ? [] : [p]
-    const e = envelopes.find(x => x.sessionId === p.sessionId)
+    const e = envelopes.find(x => isSameSession(x, p))
     if (!e) return []
     const last = e.lastPress
     if (last?.id === p.pressId) return [{ ...p, outcome: { is: last.outcome, at: now } }]
@@ -106,13 +111,23 @@ export function settleOthers(
   })
 }
 
+/**
+ * The pending presses once the file of the press `pressId` could not be written, as for a full disk: its row reads why
+ * in red for `SETTLED_MS`, as `settleOthers` keeps any outcome, and its button can be pressed again at once, since no
+ * host will apply it.
+ */
+export function failOthers(pending: readonly OthersPress[], pressId: string, why: string, now: number): OthersPress[] {
+  return pending.map(p => (p.pressId === pressId ? { ...p, outcome: { is: 'failed', why, at: now } } : p))
+}
+
 const done = (p: OthersPress) => doneLabel({ action: p.action, text: p.label })
 
 /**
  * What a pressed row reads. Until its session records the press: "Sending…", then after `OTHERS_PRESS_WAIT_MS` that it
  * may not have arrived, or, for an ended session, that it applies once the session opens again. Once recorded: the
  * row's own feedback from its session, which reads each kind of press as there, as "Explaining…" for Talk, else "✓"
- * and the done label. A stale press reads the shared stale note, and a passed one as not confirmed.
+ * and the done label. A stale press reads the shared stale note, a passed one as not confirmed, and one whose file
+ * could not be written as not sent, with why.
  */
 export function othersFeedback(p: OthersPress, own: Feedback | null, now: number): Feedback {
   const { outcome } = p
@@ -122,6 +137,7 @@ export function othersFeedback(p: OthersPress, own: Feedback | null, now: number
       ? { is: 'sending', label: SENDING_TEXT, at: p.at }
       : { is: 'unconfirmed', label: NOT_DELIVERED_TEXT, at: p.at }
   }
+  if (outcome.is === 'failed') return { is: 'notSent', reason: outcome.why, retry: null }
   if (outcome.is === 'stale') return { is: 'note', note: 'stale', at: outcome.at }
   if (outcome.is === 'passed') return { is: 'unconfirmed', label: `Not confirmed: ${p.label}`, at: outcome.at }
 

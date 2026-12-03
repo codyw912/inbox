@@ -1,8 +1,9 @@
 import type { Session } from '../../types'
-import { HERDR_FORMAT, publishedSessionPath, publishedSessionsFolder } from '../../hooks/herdr'
+import { HERDR_FORMAT } from '../../hooks/herdr'
 import type { HerdrEnvelope } from '../../hooks/herdr'
 import { upgradeSession } from '../../hooks/session-files'
 import type { SavedSession } from '../../hooks/session-files'
+import { publishedSessionPath, publishedSessionsFolder } from '../../hooks/publish-home'
 
 /**
  * Whether a batch of changed paths from `watchFolder` can change the session's file: it names that file, or names the

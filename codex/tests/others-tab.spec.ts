@@ -49,7 +49,10 @@ async function publish(home: string, id: string, items: Item[], extra: Partial<E
   }
   const folder = join(home, 'inbox/sessions')
   await mkdir(folder, { recursive: true })
-  await writeFile(join(folder, `${id}.json`), JSON.stringify(herdrEnvelope(source, session(items, `/code/${id}`))))
+  await writeFile(
+    join(folder, `${source.host}-${id}.json`),
+    JSON.stringify(herdrEnvelope(source, session(items, `/code/${id}`))),
+  )
 }
 
 /** The built tab on a server with `others`, in a happy-dom window, on chat `here`. */
@@ -134,7 +137,7 @@ test('the Codex tab lists other sessions under Others, in plan order, sends a pr
     const answer = [...open.querySelectorAll('button')].find(b => b.textContent?.startsWith('Yes'))!
     answer.click()
     await until(() => /Sending…/.test(document.querySelector('.row.selected')?.textContent ?? ''))
-    const pressFolder = join(home, 'inbox/presses/live')
+    const pressFolder = join(home, 'inbox/presses/omp-live')
     await until(() => existsSync(pressFolder) && readdirSync(pressFolder).some(n => n.endsWith('.json')))
     const file = JSON.parse(readFileSync(join(pressFolder, readdirSync(pressFolder)[0]!), 'utf8'))
     assert.deepEqual(file.press, { action: 'answer', id: 'q1', option: 'Yes' })

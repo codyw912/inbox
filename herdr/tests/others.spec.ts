@@ -5,7 +5,7 @@ import { herdrEnvelope } from '../../hooks/herdr'
 import { rowKeyPlan } from '../../hooks/action-plan'
 import { actionLabel } from '../../hooks/rows'
 import { tabBlocks, tabCells } from '../src/draw'
-import type { Block, RowBlock } from '../src/blocks'
+import type { Block, Does, RowBlock } from '../src/blocks'
 import { ENDED_FOLD } from '../src/draw-others'
 import { OthersLook } from '../src/others-look'
 import type { OthersIo } from '../src/others-io'
@@ -26,6 +26,8 @@ const envelopeText = (sessionId: string, pid: number | undefined, extra: Record<
 
 function fakeIo(files: Record<string, string>, alive: number[], terminals: string[] = []) {
   const written: { path: string; text: string }[] = []
+  /** Why each next write fails, first to last. A write with none left succeeds. */
+  const writeErrors: string[] = []
   const moved: string[] = []
   const focused: string[] = []
   const io: OthersIo = {
@@ -36,14 +38,18 @@ function fakeIo(files: Record<string, string>, alive: number[], terminals: strin
     alive: async pids => new Set(pids.filter(p => alive.includes(p))),
     watch: () => new Promise(() => {}),
     files: () => ({
-      write: async (path, text) => void written.push({ path, text }),
+      write: async (path, text) => {
+        const error = writeErrors.shift()
+        if (error) throw new Error(error)
+        written.push({ path, text })
+      },
       move: async (_from, to) => void moved.push(to),
       remove: async () => undefined,
     }),
     focus: t => terminals.includes(t) && (focused.push(t), true),
   }
 
-  return { io, written, moved, focused }
+  return { io, written, moved, focused, writeErrors }
 }
 
 const cx = () => {
@@ -65,29 +71,32 @@ async function lookWith(files: Record<string, string>, alive: number[], terminal
   return { look, ...fake }
 }
 
-const screenWith = (look: OthersLook, now = NOW) => ({ ...demoScreen(), others: look.screen('s1', now) })
+const screenWith = (look: OthersLook, now = NOW) => ({
+  ...demoScreen(),
+  others: look.screen({ host: 'codex', sessionId: 's1' }, now),
+})
 const rows = (blocks: Block[]) => blocks.filter((b): b is RowBlock => b.kind === 'row')
 
 test('the tab is off where no shared home is known, and the tab cells then match the look without it', async () => {
   const look = new OthersLook({ ...fakeIo({}, []).io, stateEnv: async () => ({ XDG_STATE_HOME: '', HOME: '' }) })
   expect(await look.begin()).toBe(false)
-  expect(look.screen('s1', NOW)).toBeNull()
+  expect(look.screen({ host: 'codex', sessionId: 's1' }, NOW)).toBeNull()
   expect(tabCells(demoScreen(), 'needsYou').map(c => c.id)).not.toContain('others')
 })
 
 test('running sessions draw under a heading with label and host, rows in plan order, and the count on the tab', async () => {
   const { look } = await lookWith(
-    { [`${FOLDER}/s2.json`]: envelopeText('s2', 42), [`${FOLDER}/s1.json`]: envelopeText('s1', 41) },
+    { [`${FOLDER}/codex-s2.json`]: envelopeText('s2', 42), [`${FOLDER}/codex-s1.json`]: envelopeText('s1', 41) },
     [41, 42],
   )
   const screen = screenWith(look)
   const others = screen.others!
-  expect(others.tab.running.map(g => g.id)).toEqual(['s2'])
+  expect(others.tab.running.map(g => g.id)).toEqual(['codex:s2'])
   const cell = tabCells(screen, 'others').find(c => c.id === 'others')!
   expect(cell.badge).toBe(String(others.tab.count))
   const blocks = tabBlocks(screen, uiOn('others'))
   const heading = blocks[0]!
-  expect(heading).toMatchObject({ kind: 'heading', text: others.tab.running[0]!.label, aside: 'codex' })
+  expect(heading).toMatchObject({ kind: 'heading', text: others.tab.running[0]!.label, aside: 'Codex' })
   const open = rows(blocks).find(r => r.isSelected)!
   const row = others.tab.running[0]!.rows.find(r => r.id === open.id)!
   const { keys, more } = rowKeyPlan(row.row, false)
@@ -98,25 +107,45 @@ test('running sessions draw under a heading with label and host, rows in plan or
 })
 
 test('a press writes a press file for the owning session and its row reads Sending… at once', async () => {
-  const { look, written, moved } = await lookWith({ [`${FOLDER}/s2.json`]: envelopeText('s2', 42) }, [42])
+  const { look, written, moved } = await lookWith({ [`${FOLDER}/codex-s2.json`]: envelopeText('s2', 42) }, [42])
   const blocks = tabBlocks(screenWith(look), uiOn('others'))
   const open = rows(blocks).find(r => r.isSelected)!
   const pressed = open.buttons.find(b => b.does.is === 'others')!
   const { c, tasks } = cx()
   expect(look.press(pressed.does as Extract<typeof pressed.does, { is: 'others' }>, c)).toBe(true)
   await Promise.all(tasks)
-  expect(written[0]!.path).toStartWith(`${HOME}/inbox/presses/s2/`)
-  expect(JSON.parse(written[0]!.text).press.id).toBe(open.id.slice('s2/'.length))
+  expect(written[0]!.path).toStartWith(`${HOME}/inbox/presses/codex-s2/`)
+  expect(JSON.parse(written[0]!.text).press.id).toBe(open.id.slice('codex:s2/'.length))
   expect(moved[0]).toEndWith('.json')
   const again = rows(tabBlocks(screenWith(look), uiOn('others'))).find(r => r.id === open.id)!
   expect(again.feedback?.text).toBe('Sending…')
   expect(look.press(pressed.does as Extract<typeof pressed.does, { is: 'others' }>, c)).toBe(false)
 })
 
+test('a press whose file could not be written reads not sent, with why, and its button sends again', async () => {
+  const { look, written, writeErrors } = await lookWith({ [`${FOLDER}/codex-s2.json`]: envelopeText('s2', 42) }, [42])
+  const open = rows(tabBlocks(screenWith(look), uiOn('others'))).find(r => r.isSelected)!
+  const pressed = open.buttons.find(b => b.does.is === 'others')!.does as Extract<Does, { is: 'others' }>
+  writeErrors.push('No space left on device')
+  const first = cx()
+  expect(look.press(pressed, first.c)).toBe(true)
+  await Promise.all(first.tasks)
+  expect(written).toEqual([])
+  const failed = rows(tabBlocks(screenWith(look), uiOn('others'))).find(r => r.id === open.id)!
+  expect(failed.feedback?.text).toBe('Not sent: No space left on device')
+
+  const second = cx()
+  expect(look.press(pressed, second.c)).toBe(true)
+  await Promise.all(second.tasks)
+  expect(written).toHaveLength(1)
+  const again = rows(tabBlocks(screenWith(look), uiOn('others'))).find(r => r.id === open.id)!
+  expect(again.feedback?.text).toBe('Sending…')
+})
+
 test('ended sessions sit in a fold that starts folded and offer Dismiss and Open session, which copies the command', async () => {
   const { look } = await lookWith(
     {
-      [`${FOLDER}/s3.json`]: envelopeText('s3', undefined, {
+      [`${FOLDER}/codex-s3.json`]: envelopeText('s3', undefined, {
         reopen: { kind: 'command', argv: ['codex', 'resume', 's3'] },
       }),
     },
@@ -141,15 +170,15 @@ test('ended sessions sit in a fold that starts folded and offer Dismiss and Open
 test("Open session focuses the session's terminal when this app has it", async () => {
   const { look, focused } = await lookWith(
     {
-      [`${FOLDER}/s3.json`]: envelopeText('s3', undefined, {
+      [`${FOLDER}/codex-s3.json`]: envelopeText('s3', undefined, {
         reopen: { kind: 'command', argv: ['codex', 'resume', 's3'] },
       }),
     },
     [],
     ['t-s3'],
   )
-  look.screen('s1', NOW)
-  const id = look.screen('s1', NOW)!.tab.ended!.groups[0]!.rows[0]!.id
+  look.screen({ host: 'codex', sessionId: 's1' }, NOW)
+  const id = look.screen({ host: 'codex', sessionId: 's1' }, NOW)!.tab.ended!.groups[0]!.rows[0]!.id
   const { c, copied } = cx()
   look.press({ is: 'open-session', rowId: id }, c)
   expect(focused).toEqual(['t-s3'])
@@ -157,7 +186,7 @@ test("Open session focuses the session's terminal when this app has it", async (
 })
 
 test('with no other session the tab draws its empty state', async () => {
-  const { look } = await lookWith({ [`${FOLDER}/s1.json`]: envelopeText('s1', 41) }, [41])
+  const { look } = await lookWith({ [`${FOLDER}/codex-s1.json`]: envelopeText('s1', 41) }, [41])
   const blocks = tabBlocks(screenWith(look), uiOn('others'))
   expect(blocks).toMatchObject([{ kind: 'empty', empty: { title: 'Nothing waits in other sessions' } }])
 })

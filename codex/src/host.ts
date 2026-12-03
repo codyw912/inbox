@@ -9,7 +9,7 @@ import { viewOf } from './core'
 import { CODEX } from './texts'
 import type { Run } from '../../hooks/gh'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
-import { sharedHome } from '../../hooks/all-sessions'
+import { sharedHome, sharedHomeOf } from '../../hooks/all-sessions'
 import { herdrReporter, herdrReportKey, herdrTarget, herdrTokens } from '../../hooks/herdr'
 import type { EnvelopeSource } from '../../hooks/herdr'
 import { publishedSession } from '../../hooks/herdr-app'
@@ -179,7 +179,7 @@ function sharedOnWrite(env: NodeJS.ProcessEnv, dir: string, now: () => number, l
         ...(codexPid !== undefined && isProcessRunning(codexPid) && { pid: codexPid }),
         reopen: { kind: 'command', argv: ['codex', 'resume', id] },
       }
-      await publishedSession(sharedFiles(home), home, source, s, log)
+      await publishedSession(sharedFiles(home), sharedHomeOf(home, 'codex'), source, s, log)
     }).catch(() => undefined)
   }
 }

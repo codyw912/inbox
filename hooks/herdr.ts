@@ -4,7 +4,7 @@ import { MAYBE_STALE_TEXT } from './banners'
 import { hasRunningDelegate, onceEvery } from './children'
 import { delegatesInHc } from './hc-terminals'
 import type { ClientId } from './clients'
-import { emptySession, sessionFile } from './session-files'
+import { emptySession } from './session-files'
 import { UNSTARTABLE_CODE } from './gh'
 import type { Run } from './gh'
 import type { SessionView } from './session-view'
@@ -450,21 +450,4 @@ export function herdrEnvelope(source: EnvelopeSource, session: Session, isTrimme
     ...(lastHerdrPress && { lastPress: lastHerdrPress }),
     session: shared as Session,
   }
-}
-
-/** The folder hosts publish their sessions to for the Herdr look, under the app's settings folder. */
-export function publishedSessionsFolder(appHome: string): string {
-  return `${appHome}/inbox/sessions`
-}
-
-/** Where a host publishes a session for the Herdr look. Throws for an unsafe id. */
-export function publishedSessionPath(appHome: string, sessionId: string): string {
-  return `${publishedSessionsFolder(appHome)}/${sessionFile(sessionId)}`
-}
-
-/** The folder the Herdr look writes a session's presses to. Throws for an unsafe id. */
-export function pressFolder(appHome: string, sessionId: string): string {
-  sessionFile(sessionId)
-
-  return `${appHome}/inbox/presses/${sessionId}`
 }

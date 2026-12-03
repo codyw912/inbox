@@ -19,7 +19,7 @@ import {
   window as herdrWindow,
   writeTextFile,
 } from 'herdr'
-import { publishedSessionPath, publishedSessionsFolder } from '../../hooks/herdr'
+import type { SessionRef } from '../../hooks/all-sessions'
 import { ROW_COPY } from '../../hooks/rows'
 import { sessionView } from '../../hooks/session-view'
 import type { SessionView } from '../../hooks/session-view'
@@ -74,6 +74,7 @@ import { OthersLook } from './others-look'
 import { sendThrough } from './send'
 import { screenOf } from './screen'
 import { AGE_TICK_MS, LOOK_TICK_MS, REREAD_MS, StatusLook, isPaneShown, statusDrawn, writeLook } from './status-look'
+import { publishedSessionPath, publishedSessionsFolder } from '../../hooks/publish-home'
 
 type SessionPresses = { drafts: Record<string, Draft>; confirmed: SentText[]; queue: PressQueue }
 type Press = Extract<Does, { is: 'press' }>
@@ -348,6 +349,12 @@ export default class Inbox extends View {
     cx.notify()
   }
 
+  /** The session the look follows, as its host published it here, which the Others tab leaves out. */
+  private shownSession(): SessionRef | null {
+    const e = this.read?.is === 'read' ? this.read.envelope : null
+    return e && e.sessionId === this.sessionId ? { host: e.host, sessionId: e.sessionId } : null
+  }
+
   render(cx: Context): Element {
     this.track(cx)
     const t = theme() as Theme
@@ -359,7 +366,7 @@ export default class Inbox extends View {
         now,
         holds: this.holds(now),
         queue: this.queue,
-        others: this.others.screen(this.sessionId, now),
+        others: this.others.screen(this.shownSession(), now),
       })
     let screen = screenFor(this.ui)
     const inbox = screen.is === 'inbox' ? screen : null

@@ -1,6 +1,6 @@
 import type { Session } from '../types'
 import type { ClientId } from './clients'
-import { herdrEnvelope, pressFolder, publishedSessionPath } from './herdr'
+import { herdrEnvelope } from './herdr'
 import type { EnvelopeSource } from './herdr'
 import { fileTime, isLookFile, isPressFile, pressFile } from './herdr-press-file'
 import { withCollapse } from './collapse'
@@ -10,6 +10,8 @@ import type { PressHost, PressOutcome } from './host-press'
 import { lookReportedOn } from './session-status'
 import { rowsInPlace } from './session-presses'
 import { clipLabel } from './text'
+import { pressFolder, publishedSessionPath } from './publish-home'
+import type { PublishHome } from './publish-home'
 
 /**
  * The file calls a host publishes with. `move` replaces `to` in one step, so the Herdr look never reads half a file.
@@ -50,7 +52,7 @@ type Owner = { host: ClientId } & ({ terminal: string } | { pid: number })
 /** Whether the session's published file names `owner`. False when it is missing or not JSON. */
 export async function isPublishedHere(
   read: (path: string) => Promise<string>,
-  appHome: string,
+  appHome: PublishHome,
   sessionId: string,
   owner: Owner,
 ): Promise<boolean> {
@@ -113,7 +115,7 @@ export function publishedText(source: EnvelopeSource, session: Session, log: (te
  */
 export async function publishSession(
   files: PublishFiles,
-  appHome: string,
+  appHome: PublishHome,
   source: EnvelopeSource,
   session: Session,
   log: (text: string) => void,
@@ -135,7 +137,7 @@ export async function publishSession(
  */
 export function publishedSession(
   files: PublishFiles,
-  appHome: string | null,
+  appHome: PublishHome | null,
   source: EnvelopeSource,
   session: Session,
   log: (text: string) => void,
@@ -190,7 +192,7 @@ export function pressDrainer(
   owns: (sessionId: string) => Promise<boolean>,
   apply: ApplyPress,
   log: (text: string) => void,
-): (appHome: string, sessionId: string) => Promise<void> {
+): (appHome: PublishHome, sessionId: string) => Promise<void> {
   const takenMark = `.${Math.random().toString(36).slice(2)}.taken`
   const draining = new Map<string, { again: boolean; done: Promise<void> }>()
 

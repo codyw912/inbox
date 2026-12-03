@@ -1,6 +1,5 @@
 import './gpui-stand-in'
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { pressFolder } from '../../hooks/herdr'
 import { pressFile } from '../../hooks/herdr-press-file'
 import { HEIGHT_SETTLE_MS } from '../../hooks/springs'
 import { LOOK_MIN_MS } from '../../hooks/status-children'
@@ -8,6 +7,7 @@ import { statusListRows } from '../../hooks/status-folds'
 import { seenSubjectIds } from '../../hooks/status-page'
 import type { StatusDrawn } from '../src/status-look'
 import { allOf, openPanel, writtenFiles } from './gpui-stand-in'
+import { pressFolder } from '../../hooks/publish-home'
 
 const { isPaneShown, statusPlaced, surelyShown, StatusLook, writeLook } = await import('../src/status-look')
 const { tabBlocks } = await import('../src/draw')

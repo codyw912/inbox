@@ -1,11 +1,21 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './test-with-timeout'
-import { ENDED_KEPT_MS, isRunning, sendPress, sharedHome, sharedSessions, sweepShared } from '../hooks/all-sessions'
+import {
+  ENDED_KEPT_MS,
+  isRunning,
+  sendPress,
+  sharedHome,
+  sharedHomeOf,
+  sharedSessions,
+  sweepShared,
+} from '../hooks/all-sessions'
 import type { SharedSweepFiles } from '../hooks/all-sessions'
 import { openCount, otherSessions, placeLabel, sessionLabel } from '../hooks/all-sessions-view'
 import { herdrEnvelope } from '../hooks/herdr'
 import type { EnvelopeSource } from '../hooks/herdr'
-import { isPublishedHere } from '../hooks/herdr-app'
+import { isPublishedHere, pressDrainer, publishSession } from '../hooks/herdr-app'
+import type { HerdrFile } from '../hooks/herdr-press-file'
+import { othersTab } from '../hooks/others-tab'
 import type { SweepFiles } from '../hooks/herdr-sweep'
 import { emptySession } from '../hooks/session-files'
 import { NO_HOLDS } from '../hooks/timing'
@@ -69,7 +79,7 @@ function session(items: Item[], place: Session['place'] = null, title: string | 
 
 function publish(files: Map<string, string>, id: string, s: Session, extra: Partial<EnvelopeSource> = {}): void {
   const source: EnvelopeSource = { host: 'omp', agent: 'omp', sessionId: id, terminal: '', writtenAt: 1000, ...extra }
-  files.set(`${HOME}/inbox/sessions/${id}.json`, JSON.stringify(herdrEnvelope(source, s)))
+  files.set(`${HOME}/inbox/sessions/${source.host}-${id}.json`, JSON.stringify(herdrEnvelope(source, s)))
 }
 
 const alive = (pids: number[]) => (pid: number) => pids.includes(pid)
@@ -87,10 +97,11 @@ describe('the owner check', () => {
   test('is true only when the file names this host and this process', async () => {
     const { files, calls } = memoryFiles()
     publish(files, 's1', session([]), { pid: 42 })
-    expect(await isPublishedHere(calls.read, HOME, 's1', { host: 'omp', pid: 42 })).toBe(true)
-    expect(await isPublishedHere(calls.read, HOME, 's1', { host: 'omp', pid: 43 })).toBe(false)
-    expect(await isPublishedHere(calls.read, HOME, 's1', { host: 'codex', pid: 42 })).toBe(false)
-    expect(await isPublishedHere(calls.read, HOME, 'gone', { host: 'omp', pid: 42 })).toBe(false)
+    const [omp, codex] = [sharedHomeOf(HOME, 'omp'), sharedHomeOf(HOME, 'codex')]
+    expect(await isPublishedHere(calls.read, omp, 's1', { host: 'omp', pid: 42 })).toBe(true)
+    expect(await isPublishedHere(calls.read, omp, 's1', { host: 'omp', pid: 43 })).toBe(false)
+    expect(await isPublishedHere(calls.read, codex, 's1', { host: 'codex', pid: 42 })).toBe(false)
+    expect(await isPublishedHere(calls.read, omp, 'gone', { host: 'omp', pid: 42 })).toBe(false)
   })
 })
 
@@ -112,7 +123,7 @@ describe('running and ended sessions', () => {
   test('a file from an older host, without pid or reopen, reads as an ended session', async () => {
     const { files, calls } = memoryFiles()
     const old = { format: 1, host: 'omp', agent: 'omp', sessionId: 'old', terminal: 't', writtenAt: 5, session: {} }
-    files.set(`${HOME}/inbox/sessions/old.json`, JSON.stringify(old))
+    files.set(`${HOME}/inbox/sessions/omp-old.json`, JSON.stringify(old))
     const [read] = await sharedSessions(calls, HOME)
     expect(read?.pid).toBeUndefined()
     expect(read?.session.ledger.items).toEqual([])
@@ -129,19 +140,32 @@ describe('sweepShared', () => {
     publish(files, 'old', session([]), { writtenAt: now - ENDED_KEPT_MS - 1 })
     publish(files, 'recent', session([]), { writtenAt: now - DAY })
     publish(files, 'running', session([]), { writtenAt: now - 30 * DAY, pid: 7 })
-    files.set(`${HOME}/inbox/presses/old/p.json`, pressAt('p', now - 30 * DAY))
-    expect(await sweepShared(calls, HOME, alive([7]), now)).toEqual(['old'])
+    files.set(`${HOME}/inbox/presses/omp-old/p.json`, pressAt('p', now - 30 * DAY))
+    expect(await sweepShared(calls, HOME, alive([7]), now)).toEqual(['omp-old'])
     expect([...files.keys()].sort()).toEqual([
-      `${HOME}/inbox/sessions/recent.json`,
-      `${HOME}/inbox/sessions/running.json`,
+      `${HOME}/inbox/sessions/omp-recent.json`,
+      `${HOME}/inbox/sessions/omp-running.json`,
     ])
+  })
+
+  test('removes an ended session named by its id alone, as before names held the host, which no look lists', async () => {
+    const { files, calls } = memoryFiles()
+    const now = 100 * DAY
+    const envelope = (id: string, writtenAt: number) =>
+      herdrEnvelope({ host: 'codex', agent: 'Codex', sessionId: id, terminal: '', writtenAt }, session([]))
+    files.set(`${HOME}/inbox/sessions/old.json`, JSON.stringify(envelope('old', now - ENDED_KEPT_MS - 1)))
+    files.set(`${HOME}/inbox/sessions/recent.json`, JSON.stringify(envelope('recent', now - DAY)))
+    files.set(`${HOME}/inbox/presses/old/p.json`, pressAt('p', now - 30 * DAY))
+    expect(await sharedSessions(calls, HOME)).toEqual([])
+    expect(await sweepShared(calls, HOME, alive([]), now)).toEqual(['old'])
+    expect([...files.keys()]).toEqual([`${HOME}/inbox/sessions/recent.json`])
   })
 
   test('keeps a session a host takes up again while the sweep runs, with the press made for it since', async () => {
     const { files, calls } = memoryFiles()
     const now = 100 * DAY
-    const path = `${HOME}/inbox/sessions/old.json`
-    const fresh = `${HOME}/inbox/presses/old/fresh.json`
+    const path = `${HOME}/inbox/sessions/omp-old.json`
+    const fresh = `${HOME}/inbox/presses/omp-old/fresh.json`
     publish(files, 'old', session([]), { writtenAt: now - ENDED_KEPT_MS - 1 })
     let reads = 0
     const racing = {
@@ -169,9 +193,66 @@ describe('sendPress', () => {
       press: { action: 'done' as const, id: 'i1' },
       holds: NO_HOLDS,
     }
-    await sendPress(calls, HOME, 's2', press)
-    expect([...files.keys()]).toEqual([`${HOME}/inbox/presses/s2/p1.json`])
-    expect(JSON.parse(files.get(`${HOME}/inbox/presses/s2/p1.json`)!)).toEqual(press)
+    await sendPress(calls, HOME, { host: 'codex', sessionId: 's2' }, press)
+    expect([...files.keys()]).toEqual([`${HOME}/inbox/presses/codex-s2/p1.json`])
+    expect(JSON.parse(files.get(`${HOME}/inbox/presses/codex-s2/p1.json`)!)).toEqual(press)
+  })
+})
+
+describe('two hosts with one session id', () => {
+  test('an omp session and a Codex session with the same id each publish, show, and apply only their own press', async () => {
+    const { files, calls } = memoryFiles()
+    const hosts = [
+      { host: 'omp' as const, agent: 'omp', pid: 1, item: 'q-omp' },
+      { host: 'codex' as const, agent: 'Codex', pid: 2, item: 'q-codex' },
+    ]
+    for (const h of hosts) {
+      const source = { host: h.host, agent: h.agent, sessionId: 's1', terminal: '', writtenAt: 1000, pid: h.pid }
+      await publishSession(calls, sharedHomeOf(HOME, h.host), source, session([question(h.item, '?')]), () => {})
+    }
+    const read = await sharedSessions(calls, HOME)
+    expect(read.map(e => `${e.host} ${e.sessionId}`).sort()).toEqual(['codex s1', 'omp s1'])
+    const fromOmp = othersTab({
+      envelopes: read,
+      thisSession: { host: 'omp', sessionId: 's1' },
+      isAlive: alive([1, 2]),
+      now: 2000,
+      settleWindowMs: 1000,
+      presses: [],
+    })
+    expect(fromOmp.running.flatMap(g => g.rows.map(r => r.id))).toEqual(['codex:s1/q-codex'])
+
+    for (const h of hosts) {
+      const press = { action: 'answer' as const, id: h.item, option: 'Yes' }
+      await sendPress(
+        calls,
+        HOME,
+        { host: h.host, sessionId: 's1' },
+        {
+          format: 1,
+          id: `p-${h.host}`,
+          pressedAt: 5,
+          press,
+          holds: NO_HOLDS,
+        },
+      )
+    }
+    for (const h of hosts) {
+      const applied: HerdrFile[] = []
+      const home = sharedHomeOf(HOME, h.host)
+      const drain = pressDrainer(
+        calls,
+        id => isPublishedHere(calls.read, home, id, { host: h.host, pid: h.pid }),
+        async (_id, file) => {
+          applied.push(file)
+          return true
+        },
+        () => {},
+      )
+      await drain(home, 's1')
+      expect(applied.map(f => f.id)).toEqual([`p-${h.host}`])
+    }
+    expect([...files.keys()].filter(p => p.includes('/presses/'))).toEqual([])
   })
 })
 
@@ -189,8 +270,9 @@ describe('otherSessions', () => {
     })
     publish(files, 'ended', session([question('q3', 'Ended?')]), { writtenAt: 4000 })
     publish(files, 'empty', session([]), { pid: 4, writtenAt: 5000 })
-    const groups = otherSessions(await sharedSessions(calls, HOME), 'this', alive([1, 2, 3, 4]), 10_000, 1000)
-    expect(groups.map(g => [g.id, g.label, g.questions.map(q => q.ask)])).toEqual([
+    const thisSession = { host: 'omp' as const, sessionId: 'this' }
+    const groups = otherSessions(await sharedSessions(calls, HOME), thisSession, alive([1, 2, 3, 4]), 10_000, 1000)
+    expect(groups.map(g => [g.sessionId, g.label, g.questions.map(q => q.ask)])).toEqual([
       ['newer', 'web · main', ['Newer?']],
       ['older', 'api', ['Older?']],
     ])

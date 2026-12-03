@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import type { Run } from '../../hooks/gh'
 import { privateFolder } from './host'
 import { statePath } from './state'
-import { sharedHome } from '../../hooks/all-sessions'
+import { sharedFileSession, sharedHome, sharedHomeOf } from '../../hooks/all-sessions'
 import { herdrAppHome, herdrTarget } from '../../hooks/herdr'
 import { answerHerdrAsk, herdrAskInApp } from '../../hooks/herdr-ask'
 import type { ModFiles } from '../../hooks/herdr-install'
@@ -16,6 +16,7 @@ import type { HerdrFile } from '../../hooks/herdr-press-file'
 import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
 import type { PressFiles } from '../../hooks/herdr-app'
 import { isSessionFile } from '../../hooks/session-files'
+import type { PublishHome } from '../../hooks/publish-home'
 
 export const pressFiles: PressFiles = {
   list: folder => readdir(folder),
@@ -104,6 +105,7 @@ export function followCodexPresses(
 
   return followPressesIn(
     appHome,
+    name => (isSessionFile(`${name}.json`) ? name : null),
     id => isPublishedHere(path => readFile(path, 'utf8'), appHome, id, { host: 'codex', terminal }),
     root => mkdir(root, { recursive: true }),
     apply,
@@ -127,7 +129,11 @@ export function followSharedCodexPresses(
   if (!home) return null
 
   return followPressesIn(
-    home,
+    sharedHomeOf(home, 'codex'),
+    name => {
+      const ref = sharedFileSession(`${name}.json`)
+      return ref?.host === 'codex' ? ref.sessionId : null
+    },
     id => hasState(dir, id),
     root => privateFolder(home, root),
     apply,
@@ -143,18 +149,20 @@ export const hasState = (dir: string, id: string): Promise<boolean> =>
   )
 
 /**
- * Applies with `apply` the presses under `home` for the sessions `owns` says are this process's. The presses folder
+ * Applies with `apply` the presses under `home` for the sessions `owns` says are this process's, of the press folders
+ * `idOf` names a session for. The presses folder
  * is made with `makeRoot`, then read at once, again once its watcher starts, on each change, and every `PRESS_POLL_MS`
  * in case the watcher missed a press. Returns how to stop.
  */
 function followPressesIn(
-  home: string,
+  home: PublishHome,
+  idOf: (folder: string) => string | null,
   owns: (sessionId: string) => Promise<boolean>,
   makeRoot: (root: string) => Promise<unknown>,
   apply: ApplyFile,
   log: (text: string) => void,
 ): () => void {
-  const root = join(home, 'inbox', 'presses')
+  const root = join(typeof home === 'string' ? home : home.shared, 'inbox', 'presses')
 
   const drain = pressDrainer(
     pressFiles,
@@ -167,7 +175,7 @@ function followPressesIn(
   )
   const drainAll = async () => {
     const folders = await readdir(root, { withFileTypes: true }).catch(() => [])
-    const ids = folders.filter(entry => entry.isDirectory() && isSessionFile(`${entry.name}.json`)).map(e => e.name)
+    const ids = folders.flatMap(entry => (entry.isDirectory() && idOf(entry.name)) || [])
     const drains = await Promise.allSettled(ids.map(id => drain(home, id)))
     for (const d of drains) if (d.status === 'rejected') log(`Herdr presses not read: ${message(d.reason)}`)
   }

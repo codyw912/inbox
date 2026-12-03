@@ -15,7 +15,7 @@ const A_PID = 101
 const B_PID = 202
 const home = () => join(w.dir, 'state')
 const shared = (pid: number) => ({ home: home(), pid, isAlive: (p: number) => p === A_PID || p === B_PID })
-const sessionPath = (id: string) => join(home(), 'inbox/sessions', `${id}.json`)
+const sessionPath = (id: string) => join(home(), 'inbox/sessions', `omp-${id}.json`)
 const published = (id: string) => JSON.parse(readFileSync(sessionPath(id), 'utf8'))
 
 const files = {
@@ -62,8 +62,13 @@ test('a press another session writes to the shared inbox is applied by the omp t
   const [item] = state().ledger.items
   const press = { action: 'answer' as const, id: item.id as string, option: 'Node' }
 
-  await sendPress(files, home(), 's1', { format: 1, id: 'p1', pressedAt: w.clock, press, holds: NO_HOLDS })
-  const folder = join(home(), 'inbox/presses/s1')
+  await sendPress(
+    files,
+    home(),
+    { host: 'omp', sessionId: 's1' },
+    { format: 1, id: 'p1', pressedAt: w.clock, press, holds: NO_HOLDS },
+  )
+  const folder = join(home(), 'inbox/presses/omp-s1')
   await until(() => readdirSync(folder).length === 0)
   await settle()
   w.clock += 5000

@@ -1,14 +1,12 @@
 import type { Item } from '../types'
-import { isRunning } from './all-sessions'
-import type { ClientId } from './clients'
+import { isRunning, isSameSession } from './all-sessions'
+import type { SessionRef } from './all-sessions'
 import type { HerdrEnvelope } from './herdr'
 import type { RowView } from './rows'
 import { sessionView } from './session-view'
 
 /** Another running session's open items, as the shared inbox shows them. */
-export type SessionGroup = {
-  id: string
-  host: ClientId
+export type SessionGroup = SessionRef & {
   /** Where it runs and what it is for, as "inbox · tern-inbox · Inbox plugin". */
   label: string
   /** Where it runs, as "inbox · tern-inbox", which says where an answer went. */
@@ -55,19 +53,19 @@ export function placeLabel(e: HerdrEnvelope): string {
 }
 
 /**
- * The open questions, tasks and findings of every session in `envelopes` but `thisId` that a process runs, newest
+ * The open questions, tasks and findings of every session in `envelopes` but `thisSession` that a process runs, newest
  * write first, each with its label. A session with nothing open, or whose host ended it, is left out: no agent is
  * there to hear an answer to an ended one.
  */
 export function otherSessions(
   envelopes: readonly HerdrEnvelope[],
-  thisId: string | null,
+  thisSession: SessionRef | null,
   isAlive: (pid: number) => boolean,
   now: number,
   settleWindowMs: number,
 ): SessionGroup[] {
   return envelopes
-    .filter(e => e.sessionId !== thisId && isRunning(e, isAlive))
+    .filter(e => !isSameSession(e, thisSession) && isRunning(e, isAlive))
     .toSorted((a, b) => b.writtenAt - a.writtenAt)
     .flatMap(e => {
       const { needsYou, findings } = sessionView(e.session, now, settleWindowMs)
@@ -75,7 +73,7 @@ export function otherSessions(
       const rows = [...needsYou.tasks, ...findings.rows].filter(r => r.state.is !== 'settled')
       if (questions.length === 0 && rows.length === 0) return []
 
-      return [{ id: e.sessionId, host: e.host, label: sessionLabel(e), place: placeLabel(e), questions, rows }]
+      return [{ host: e.host, sessionId: e.sessionId, label: sessionLabel(e), place: placeLabel(e), questions, rows }]
     })
 }
 

@@ -3,21 +3,20 @@ import { watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 
-import { sendPress, sharedSessions } from '../../hooks/all-sessions'
-import { publishedSessionsFolder } from '../../hooks/herdr'
+import { envelopeIn, isSameSession, isSharedFile, sendPress, sharedSessions } from '../../hooks/all-sessions'
 import type { HerdrEnvelope } from '../../hooks/herdr'
 import { openSessionElsewhere } from '../../hooks/others-open'
-import { openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
+import { failOthers, openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
 import type { OthersPress } from '../../hooks/others-presses'
 import { othersTab } from '../../hooks/others-tab'
 import type { OthersRow, OthersTab } from '../../hooks/others-tab'
 import type { RowPress } from '../../hooks/presses'
-import { isSessionFile } from '../../hooks/session-files'
 import { SETTLED_MS } from '../../hooks/timing'
 import type { LocalResult } from '../../types'
 import { privateFolder, sharedFiles } from './host'
 import { SETTLE_WINDOW_MS } from './settle'
 import { isProcessRunning } from './state'
+import { publishedSessionsFolder } from '../../hooks/publish-home'
 
 /** How often the other sessions are read again, in case the folder's watcher missed a change. */
 const OTHERS_POLL_MS = 10_000
@@ -69,7 +68,7 @@ export function followOthers(home: string, now: () => number, log: (text: string
   let isAgain = false
 
   async function readOnce() {
-    const names = (await readdir(folder).catch(() => [])).filter(isSessionFile)
+    const names = (await readdir(folder).catch(() => [])).filter(isSharedFile)
     const times = await Promise.all(
       names.map(n =>
         stat(`${folder}/${n}`).then(
@@ -82,7 +81,7 @@ export function followOthers(home: string, now: () => number, log: (text: string
     const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i])
     const read = await sharedSessions({ list: async () => changed, read: path => readFile(path, 'utf8') }, home)
     for (const name of changed) {
-      const envelope = read.find(e => `${e.sessionId}.json` === name) ?? null
+      const envelope = envelopeIn(read, name)
       known.set(name, { changedAt: times[names.indexOf(name)]!, envelope })
     }
   }
@@ -126,7 +125,7 @@ export function followOthers(home: string, now: () => number, log: (text: string
     for (const [id, r] of opened) if (at - r.at > SETTLED_MS) opened.delete(id)
     const drawn = othersTab({
       envelopes: all,
-      thisId,
+      thisSession: { host: 'codex', sessionId: thisId },
       isAlive: isProcessRunning,
       now: at,
       settleWindowMs: SETTLE_WINDOW_MS,
@@ -135,7 +134,7 @@ export function followOthers(home: string, now: () => number, log: (text: string
     })
     // Codex cannot switch omp to a session, so an omp session's Open session copies the command that resumes it.
     const here = (r: OthersRow): OthersRow => {
-      const e = r.openSession && all.find(x => x.sessionId === r.sessionId)
+      const e = r.openSession && all.find(x => isSameSession(x, r))
       return e ? { ...r, openSession: openSessionElsewhere(e) } : r
     }
     const groups = (gs: OthersTab['running']) => gs.map(g => ({ ...g, rows: g.rows.map(here) }))
@@ -164,10 +163,10 @@ export function followOthers(home: string, now: () => number, log: (text: string
     if (!made) return null
     pending = made.pending
     try {
-      await sendPress(files, home, row.sessionId, made.file)
+      await sendPress(files, home, row, made.file)
       return null
     } catch (err) {
-      pending = pending.filter(p => p.pressId !== pressId)
+      pending = failOthers(pending, pressId, message(err), now())
       return `Not sent: ${message(err)}`
     }
   }

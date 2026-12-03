@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Run } from '../../hooks/gh'
-import { pressFolder } from '../../hooks/herdr'
 import type { HerdrTarget } from '../../hooks/herdr'
+import { sharedHomeOf } from '../../hooks/all-sessions'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
 import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
 import type { PressFiles, PublishFiles } from '../../hooks/herdr-app'
@@ -16,6 +16,8 @@ import type { SweepFiles } from '../../hooks/herdr-sweep'
 import { sessionIdOf } from './host-context'
 import type { OmpContext } from './host-context'
 import type { SharedInbox } from './host-shared'
+import { pressFolder } from '../../hooks/publish-home'
+import type { PublishHome } from '../../hooks/publish-home'
 
 /** The most `herdr.log` holds before the next line starts it over. */
 const HERDR_LOG_BYTES = 64 * 1024
@@ -134,7 +136,7 @@ export type OmpPresses = {
  * press folder there.
  */
 type PressPlace = {
-  home: string
+  home: PublishHome
   owner: Parameters<typeof isPublishedHere>[3]
   makeFolder: (folder: string) => Promise<unknown>
 }
@@ -160,7 +162,7 @@ export function ompPresses(
     })
   if (shared)
     places.push({
-      home: shared.home,
+      home: sharedHomeOf(shared.home, 'omp'),
       owner: { host: 'omp', pid: shared.pid },
       makeFolder: folder => privateFolder(shared.home, folder),
     })

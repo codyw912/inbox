@@ -32,8 +32,8 @@ const A_PID = 101
 const B_PID = 202
 const home = () => join(w.dir, 'state')
 const shared = (pid: number) => ({ home: home(), pid, isAlive: (p: number) => p === A_PID || p === B_PID })
-const published = (id: string) => JSON.parse(readFileSync(join(home(), 'inbox/sessions', `${id}.json`), 'utf8'))
-const pressFolder = (id: string) => join(home(), 'inbox/presses', id)
+const published = (id: string) => JSON.parse(readFileSync(join(home(), 'inbox/sessions', `omp-${id}.json`), 'utf8'))
+const pressFolder = (id: string) => join(home(), 'inbox/presses', `omp-${id}`)
 
 type Answer = (questions: AskQuestion[]) => AskAnswer[] | undefined
 
@@ -155,19 +155,24 @@ test('only their owner can open the shared inbox’s folders or read its session
   try {
     mkdirSync(join(home(), 'inbox/sessions'), { recursive: true, mode: 0o755 })
     await twoHosts()
-    await sendPress(privateFiles(home()), home(), 's9', {
-      format: 1,
-      id: 'p1',
-      pressedAt: w.clock,
-      press: { action: 'done', id: 'x' },
-      holds: NO_HOLDS,
-    })
+    await sendPress(
+      privateFiles(home()),
+      home(),
+      { host: 'omp', sessionId: 's9' },
+      {
+        format: 1,
+        id: 'p1',
+        pressedAt: w.clock,
+        press: { action: 'done', id: 'x' },
+        holds: NO_HOLDS,
+      },
+    )
     const mode = (path: string) => statSync(join(home(), 'inbox', path)).mode & 0o777
 
-    expect(['', 'sessions', 'presses', 'presses/s1', 'presses/s2', 'presses/s9'].map(mode)).toEqual(
+    expect(['', 'sessions', 'presses', 'presses/omp-s1', 'presses/omp-s2', 'presses/omp-s9'].map(mode)).toEqual(
       Array(6).fill(0o700),
     )
-    expect([mode('sessions/s1.json'), mode('sessions/s2.json'), mode('presses/s9/p1.json')]).toEqual([
+    expect([mode('sessions/omp-s1.json'), mode('sessions/omp-s2.json'), mode('presses/omp-s9/p1.json')]).toEqual([
       0o600, 0o600, 0o600,
     ])
   } finally {

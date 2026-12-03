@@ -7,6 +7,7 @@ import { feedbackText } from '../hooks/feedback'
 import { herdrEnvelope } from '../hooks/herdr'
 import type { EnvelopeSource, HerdrEnvelope } from '../hooks/herdr'
 import {
+  failOthers,
   OTHERS_PRESS_WAIT_MS,
   openSessionEffect,
   openSessionResult,
@@ -56,11 +57,12 @@ function envelope(
   return lastPress ? { ...e, lastPress } : e
 }
 
+const THIS = { host: 'omp' as const, sessionId: 'this' }
 const LIVE = [1, 2, 3]
 const isAlive = (pid: number) => LIVE.includes(pid)
 
 const tabOf = (envelopes: HerdrEnvelope[], presses: OthersPress[] = [], now = NOW): OthersTab =>
-  othersTab({ envelopes, thisId: 'this', isAlive, now, settleWindowMs: SETTLE, presses })
+  othersTab({ envelopes, thisSession: THIS, isAlive, now, settleWindowMs: SETTLE, presses })
 
 const rowsOf = (tab: OthersTab): OthersRow[] => [
   ...tab.running.flatMap(g => g.rows),
@@ -123,12 +125,12 @@ describe('the Others tab', () => {
 describe('othersTab', () => {
   test('lists running sessions newest wait first, then ended ones in one fold, leaving out this one and empty ones', () => {
     const tab = tabOf(WORLD)
-    expect(tab.running.map(g => [g.id, g.label, g.isRunning])).toEqual([
+    expect(tab.running.map(g => [g.sessionId, g.label, g.isRunning])).toEqual([
       ['newer', 'newer · main', true],
       ['older', 'older · main', true],
     ])
     expect(tab.ended?.title).toBe('Ended sessions')
-    expect(tab.ended?.groups.map(g => [g.id, g.isRunning])).toEqual([
+    expect(tab.ended?.groups.map(g => [g.sessionId, g.isRunning])).toEqual([
       ['gone-cc', false],
       ['gone-omp', false],
     ])
@@ -138,7 +140,7 @@ describe('othersTab', () => {
   test('counts only running sessions, as the band does for other sessions', () => {
     const tab = tabOf(WORLD)
     expect(tab.count).toBe(2)
-    expect(tab.count).toBe(openCount(otherSessions(WORLD, 'this', isAlive, NOW, SETTLE)))
+    expect(tab.count).toBe(openCount(otherSessions(WORLD, THIS, isAlive, NOW, SETTLE)))
   })
 
   test('gives each row an id unique across sessions, while its buttons press the item by its own id', () => {
@@ -146,7 +148,7 @@ describe('othersTab', () => {
     expect(new Set(rows.map(r => r.id)).size).toBe(rows.length)
     expect(rows.every(r => r.row.id === r.id)).toBe(true)
     const newer = rows.find(r => r.sessionId === 'newer')!
-    expect([newer.id, newer.itemId]).toEqual(['newer/q1', 'q1'])
+    expect([newer.id, newer.itemId]).toEqual(['omp:newer/q1', 'q1'])
     expect(newer.row.actions.every(a => a.press.id === 'q1')).toBe(true)
   })
 
@@ -196,7 +198,7 @@ describe('presses to another session', () => {
   const rowIn = (tab: OthersTab, id: string) => rowsOf(tab).find(r => r.id === id)!
 
   function pressYes(world: HerdrEnvelope[], pending: OthersPress[] = [], at = NOW) {
-    const row = rowIn(tabOf(world, pending, at), 'newer/q1')
+    const row = rowIn(tabOf(world, pending, at), 'omp:newer/q1')
     const yes = row.row.actions.find(a => a.label === 'Yes')!
     return pressOthers(pending, row, yes, at, `p${at}`)
   }
@@ -205,7 +207,7 @@ describe('presses to another session', () => {
     const sent = pressYes(WORLD)!
     expect(sent.file.press).toEqual({ action: 'answer', id: 'q1', option: 'Yes' })
     expect(sent.file.pressedAt).toBe(NOW)
-    const row = rowIn(tabOf(WORLD, sent.pending), 'newer/q1').row
+    const row = rowIn(tabOf(WORLD, sent.pending), 'omp:newer/q1').row
     expect(feedbackText(row.feedback!, 'terminal')).toBe('Sending…')
     expect(row.actions.find(a => a.label === 'Yes')!.isOut).toBe(true)
     expect(pressYes(WORLD, sent.pending)).toBeNull()
@@ -213,7 +215,7 @@ describe('presses to another session', () => {
 
   test('says it may not have arrived after a minute with no word from that session', () => {
     const { pending } = pressYes(WORLD)!
-    const row = rowIn(tabOf(WORLD, pending, NOW + OTHERS_PRESS_WAIT_MS), 'newer/q1').row
+    const row = rowIn(tabOf(WORLD, pending, NOW + OTHERS_PRESS_WAIT_MS), 'omp:newer/q1').row
     expect(feedbackText(row.feedback!, 'terminal')).toBe('Not delivered yet: that session may be busy')
   })
 
@@ -225,7 +227,7 @@ describe('presses to another session', () => {
     const settled = settleOthers(pending, answered, NOW + 10)
     expect(settled[0]!.outcome).toEqual({ is: 'applied', at: NOW + 10 })
     const tab = tabOf(answered, settled, NOW + 10)
-    const kept = rowIn(tab, 'newer/q1')
+    const kept = rowIn(tab, 'omp:newer/q1')
     expect(feedbackText(kept.row.feedback!, 'terminal')).toBe('✓ Yes')
     expect(kept.row.actions).toEqual([])
     expect(tab.count).toBe(1)
@@ -243,8 +245,21 @@ describe('presses to another session', () => {
     expect(settleOthers(pending, [], NOW)).toEqual([])
   })
 
+  test('reads not sent, with why, when its file could not be written, and its button sends again', () => {
+    const first = pressYes(WORLD)!
+    const failed = failOthers(first.pending, first.file.id, 'No space left on device', NOW)
+    const row = rowIn(tabOf(WORLD, failed), 'omp:newer/q1').row
+    expect(feedbackText(row.feedback!, 'terminal')).toBe('Not sent: No space left on device')
+    expect(row.actions.find(a => a.label === 'Yes')!.isOut).toBe(false)
+    const again = pressYes(WORLD, failed, NOW + 1)!
+    expect(again.file.press).toEqual({ action: 'answer', id: 'q1', option: 'Yes' })
+    const resent = rowIn(tabOf(WORLD, again.pending, NOW + 1), 'omp:newer/q1').row
+    expect(feedbackText(resent.feedback!, 'terminal')).toBe('Sending…')
+    expect(resent.actions.find(a => a.label === 'Yes')!.isOut).toBe(true)
+  })
+
   test("reads a Talk press as its session's row does once applied", () => {
-    const row = rowIn(tabOf(WORLD), 'newer/q1')
+    const row = rowIn(tabOf(WORLD), 'omp:newer/q1')
     const explain = row.row.actions.find(a => a.press.action === 'explain')!
     const { pending } = pressOthers([], row, explain, NOW, 'p1')!
     const applied = settleOthers(pending, [envelope('newer', [], {}, { id: 'p1', outcome: 'applied' })], NOW)
@@ -254,14 +269,14 @@ describe('presses to another session', () => {
   })
 
   test('waits for an ended session to open again, without saying it failed', () => {
-    const row = rowIn(tabOf(WORLD), 'gone-omp/q1')
+    const row = rowIn(tabOf(WORLD), 'omp:gone-omp/q1')
     const { pending } = pressOthers([], row, row.row.actions[0]!, NOW, 'p1')!
     const later = tabOf(
       WORLD,
       settleOthers(pending, WORLD, NOW + 10 * OTHERS_PRESS_WAIT_MS),
       NOW + 10 * OTHERS_PRESS_WAIT_MS,
     )
-    expect(feedbackText(rowIn(later, 'gone-omp/q1').row.feedback!, 'terminal')).toBe(
+    expect(feedbackText(rowIn(later, 'omp:gone-omp/q1').row.feedback!, 'terminal')).toBe(
       'Dismissed once that session opens again',
     )
   })

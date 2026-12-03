@@ -1,19 +1,18 @@
 import type { LocalResult } from '../types'
 import { steppedIndex } from './action-plan'
-import { sendPress, sharedSessions } from './all-sessions'
-import { publishedSessionsFolder } from './herdr'
+import { envelopeIn, isSameSession, sendPress, sharedFileSession, sharedSessions } from './all-sessions'
 import type { HerdrEnvelope } from './herdr'
 import { placeOf, privateFiles } from './mod-shared'
 import type { SharedCalls } from './mod-shared'
 import { openSessionElsewhere } from './others-open'
-import { pressOthers, settleOthers } from './others-presses'
+import { failOthers, pressOthers, settleOthers } from './others-presses'
 import type { OthersPress } from './others-presses'
 import { othersTab } from './others-tab'
 import type { OthersRow, OthersTab } from './others-tab'
 import { actionId, pressText } from './press-labels'
 import type { RowPress } from './presses'
-import { isSessionFile } from './session-files'
 import { SETTLED_MS } from './timing'
+import { publishedSessionsFolder } from './publish-home'
 
 /**
  * The mod's Others tab: the other sessions in the shared inbox, read with the engine's `fs`, the presses made on their
@@ -73,9 +72,11 @@ async function readOnce(calls: SharedCalls, thisId: string): Promise<boolean> {
   const isTurnedOn = others.home === null
   others.home = at.home
   const folder = publishedSessionsFolder(at.home)
-  const files = (await calls.list(folder).catch(() => [])).filter(
-    f => f.kind === 'file' && isSessionFile(f.name) && f.name !== `${thisId}.json`,
-  )
+  const me = { host: 'claude-code', sessionId: thisId } as const
+  const files = (await calls.list(folder).catch(() => [])).filter(f => {
+    const ref = f.kind === 'file' && sharedFileSession(f.name)
+    return ref && !isSameSession(ref, me)
+  })
   const gone = [...others.known.keys()].filter(name => !files.some(f => f.name === name))
   for (const name of gone) others.known.delete(name)
   const changed = files.filter(f => others.known.get(f.name)?.changedAt !== f.mtimeMs)
@@ -83,7 +84,7 @@ async function readOnce(calls: SharedCalls, thisId: string): Promise<boolean> {
   for (const f of changed)
     others.known.set(f.name, {
       changedAt: f.mtimeMs,
-      envelope: read.find(e => `${e.sessionId}.json` === f.name) ?? null,
+      envelope: envelopeIn(read, f.name),
     })
   const all = envelopes()
   const live = await livePids(calls, [...new Set(all.flatMap(e => (e.pid === undefined ? [] : [e.pid])))])
@@ -129,7 +130,7 @@ export function othersNow(thisId: string, now: number, isDrawn = false): OthersT
   const presses = others.pending
   const tab = othersTab({
     envelopes: envelopes(),
-    thisId,
+    thisSession: { host: 'claude-code', sessionId: thisId },
     isAlive,
     now,
     settleWindowMs: SETTLED_MS,
@@ -159,7 +160,8 @@ export function othersRowOf(id: string): OthersRow | null {
 /**
  * Sends `p`, pressed on the Others row `row`, to the session that owns it, as a press file in its folder of the shared
  * inbox, written open to its owner only. Its row reads "Sending…" from the next draw. A second press of a button
- * whose press is still out sends nothing. A failed write goes to the log, and the row reads that it was not delivered.
+ * whose press is still out sends nothing. A failed write goes to the log, and the row reads that it was not sent, with
+ * why, and its button can be pressed again.
  */
 export async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: RowPress, now: number): Promise<void> {
   const home = others.home
@@ -172,15 +174,17 @@ export async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: Row
   const pressed = pressOthers(others.pending, row, action, pressedAt, pressId)
   if (!pressed) return
   others.pending = pressed.pending
-  await sendPress(privateFiles(calls, home), home, row.sessionId, pressed.file).catch(err =>
-    calls.log(`inbox: could not send a press to ${row.sessionId}: ${err instanceof Error ? err.message : err}`),
-  )
+  await sendPress(privateFiles(calls, home), home, row, pressed.file).catch((err: unknown) => {
+    const why = err instanceof Error ? err.message : String(err)
+    others.pending = failOthers(others.pending, pressId, why, now)
+    calls.log(`inbox: could not send a press to ${row.host} ${row.sessionId}: ${why}`)
+  })
 }
 
 /** The command Open session copies for the Others row `id`, run in its session's folder, or null when none opens it. */
 export function openSessionText(id: string): string | null {
   const row = othersRowOf(id)
-  const envelope = row && envelopes().find(e => e.sessionId === row.sessionId)
+  const envelope = row && envelopes().find(e => isSameSession(e, row))
   const effect = envelope ? openSessionElsewhere(envelope) : null
 
   return effect?.is === 'copy' ? effect.text : null

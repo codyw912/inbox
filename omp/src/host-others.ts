@@ -4,22 +4,28 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 
 import type { LocalResult } from '../../types'
-import { isRunning, sendPress, sharedSessions } from '../../hooks/all-sessions'
+import { envelopeIn, isRunning, isSharedFile, sendPress, sharedSessions } from '../../hooks/all-sessions'
 import { otherSessions } from '../../hooks/all-sessions-view'
 import { feedbackText } from '../../hooks/feedback'
-import { HERDR_FORMAT, publishedSessionsFolder } from '../../hooks/herdr'
+import { HERDR_FORMAT } from '../../hooks/herdr'
 import type { HerdrEnvelope } from '../../hooks/herdr'
 import { othersTab } from '../../hooks/others-tab'
 import type { OthersRow, OthersTab } from '../../hooks/others-tab'
-import { OTHERS_PRESS_WAIT_MS, openSessionResult, pressOthers, settleOthers } from '../../hooks/others-presses'
+import {
+  failOthers,
+  OTHERS_PRESS_WAIT_MS,
+  openSessionResult,
+  pressOthers,
+  settleOthers,
+} from '../../hooks/others-presses'
 import type { OthersPress } from '../../hooks/others-presses'
 import { actionId } from '../../hooks/press-labels'
 import type { RowPress } from '../../hooks/presses'
-import { isSessionFile } from '../../hooks/session-files'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import type { SharedReview } from './decision-session'
 import { privateFiles, privateFolder } from './host-presses'
 import type { SharedInbox } from './host-shared'
+import { publishedSessionsFolder } from '../../hooks/publish-home'
 
 /** How often the other sessions are read again, in case the folder's watcher missed a change. */
 const OTHERS_POLL_MS = 10_000
@@ -50,7 +56,7 @@ function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: He
   let isAgain = false
 
   async function readOnce() {
-    const names = (await readdir(folder).catch(() => [])).filter(isSessionFile)
+    const names = (await readdir(folder).catch(() => [])).filter(isSharedFile)
     const times = await Promise.all(
       names.map(n =>
         stat(`${folder}/${n}`).then(
@@ -63,7 +69,7 @@ function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: He
     const changed = names.filter((n, i) => times[i] !== null && known.get(n)?.changedAt !== times[i])
     const read = await sharedSessions({ list: async () => changed, read: path => readFile(path, 'utf8') }, home)
     for (const name of changed) {
-      const envelope = read.find(e => `${e.sessionId}.json` === name) ?? null
+      const envelope = envelopeIn(read, name)
       known.set(name, { changedAt: times[names.indexOf(name)]!, envelope })
     }
     if (!signal.aborted) show([...known.values()].flatMap(k => (k.envelope ? [k.envelope] : [])))
@@ -117,16 +123,16 @@ export function sharedReview({ shared, now, settleWindowMs }: OthersDeps): { sha
       follow: (id, show, signal) => {
         let shown = ''
         followEnvelopes(home, signal, envelopes => {
-          const others = otherSessions(envelopes, id, isAlive, now(), settleWindowMs)
+          const others = otherSessions(envelopes, { host: 'omp', sessionId: id }, isAlive, now(), settleWindowMs)
           const text = JSON.stringify(others)
           if (text === shown) return
           shown = text
           show(others)
         })
       },
-      send: (sessionId, press) => {
+      send: (session, press) => {
         const { id, pressedAt } = pressStamp(now())
-        return sendPress(files, home, sessionId, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS })
+        return sendPress(files, home, session, { format: HERDR_FORMAT, id, pressedAt, press, holds: NO_HOLDS })
       },
     },
   }
@@ -169,7 +175,8 @@ export function othersPanel(
     opened = Object.fromEntries(
       Object.entries(opened).filter(([, r]) => r.state === 'pending' || at - r.at <= SETTLED_MS),
     )
-    const others = othersTab({ envelopes, thisId, isAlive, now: at, settleWindowMs, presses: pending, opened })
+    const thisSession = { host: 'omp' as const, sessionId: thisId }
+    const others = othersTab({ envelopes, thisSession, isAlive, now: at, settleWindowMs, presses: pending, opened })
 
     // A press out to an ended session, or past its wait, reads the same until its session answers.
     const isMoving =
@@ -189,7 +196,7 @@ export function othersPanel(
       followEnvelopes(home, signal, read => {
         envelopes = read
         pending = settleOthers(pending, read, now())
-        const text = JSON.stringify(read.map(e => [e.sessionId, e.writtenAt, isRunning(e, isAlive)]))
+        const text = JSON.stringify(read.map(e => [e.host, e.sessionId, e.writtenAt, isRunning(e, isAlive)]))
         if (text === shown) return
         shown = text
         changed()
@@ -214,11 +221,12 @@ export function othersPanel(
       )
       if (!made) return Promise.resolve(null)
       pending = made.pending
-      return sendPress(files, home, row.sessionId, made.file).then(
+      return sendPress(files, home, row, made.file).then(
         () => null,
         (err: unknown) => {
-          pending = pending.filter(x => x.pressId !== id)
-          return err instanceof Error ? err.message : String(err)
+          const why = err instanceof Error ? err.message : String(err)
+          pending = failOthers(pending, id, why, now())
+          return why
         },
       )
     },

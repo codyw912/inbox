@@ -31,7 +31,7 @@ test('the shared inbox is owner-only: its folders are 0700 and a published file 
     await codexStore(dir, 's1', Date.now, onWrite).update(s => s)
 
     assert.deepEqual(
-      ['inbox', 'inbox/presses', 'inbox/sessions', 'inbox/sessions/s1.json'].map(path => mode(join(home, path))),
+      ['inbox', 'inbox/presses', 'inbox/sessions', 'inbox/sessions/codex-s1.json'].map(path => mode(join(home, path))),
       [0o700, 0o700, 0o700, 0o600],
     )
   } finally {
@@ -84,7 +84,7 @@ async function seeded(dir: string) {
 test('a chat the server serves is published to the shared inbox naming the server, and an answer another session writes there is applied, sent to Codex and reported', async () => {
   const [dir, home] = [tempDir(), tempDir()]
   const env = { XDG_STATE_HOME: home }
-  const file = join(home, 'inbox/sessions/s1.json')
+  const file = join(home, 'inbox/sessions/codex-s1.json')
   const envelope = () => JSON.parse(readFileSync(file, 'utf8'))
   await seeded(dir)
   const runner = fakeRunner(args =>
@@ -137,17 +137,22 @@ test('a chat the server serves is published to the shared inbox naming the serve
       ['i1'],
     )
 
-    await sendPress(pressFiles, home, 's1', {
-      format: 1,
-      id: 'p1',
-      pressedAt: at,
-      press: { action: 'answer', id: 'i1', option: 'Yes' },
-      holds: NO_HOLDS,
-    })
+    await sendPress(
+      pressFiles,
+      home,
+      { host: 'codex', sessionId: 's1' },
+      {
+        format: 1,
+        id: 'p1',
+        pressedAt: at,
+        press: { action: 'answer', id: 'i1', option: 'Yes' },
+        holds: NO_HOLDS,
+      },
+    )
     await until(() => envelope().lastPress?.id === 'p1')
     assert.deepEqual(envelope().lastPress, { id: 'p1', outcome: 'applied' })
     assert.deepEqual(envelope().session.ledger.items, [])
-    assert.equal(existsSync(join(home, 'inbox/presses/s1/p1.json')), false)
+    assert.equal(existsSync(join(home, 'inbox/presses/codex-s1/p1.json')), false)
     at += SETTLE_WINDOW_MS
     await view()
     assert.deepEqual(
@@ -177,7 +182,7 @@ test('the Codex process above a hook is found past a shell, and none when no par
 test('a chat that never used the inbox tools is published by its hooks and updates naming the Codex process, and their runs apply and send an answer pressed elsewhere', async () => {
   const [dir, home] = [tempDir(), tempDir()]
   const env = { XDG_STATE_HOME: home }
-  const file = join(home, 'inbox/sessions/s1.json')
+  const file = join(home, 'inbox/sessions/codex-s1.json')
   const envelope = () => JSON.parse(readFileSync(file, 'utf8'))
   let at = Date.now()
   const now = () => at
@@ -202,15 +207,23 @@ test('a chat that never used the inbox tools is published by its hooks and updat
     )
     assert.equal((await readState(dir, 's1')).ownerPid, undefined)
 
-    await sendPress(pressFiles, home, 's1', {
-      format: 1,
-      id: 'p1',
-      pressedAt: at,
-      press: { action: 'answer', id: 'i1', option: 'Yes' },
-      holds: NO_HOLDS,
-    })
+    // omp can run a session under the same id, and Codex must leave the press meant for it.
+    for (const host of ['omp', 'codex'] as const)
+      await sendPress(
+        pressFiles,
+        home,
+        { host, sessionId: 's1' },
+        {
+          format: 1,
+          id: 'p1',
+          pressedAt: at,
+          press: { action: 'answer', id: 'i1', option: 'Yes' },
+          holds: NO_HOLDS,
+        },
+      )
     await drainSharedOnce(env, dir, 's1', drainDeps)
-    assert.equal(existsSync(join(home, 'inbox/presses/s1/p1.json')), false)
+    assert.equal(existsSync(join(home, 'inbox/presses/codex-s1/p1.json')), false)
+    assert.equal(existsSync(join(home, 'inbox/presses/omp-s1/p1.json')), true)
     assert.deepEqual(envelope().session.ledger.items, [])
     assert.deepEqual(envelope().lastPress, { id: 'p1', outcome: 'applied' })
 
