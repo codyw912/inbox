@@ -22,8 +22,13 @@ const ANIMATION_MS = 200
 const collapsedAfter = (collapsed: string[], p: { id: string; isCollapsed: boolean }) =>
   p.isCollapsed ? [...collapsed.filter(id => id !== p.id), p.id] : collapsed.filter(id => id !== p.id)
 
+/** Where a panel opens, when not on its first tab: as after a failed Open session, on that row. */
+export type PanelStart = Partial<Pick<PanelUi, 'tab' | 'selectedId' | 'isEndedShown'>>
+
 /** What the panel needs from a session, so the live inbox and the demo can both supply it. */
 export type PanelSource = {
+  /** Where the panel opens, else on its first tab. */
+  opensOn?: PanelStart
   screen(holds: Holds): Promise<PanelScreen>
   press(
     p: RowPress | PrPress,
@@ -84,7 +89,7 @@ export type Panel = {
  */
 export function createPanel(deps: PanelDeps): Panel {
   const { source, style, timers } = deps
-  let ui: PanelUi = { ...INITIAL_UI, closedSeen: new Map(), shownSince: deps.openedAt }
+  let ui: PanelUi = { ...INITIAL_UI, ...source.opensOn, closedSeen: new Map(), shownSince: deps.openedAt }
   let screen: PanelScreen | null = null
   let animation: unknown = null
   /** Redraws without reading the session again, since a running mark's frame needs only the clock. */

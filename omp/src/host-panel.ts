@@ -18,7 +18,7 @@ import { NO_HOLDS } from '../../hooks/timing'
 import { RESUME_TEXT } from '../../hooks/banners'
 import type { Holds } from '../../hooks/timing'
 import type { ShownTab } from '../../hooks/tabs'
-import type { PanelSource } from './controller'
+import type { PanelSource, PanelStart } from './controller'
 import { bandLines, type PanelScreen, type Style } from './panel'
 import { readState } from './state'
 import { sessionIdOf } from './host-context'
@@ -31,7 +31,6 @@ import { othersPanel } from './host-others'
 /** A command's context, which the panel opens from: it can switch omp to another session, for Open session. */
 export type PanelContext = OmpContext & {
   switchSession(file: string): Promise<{ cancelled: boolean }>
-  ui: { notify(text: string, type: 'warning'): void }
 }
 
 /** What a panel needs from the host. */
@@ -44,7 +43,11 @@ export type Inbox = {
   openPanel(ctx: OmpContext, openedAt: number): Promise<void>
   /** Records the tab an open panel shows. A new tab saves `holds`, with the showing the panel started. */
   showTab(ctx: OmpContext, tab: ShownTab, holds: Holds): void
-  closePanel(ctx: OmpContext): void
+  /**
+   * Marks the panel closed, then runs the switch Open session asked for. True when the switch failed, so the host
+   * opens the panel again, on the row that now says why.
+   */
+  closePanel(ctx: OmpContext): Promise<boolean>
   /** Notes that the panel has the Status subject rows `ids` on screen now, for the look under way. */
   showRows(ctx: OmpContext, ids: string[]): void
   fetchPrsWhenDue(ctx: OmpContext, isTabShown: boolean): void
@@ -78,7 +81,9 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
   }
   const others = othersPanel(deps, deps.copy)
   /** The switch Open session asked for, by session id, which runs once that session's panel has closed. */
-  const switches = new Map<string, () => Promise<void>>()
+  const switches = new Map<string, () => Promise<boolean>>()
+  /** Where the next panel of each session opens, after its switch failed. */
+  const reopenOn = new Map<string, PanelStart>()
 
   const inbox: Inbox = {
     screen: async (ctx, holds = NO_HOLDS) => {
@@ -124,7 +129,7 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
       deps.background(change(id, s => ({ ...lookEndedOn(s, deps.now(), shown), shownSince: null })))
       const go = switches.get(id)
       switches.delete(id)
-      if (go) deps.background(go())
+      return go ? go() : Promise.resolve(false)
     },
     showRows: (ctx, ids) => {
       const id = sessionIdOf(ctx)
@@ -162,6 +167,10 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
   const liveSource = (ctx: PanelContext): PanelSource => {
     /** Redraws the open panel. */
     let changed = () => {}
+    const id = sessionIdOf(ctx)
+    /** Where the panel opens: on the row whose switch failed, else where any panel opens. */
+    const opensOn = reopenOn.get(id)
+    reopenOn.delete(id)
 
     return {
       screen: async holds => {
@@ -177,14 +186,23 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
 
         return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed }
       },
+      opensOn,
       openSession: rowId => {
-        const id = sessionIdOf(ctx)
         const opening = others?.open(id, rowId, () => changed())
         if (!opening) return false
-        const failed = (why: string) => ctx.ui.notify(opening.switched(why), 'warning')
+        // A failed switch shows on its row, as any Local press's result does, in the panel opened again on it.
+        const failed = (why: string) => {
+          opening.switched(why)
+          reopenOn.set(id, { tab: 'others', selectedId: rowId, isEndedShown: true })
+          return true
+        }
         switches.set(id, () =>
           ctx.switchSession(opening.file).then(
-            r => void (r.cancelled ? failed('omp cancelled the switch') : opening.switched(null)),
+            r => {
+              if (r.cancelled) return failed('omp cancelled the switch')
+              opening.switched(null)
+              return false
+            },
             (err: unknown) => failed(err instanceof Error ? err.message : String(err)),
           ),
         )

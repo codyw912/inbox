@@ -457,8 +457,9 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
       })
     } finally {
       panel?.dispose()
-      if (!isDemo) inbox.closePanel(ctx)
+      const again = !isDemo && inbox.closePanel(ctx)
       showBand(ctx)
+      if (await again) await openPanelUi(ctx, false)
     }
   }
 

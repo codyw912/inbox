@@ -1,4 +1,5 @@
 import { checkActions, prBlockActions, threadActions } from '../../hooks/pr-tab'
+import { OPEN_SESSION } from '../../hooks/others-presses'
 import {
   ghNoticeOf,
   prRefreshFailedText,
@@ -360,7 +361,7 @@ function pageEntries(view: SessionView, typing: string | null, isUnfolded: (id: 
 
 /** Help in place of the tab's lines: the keys the panel takes, what each mark means, then each tab's symbol. Which inbox build this is sits at the right end of the Keys title. */
 function helpEntries(screen: PanelScreen): Entry[] {
-  const keys = helpKeys('omp')
+  const keys = helpKeys('omp', screen.others ? OPEN_SESSION.hotkey : null)
   const column = Math.max(...keys.map(k => cellWidth(k.keys))) + 2
   const at = PAGE_TEXT_AT
   const textAt = at + column

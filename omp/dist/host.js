@@ -3680,8 +3680,12 @@ var PR_TAB_HELP_KEYS = [
   { keys: "g", does: "On PRs, rank the PRs again, once a ranked PR changed" },
   { keys: "m", does: "On PRs, clear the merged and closed PRs" }
 ];
-function helpKeys(look) {
-  const tabKeys = shownTabs().map((t) => t.hotkey).join(" ");
+function helpKeys(look, openSessionKey = null) {
+  const tabKeys = shownTabs(openSessionKey !== null).map((t) => t.hotkey).join(" ");
+  const tabOwnKeys = [
+    ...PR_TAB_HELP_KEYS,
+    ...openSessionKey ? [{ keys: openSessionKey, does: "On Others, open the selected row's ended session" }] : []
+  ];
   const switchTabs = { keys: tabKeys, does: "Switch tabs" };
   const undoKey = { keys: UNDO_KEY, does: "Undo the last close" };
   const collapseKey = { keys: COLLAPSE_KEY, does: "Collapse or expand the selected row" };
@@ -3696,7 +3700,7 @@ function helpKeys(look) {
         collapseKey,
         foldAllKey,
         undoKey,
-        ...PR_TAB_HELP_KEYS,
+        ...tabOwnKeys,
         { keys: "ctrl+x tab", does: "Move focus to the line above the prompt, then the pane, then the prompt" }
       ];
     case "codex":
@@ -3706,7 +3710,7 @@ function helpKeys(look) {
         collapseKey,
         foldAllKey,
         undoKey,
-        ...PR_TAB_HELP_KEYS,
+        ...tabOwnKeys,
         { keys: "?", does: "Open or close help" },
         { keys: "esc", does: "Close help, or leave a reply field" }
       ];
@@ -3720,7 +3724,7 @@ function helpKeys(look) {
         collapseKey,
         foldAllKey,
         undoKey,
-        ...PR_TAB_HELP_KEYS,
+        ...tabOwnKeys,
         { keys: "?", does: "Open or close help" },
         { keys: "esc", does: "Close help, then the panel" }
       ];
@@ -3731,7 +3735,7 @@ function helpKeys(look) {
         collapseKey,
         foldAllKey,
         undoKey,
-        ...PR_TAB_HELP_KEYS,
+        ...tabOwnKeys,
         { keys: "esc", does: "Move focus back to the agent's terminal" }
       ];
   }
@@ -8222,67 +8226,6 @@ function foldAllOn(view, tab, open, isOpening) {
   return foldAll(folds, state, isOpening ?? !isAnyFoldOpen(folds, state));
 }
 
-// ../hooks/empty-tab.ts
-var EMPTY_TITLES = {
-  needsYou: NOTHING_NEEDED_TEXT,
-  findings: "No findings yet",
-  prs: "No PRs",
-  prsFetching: "Checking for PRs\u2026",
-  others: "Nothing waits in other sessions"
-};
-var OTHERS_EMPTY_HINT = "Your other sessions' questions, tasks and findings show up here, under each session's name.";
-var EMPTY_STATUS_TEXT = {
-  title: screenTabOf("overview").label,
-  hint: "What this session's work is for, where each part stands, and what changed. It fills in once the work starts."
-};
-function prsEmptyHint(place) {
-  return `Your PRs show here when this ${place} opens or links one, or when your branch has one.`;
-}
-function emptyTab(view, look) {
-  if (look.tab === "others")
-    return look.drawn > 0 ? null : { title: EMPTY_TITLES.others, hint: OTHERS_EMPTY_HINT, under: null };
-  if (look.tab === "overview") {
-    const page = view.statusPage;
-    if (!page.isEmpty)
-      return null;
-    return {
-      ...EMPTY_STATUS_TEXT,
-      under: {
-        is: "set-goal",
-        keys: goalKeyGroups(page).heading,
-        offerKeys: goalKeyGroups(page).offer,
-        isFieldOpen: look.isGoalFieldOpen,
-        suggestion: page.suggestedGoal
-      }
-    };
-  }
-  if (look.tab === "prs") {
-    if (look.drawn > 0)
-      return null;
-    const gh = { isGhMissing: look.isGhMissing, isGhSignedOut: view.prs.isGhSignedOut, failure: view.prs.failure };
-    const { refresh } = view.prs;
-    return {
-      title: look.isFetchingPrs ? EMPTY_TITLES.prsFetching : EMPTY_TITLES.prs,
-      hint: ghNoticeOf(gh)?.text ?? prsEmptyHint(look.place),
-      under: refresh ? { is: "pr-refresh", refresh } : null
-    };
-  }
-  if (look.drawn > 0 || look.hasBlocker)
-    return null;
-  if (look.tab === "needsYou" && look.hostText)
-    return { ...look.hostText, under: null };
-  const hint = look.tab === "needsYou" ? `${look.agent}'s questions and the tasks only you can do show up here.` : `${look.agent} flags issues and opportunities it spots beyond your task.`;
-  const title = isMaybeStale(view, look.isReadFailed) ? MAYBE_STALE_TEXT : EMPTY_TITLES[look.tab];
-  return { title, hint, under: null };
-}
-
-// ../hooks/client-names.ts
-var CLIENT_NAMES = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  omp: "omp"
-};
-
 // ../hooks/others-presses.ts
 var OTHERS_PRESS_WAIT_MS = 60000;
 var SENDING_TEXT = "Sending\u2026";
@@ -8353,6 +8296,67 @@ function openSessionResult(effect, at, error) {
   const state = error === undefined ? "pending" : error === null ? "done" : "failed";
   return { state, parts: [{ ...part, error: error ?? null }], at };
 }
+
+// ../hooks/empty-tab.ts
+var EMPTY_TITLES = {
+  needsYou: NOTHING_NEEDED_TEXT,
+  findings: "No findings yet",
+  prs: "No PRs",
+  prsFetching: "Checking for PRs\u2026",
+  others: "Nothing waits in other sessions"
+};
+var OTHERS_EMPTY_HINT = "Your other sessions' questions, tasks and findings show up here, under each session's name.";
+var EMPTY_STATUS_TEXT = {
+  title: screenTabOf("overview").label,
+  hint: "What this session's work is for, where each part stands, and what changed. It fills in once the work starts."
+};
+function prsEmptyHint(place) {
+  return `Your PRs show here when this ${place} opens or links one, or when your branch has one.`;
+}
+function emptyTab(view, look) {
+  if (look.tab === "others")
+    return look.drawn > 0 ? null : { title: EMPTY_TITLES.others, hint: OTHERS_EMPTY_HINT, under: null };
+  if (look.tab === "overview") {
+    const page = view.statusPage;
+    if (!page.isEmpty)
+      return null;
+    return {
+      ...EMPTY_STATUS_TEXT,
+      under: {
+        is: "set-goal",
+        keys: goalKeyGroups(page).heading,
+        offerKeys: goalKeyGroups(page).offer,
+        isFieldOpen: look.isGoalFieldOpen,
+        suggestion: page.suggestedGoal
+      }
+    };
+  }
+  if (look.tab === "prs") {
+    if (look.drawn > 0)
+      return null;
+    const gh = { isGhMissing: look.isGhMissing, isGhSignedOut: view.prs.isGhSignedOut, failure: view.prs.failure };
+    const { refresh } = view.prs;
+    return {
+      title: look.isFetchingPrs ? EMPTY_TITLES.prsFetching : EMPTY_TITLES.prs,
+      hint: ghNoticeOf(gh)?.text ?? prsEmptyHint(look.place),
+      under: refresh ? { is: "pr-refresh", refresh } : null
+    };
+  }
+  if (look.drawn > 0 || look.hasBlocker)
+    return null;
+  if (look.tab === "needsYou" && look.hostText)
+    return { ...look.hostText, under: null };
+  const hint = look.tab === "needsYou" ? `${look.agent}'s questions and the tasks only you can do show up here.` : `${look.agent} flags issues and opportunities it spots beyond your task.`;
+  const title = isMaybeStale(view, look.isReadFailed) ? MAYBE_STALE_TEXT : EMPTY_TITLES[look.tab];
+  return { title, hint, under: null };
+}
+
+// ../hooks/client-names.ts
+var CLIENT_NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  omp: "omp"
+};
 
 // src/panel-lines.ts
 var AGENT = "omp";
@@ -9400,7 +9404,7 @@ function pageEntries(view, typing, isUnfolded) {
   return isGapNeeded ? [...top, blank, ...rows] : [...top, ...rows];
 }
 function helpEntries(screen) {
-  const keys = helpKeys("omp");
+  const keys = helpKeys("omp", screen.others ? OPEN_SESSION.hotkey : null);
   const column = Math.max(...keys.map((k) => cellWidth(k.keys))) + 2;
   const at = PAGE_TEXT_AT;
   const textAt = at + column;
@@ -10076,7 +10080,7 @@ var ANIMATION_MS = 200;
 var collapsedAfter = (collapsed, p) => p.isCollapsed ? [...collapsed.filter((id) => id !== p.id), p.id] : collapsed.filter((id) => id !== p.id);
 function createPanel(deps) {
   const { source, style, timers } = deps;
-  let ui = { ...INITIAL_UI, closedSeen: new Map, shownSince: deps.openedAt };
+  let ui = { ...INITIAL_UI, ...source.opensOn, closedSeen: new Map, shownSince: deps.openedAt };
   let screen = null;
   let animation = null;
   let frames = null;
@@ -15111,6 +15115,7 @@ function panelCalls(context, sessions, herdrAsk) {
   };
   const others = othersPanel(deps, deps.copy);
   const switches = new Map;
+  const reopenOn = new Map;
   const inbox = {
     screen: async (ctx, holds = NO_HOLDS) => {
       const id = sessionIdOf(ctx);
@@ -15159,8 +15164,7 @@ function panelCalls(context, sessions, herdrAsk) {
       deps.background(change(id, (s) => ({ ...lookEndedOn(s, deps.now(), shown), shownSince: null })));
       const go = switches.get(id);
       switches.delete(id);
-      if (go)
-        deps.background(go());
+      return go ? go() : Promise.resolve(false);
     },
     showRows: (ctx, ids) => {
       const id = sessionIdOf(ctx);
@@ -15198,6 +15202,9 @@ function panelCalls(context, sessions, herdrAsk) {
   };
   const liveSource = (ctx) => {
     let changed = () => {};
+    const id = sessionIdOf(ctx);
+    const opensOn = reopenOn.get(id);
+    reopenOn.delete(id);
     return {
       screen: async (holds) => {
         const screen = await inbox.screen(ctx, holds);
@@ -15211,13 +15218,22 @@ function panelCalls(context, sessions, herdrAsk) {
         const outcome = await inbox.press(ctx, p, holds);
         return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed };
       },
+      opensOn,
       openSession: (rowId) => {
-        const id = sessionIdOf(ctx);
         const opening = others?.open(id, rowId, () => changed());
         if (!opening)
           return false;
-        const failed = (why) => ctx.ui.notify(opening.switched(why), "warning");
-        switches.set(id, () => ctx.switchSession(opening.file).then((r) => void (r.cancelled ? failed("omp cancelled the switch") : opening.switched(null)), (err) => failed(err instanceof Error ? err.message : String(err))));
+        const failed = (why) => {
+          opening.switched(why);
+          reopenOn.set(id, { tab: "others", selectedId: rowId, isEndedShown: true });
+          return true;
+        };
+        switches.set(id, () => ctx.switchSession(opening.file).then((r) => {
+          if (r.cancelled)
+            return failed("omp cancelled the switch");
+          opening.switched(null);
+          return false;
+        }, (err) => failed(err instanceof Error ? err.message : String(err))));
         return true;
       },
       resume: async () => inbox.resume(ctx),
@@ -16069,9 +16085,10 @@ function createInbox(pi, deps = defaultDeps) {
       });
     } finally {
       panel?.dispose();
-      if (!isDemo)
-        inbox.closePanel(ctx);
+      const again = !isDemo && inbox.closePanel(ctx);
       showBand(ctx);
+      if (await again)
+        await openPanelUi(ctx, false);
     }
   }
   const openHerdrPanel = herdrPanelOpener();
