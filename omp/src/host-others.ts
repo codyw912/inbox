@@ -139,7 +139,7 @@ export function sharedReview({ shared, now, settleWindowMs }: OthersDeps): { sha
 }
 
 /** The Others tab's reads and presses, which the panel's source makes for the session `thisId` it shows. */
-export type OthersPanel = {
+type OthersPanel = {
   /** Follows the shared sessions while `signal` lives, and calls `changed` when what the tab draws may have changed. */
   follow(changed: () => void, signal: AbortSignal): void
   /** The tab now, and whether a press or an Open session on it still changes with the clock. */

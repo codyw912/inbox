@@ -29,7 +29,7 @@ import type { OmpHerdrAsk } from './host-herdr-ask'
 import { othersPanel } from './host-others'
 
 /** A command's context, which the panel opens from: it can switch omp to another session, for Open session. */
-export type PanelContext = OmpContext & {
+type PanelContext = OmpContext & {
   switchSession(file: string): Promise<{ cancelled: boolean }>
 }
 

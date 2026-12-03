@@ -22,7 +22,7 @@ import { publishedSessionsFolder } from '../../hooks/publish-home'
 const OTHERS_POLL_MS = 10_000
 
 /** A press on an Others row: one of its buttons, or Open session with the tab's copy's error, null once it copied. */
-export type OthersAsk = { press: RowPress } | { openSession: string | null }
+type OthersAsk = { press: RowPress } | { openSession: string | null }
 
 /**
  * The shared inbox's other sessions, as the Codex server follows them for the tab's Others tab, and the presses the tab
@@ -38,7 +38,7 @@ export type CodexOthers = {
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 /** The rows of an Others tab, the running sessions' and the ended ones'. */
-export const othersRows = (t: OthersTab): OthersRow[] => [...t.running, ...(t.ended?.groups ?? [])].flatMap(g => g.rows)
+const othersRows = (t: OthersTab): OthersRow[] => [...t.running, ...(t.ended?.groups ?? [])].flatMap(g => g.rows)
 
 /** Whether the press `p` is the press of the row button `a`, as the tab sends it: a reply carries its text. */
 function isPressOf(a: RowPress, p: RowPress): boolean {

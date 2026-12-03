@@ -23,7 +23,7 @@ import { newPressId } from './press-file'
 import { publishedSessionsFolder } from '../../hooks/publish-home'
 
 /** How often the tab reads the shared inbox again, for new sessions and processes that stopped, as omp's card does. */
-export const OTHERS_POLL_MS = 10_000
+const OTHERS_POLL_MS = 10_000
 
 /** How long Open session's result stays on its row. */
 const OPENED_SHOWN_MS = 60_000
