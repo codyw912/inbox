@@ -202,21 +202,27 @@ export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: nu
   return button ? activate(screen, base, selected, button, now) : { ui: base }
 }
 
-/** What a click on a tab, a row's title or a row's button reaches, as `Style.click` marks it. */
+/** What a click on a tab, a row's title, a row's button, a settled row's Undo or the close button reaches, as `Style.click` marks it. */
 export const tabTarget = (hotkey: string) => `tab:${hotkey}`
 export const rowTarget = (id: string) => `row:${encodeURIComponent(id)}`
 export const buttonTarget = (id: string, index: number) => `button:${encodeURIComponent(id)}:${index}`
+export const undoTarget = (id: string) => `undo:${encodeURIComponent(id)}`
+export const CLOSE_TARGET = 'close'
 
 /**
  * Applies a click on a mark `target`. A tab click shows the tab, as its key does. A click on a fold opens or shuts it.
  * A click on a row's title selects the row, and on the selected row opens it while it is shut, as Enter does. A click
- * on a button presses it, as focusing it and pressing Enter does.
+ * on a button presses it, as focusing it and pressing Enter does. A click on a settled row's Undo undoes that row, as
+ * the Undo key does for the latest one, and the close button closes the panel, as Esc does.
  */
 export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, now: number): KeyResult {
   const [kind = '', id = '', index] = target.split(':')
   if (kind === 'tab') return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now)
+  if (kind === CLOSE_TARGET) return { ui, close: true }
   if (ui.isHelpShown || !isListedTab(ui.tab)) return { ui }
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find(l => l.id === decodeURIComponent(id))
+  const undo = kind === 'undo' ? line?.settled?.undo : undefined
+  if (line && undo) return { ui: withSelection({ ...ui, typing: null }, line.id), press: undo }
   if (!line || !isSelectable(line)) return { ui }
   const selected = { ...ui, typing: null }
   if (kind === 'row') {

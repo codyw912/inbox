@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 import { createInbox } from '../src/host'
 import { visibleLength } from '../src/panel-text'
-import { call, deps, endAgent, endWorld, makeCtx, pi, prompt, settle, spansText, startWorld, w } from './host-harness'
+import { call, deps, endAgent, endWorld, makeCtx, pi, prompt, settle, startWorld, w } from './host-harness'
 import type { DrawnNode } from './host-harness'
-import { painted as paintedWithStyles, press, theme, tuiCtx, until } from './tui-harness'
+import { clickTarget, painted as paintedWithStyles, press, selectTab, theme, tuiCtx, until } from './tui-harness'
 
 /** The panel's text without its styles. */
 const painted = (node: DrawnNode, width?: number) => paintedWithStyles(node, width).replace(/\x1b\[[0-9;]*m/g, '')
@@ -74,16 +74,6 @@ async function endedSession() {
   writeFileSync(sessionPath('s3'), JSON.stringify({ ...ended, reopen: { kind: 'omp-session', file: '/s/s3.jsonl' } }))
 }
 
-/** The click target of the first span node whose text has `label`, among Tern's line nodes. */
-function targetOf(panel: DrawnNode, label: string): string {
-  for (const line of panel.children())
-    for (const span of line.children()) {
-      const { actions } = span.props() as { actions?: { click?: string } }
-      if (actions?.click && spansText(span).includes(label)) return actions.click
-    }
-  throw new Error(`No clickable span reads ${label}`)
-}
-
 test("the Others tab lists another session's question under its label and host, and a press reaches that session", async () => {
   const { panel, opened } = await othersPanel()
   await until(() => painted(panel).includes('Others'))
@@ -102,14 +92,14 @@ test("the Others tab lists another session's question under its label and host, 
   await opened
 })
 
-test('in Tern, the Others tab draws text nodes whose rows and buttons a click reaches', async () => {
+test('in Tern, the Others tab draws native rows whose title and buttons a click reaches', async () => {
   const { panel, opened } = await othersPanel({ isTern: true })
-  await until(() => painted(panel).includes('Others'))
-  panel.handlers.onAction?.(targetOf(panel, 'Others'))
+  await until(() => painted(panel).includes('Close'))
+  selectTab(panel, 'others')
   await until(() => painted(panel).includes('Use Node or Python?'))
   expect(painted(panel)).not.toMatch(/\x1b/)
-  panel.handlers.onAction?.(targetOf(panel, 'Use Node or Python?'))
-  panel.handlers.onAction?.(targetOf(panel, 'Python'))
+  panel.handlers.onAction?.(clickTarget(panel, 'Use Node or Python?'))
+  panel.handlers.onAction?.(clickTarget(panel, 'Python'))
   await until(() => painted(panel).includes('Sending…'))
   await until(() => readdirSync(pressFolder('s1')).length === 0)
   press(panel, 'escape')

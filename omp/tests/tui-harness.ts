@@ -18,8 +18,36 @@ export function press(node: DrawnNode, ...ids: string[]) {
 export function painted(node: DrawnNode, width = 100): string {
   const { paint } = node.props()
   if (typeof paint === 'function') return paint(width).join('\n')
-  const textOf = (n: DrawnNode): string => (n.props().spans ? spansText(n) : n.children().map(textOf).join(''))
   return node.children().map(textOf).join('\n')
+}
+
+/** A Tern node's text: its spans, a button's label, or its children's text. */
+function textOf(n: DrawnNode): string {
+  const { spans, text } = n.props()
+  if (spans) return spansText(n)
+  return typeof text === 'string' ? text : n.children().map(textOf).join('')
+}
+
+/** The click target of the innermost node under `node` that reads `label` and that a click reaches. */
+export function clickTarget(node: DrawnNode, label: string): string {
+  const find = (n: DrawnNode): string | undefined => {
+    for (const c of n.children()) {
+      const found = find(c)
+      if (found) return found
+    }
+    const { actions } = n.props() as { actions?: { click?: string } }
+    return actions?.click && textOf(n).includes(label) ? actions.click : undefined
+  }
+  const target = find(node)
+  if (!target) throw new Error(`No clickable node reads ${label}`)
+  return target
+}
+
+/** Clicks the tab `id` on Tern's tab bar, which sends its id as a select. */
+export function selectTab(node: DrawnNode, id: string) {
+  const find = (n: DrawnNode): DrawnNode | undefined =>
+    n.props().items ? n : n.children().reduce<DrawnNode | undefined>((hit, c) => hit ?? find(c), undefined)
+  find(node)!.handlers.onSelect!(id)
 }
 
 /** A terminal session's context, `columns` wide, which records the widgets it sets and the views `custom` shows. */

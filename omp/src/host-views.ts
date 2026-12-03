@@ -4,6 +4,8 @@ import { answersOf, askOf, waitingCounts } from './decision-view'
 import type { AskAnswer, AskQuestion } from './decision-view'
 import { clickSpans, fit } from './panel-text'
 import { lineSpans } from './panel-spans'
+import type { NativePanel } from './panel-native'
+import type { NativeBlock, NativeButton, NativeRow, NativeText } from './panel-native-rows'
 
 type Signal<T> = { (): T; set(value: T): void; peek(): T }
 
@@ -133,11 +135,176 @@ export function bandNode<Node>(
   })
 }
 
+/** A native button: the shared plan's label, its key as a keycap, and the click target `handleClick` reads. */
+function buttonNode<Node>(tui: Tui<Node>, b: NativeButton, key: string): Node {
+  return tui.jsx('button', {
+    key,
+    text: b.label,
+    keys: b.keys,
+    variant: b.variant,
+    size: 'sm',
+    shrink: 0,
+    on: b.isFocused || undefined,
+    disabled: b.isOut || undefined,
+    title: b.title,
+    actions: { click: b.target },
+  })
+}
+
+const textNode = <Node>(tui: Tui<Node>, key: string | undefined, t: NativeText) =>
+  tui.jsx('text', { key, spans: t.spans.length > 0 ? t.spans : [{ t: ' ' }], wrap: 'word', lines: t.max })
+
+/**
+ * A row as a card: its head and age, then while it is open its lines, its buttons in the plan's order, its reply
+ * field and the status under its buttons. A row that is not selected draws bare, so the selected one stands out.
+ */
+function rowNode<Node>(tui: Tui<Node>, r: NativeRow): Node {
+  const { jsx } = tui
+  const head = jsx('row', {
+    key: 'head',
+    gap: 'sm',
+    align: 'baseline',
+    children: [
+      jsx('text', { key: 'title', spans: r.head, wrap: 'word', grow: 1 }),
+      ...(r.undo ? [buttonNode(tui, r.undo, 'undo')] : []),
+      ...(r.age ? [jsx('text', { key: 'age', spans: [{ t: r.age, s: 'muted' }], shrink: 0 })] : []),
+    ],
+  })
+  const field = r.field && [
+    jsx('col', {
+      key: 'field',
+      role: 'inbox.panel.field',
+      children: [
+        jsx('text', { spans: [{ t: `${r.field.hint}:`, s: 'muted' }] }),
+        jsx('text', { spans: [{ t: r.field.text }, { t: ' ', s: 'mark' }], wrap: 'word' }),
+      ],
+    }),
+  ]
+  const buttons = r.buttons.map((b, i) => buttonNode(tui, b, `b${i}`))
+
+  return jsx('card', {
+    key: r.id,
+    motionKey: r.id,
+    role: 'inbox.panel.row',
+    selected: r.isSelected,
+    variant: r.isSelected || r.tone ? undefined : 'bare',
+    tone: r.tone ?? undefined,
+    actions: r.target ? { click: r.target } : undefined,
+    children: [
+      head,
+      ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
+      ...(buttons.length > 0 ? [jsx('row', { key: 'buttons', gap: 'xs', wrap: true, children: buttons })] : []),
+      ...(field ?? []),
+      ...(r.status ? [textNode(tui, 'status', { spans: r.status })] : []),
+    ],
+  })
+}
+
+function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, width: number, click: (target: string) => void): Node {
+  const { jsx } = tui
+  if (b.kind === 'row') return rowNode(tui, b)
+  if (b.kind === 'note') return textNode(tui, undefined, b.text)
+  if (b.kind === 'lines') return jsx('col', { key: 'painted', children: ternLines(tui, b.lines, width) })
+  if (b.kind === 'heading')
+    return jsx('row', {
+      key: b.id,
+      motionKey: b.id,
+      role: 'inbox.panel.heading',
+      gap: 'sm',
+      align: 'center',
+      children: [
+        jsx('text', { key: 'head', spans: b.head, shrink: 0 }),
+        ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
+        jsx('spacer', { key: 'gap', grow: 1 }),
+        ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
+      ],
+    })
+
+  return jsx('section', {
+    key: b.id,
+    motionKey: b.id,
+    role: 'inbox.panel.fold',
+    head: b.isSelected ? [{ t: '❯ ', s: 'accent' }, ...b.head] : b.head,
+    collapsible: true,
+    collapsed: !b.isOpen,
+    onToggle: () => click(b.target),
+    children: b.isOpen ? b.children.map(c => blockNode(tui, c, width, click)) : [],
+  })
+}
+
+/** The panel's description as Tern's own controls: the tabs and Close, the notices, the body, and the footer's keys. */
+function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, width: number, click: (target: string) => void): Node[] {
+  const { jsx } = tui
+  const pick = (id: string) => {
+    const tab = view.tabs.find(t => t.id === id)
+    if (tab) click(tab.target)
+  }
+  const tabs = jsx('tabs', {
+    key: 'tabs',
+    items: view.tabs.map(t => ({
+      id: t.id,
+      label: t.count ? [{ t: `${t.label} ` }, { t: t.count, s: t.countTone ?? 'muted' }] : t.label,
+    })),
+    active: view.active,
+    grow: 1,
+    onSelect: pick,
+    onActivate: pick,
+  })
+  const hints = view.hints.map((h, n) =>
+    jsx('row', {
+      key: `hint${n}`,
+      gap: 'xs',
+      align: 'center',
+      shrink: 0,
+      children: [jsx('kbd', { keys: h.keys }), jsx('text', { spans: [{ t: h.label, s: 'muted' }] })],
+    }),
+  )
+
+  return [
+    jsx('row', {
+      key: 'bar',
+      align: 'center',
+      gap: 'sm',
+      children: [tabs, ...(view.close ? [buttonNode(tui, view.close, 'close')] : [])],
+    }),
+    ...view.banners.map((b, n) =>
+      jsx('card', {
+        key: `banner${n}`,
+        tone: b.tone,
+        role: 'inbox.panel.notice',
+        children: [
+          jsx('text', { spans: [{ t: b.lead, s: 'strong' }, ...(b.body ? [{ t: ` ${b.body}` }] : [])], wrap: 'word' }),
+        ],
+      }),
+    ),
+    jsx('col', {
+      key: 'body',
+      role: 'inbox.panel.body',
+      gap: 'xs',
+      transition: 'layout',
+      children: view.body.map(b => blockNode(tui, b, width, click)),
+    }),
+    jsx('row', {
+      key: 'footer',
+      role: 'inbox.panel.footer',
+      gap: 'md',
+      align: 'center',
+      wrap: true,
+      children: [
+        ...hints,
+        jsx('spacer', { key: 'gap', grow: 1 }),
+        jsx('text', { key: 'model', spans: [{ t: view.model, s: 'muted' }], truncate: 'end' }),
+      ],
+    }),
+  ]
+}
+
 /**
  * The `/inbox full` panel under a root that takes the keys with omp's key names, as the panel's `handleKey` reads them.
- * `open` builds the panel with the redraw it calls. A terminal paints its lines as a canvas. In Tern each line is a
- * text node of styled spans, which Tern draws natively, and a line with marked spans is a row of them, so a click on
- * a tab, a row's title or a button reaches the panel.
+ * `open` builds the panel with the redraw it calls. A terminal paints its lines as a canvas. Tern draws the panel's
+ * description as its own controls: native tabs, rows as cards with Tern buttons, folds as sections, and the footer's
+ * keys as keycaps. Each click reaches the target `handleClick` reads, so a click does what the key does. The tabs that
+ * do not draw natively yet draw their painted lines as text nodes of styled spans, a marked span a click reaches.
  */
 export function panelNode<Node>(
   tui: Tui<Node>,
@@ -165,17 +332,20 @@ export function panelNode<Node>(
     })
     return { node, panel }
   }
+  const click = (target: string) => {
+    panel.click(target)
+    redraw()
+  }
   const node = tui.jsx('col', {
     ...keys,
     role: 'inbox.panel',
-    onAction: (target: string) => {
-      panel.click(target)
-      redraw()
-    },
+    gap: 'sm',
+    onAction: click,
     children: () => {
       frame()
       const width = ternColumns(columns())
-      return ternLines(tui, panel.render(width), width)
+      const view = panel.describe(width)
+      return view ? nativeNodes(tui, view, width, click) : ternLines(tui, panel.render(width), width)
     },
   })
 

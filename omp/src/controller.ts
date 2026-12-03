@@ -14,6 +14,8 @@ import { INITIAL_UI, drawPanel, holdsOf, isAnimating, noticeFor, tallestTabHeigh
 import type { PanelPress, PanelScreen, PanelUi, Style } from './panel'
 import { afterHandOff, handleClick, handleKey, isLineWaiting } from './panel-keys'
 import type { KeyResult } from './panel-keys'
+import { describePanel, isNativeTab } from './panel-native'
+import type { NativePanel } from './panel-native'
 import { followRows } from './panel-tabs'
 import type { SeenRows } from './panel-tabs'
 
@@ -75,6 +77,8 @@ type PanelDeps = {
 
 export type Panel = {
   render(width: number): string[]
+  /** The panel as Tern's own controls, or null until the session is read. `width` lays out the tabs it still paints. */
+  describe(width: number): NativePanel | null
   /** `key` is the parsed key name and `text` the printable text the key types. */
   handleInput(key: string, text?: string): void
   /** Applies a click on a span the panel marked with `Style.click`, naming `target`. */
@@ -210,21 +214,36 @@ export function createPanel(deps: PanelDeps): Panel {
     deps.requestRender()
   }
 
+  /** The clock for a draw, once the shown tab's new rows count as seen. */
+  function shownNow(): number {
+    const now = deps.now()
+    if (!ui.isHelpShown) ui = { ...ui, newRows: showNewRows(ui.newRows, ui.tab, now) }
+    syncFrames()
+    return now
+  }
+
+  /** Paints the panel at `width`, which holds its height and clamps the Status page's scroll. */
+  function paint(shown: PanelScreen, width: number, now: number) {
+    const maxHeight = deps.height()
+    heldHeight ??= tallestTabHeight(shown, ui, width, now, style, maxHeight)
+    const drawn = drawPanel(shown, ui, width, now, style, maxHeight, Math.min(heldHeight, maxHeight ?? Infinity))
+    heldHeight = Math.max(heldHeight, drawn.lines.length)
+    if (drawn.shownSubjects.length > 0) source.showedRows(drawn.shownSubjects)
+    // A reveal waits for a draw that has its target, as after Remove, whose Undo and New buttons come with the next screen.
+    ui = { ...ui, pageTop: drawn.pageTop, pageReveal: drawn.isRevealed ? null : ui.pageReveal }
+
+    return drawn
+  }
+
   return {
     render(width) {
-      if (screen === null) return [` ${READING_TEXT}`]
-      const now = deps.now()
-      const maxHeight = deps.height()
-      if (!ui.isHelpShown) ui = { ...ui, newRows: showNewRows(ui.newRows, ui.tab, now) }
-      syncFrames()
-      heldHeight ??= tallestTabHeight(screen, ui, width, now, style, maxHeight)
-      const drawn = drawPanel(screen, ui, width, now, style, maxHeight, Math.min(heldHeight, maxHeight ?? Infinity))
-      heldHeight = Math.max(heldHeight, drawn.lines.length)
-      if (drawn.shownSubjects.length > 0) source.showedRows(drawn.shownSubjects)
-      // A reveal waits for a draw that has its target, as after Remove, whose Undo and New buttons come with the next screen.
-      ui = { ...ui, pageTop: drawn.pageTop, pageReveal: drawn.isRevealed ? null : ui.pageReveal }
+      return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines
+    },
+    describe(width) {
+      if (screen === null) return null
+      const now = shownNow()
 
-      return drawn.lines
+      return describePanel(screen, ui, now, isNativeTab(ui) ? null : paint(screen, width, now))
     },
     handleInput(key, text) {
       if (screen !== null) apply(handleKey(screen, ui, key, deps.now(), text))

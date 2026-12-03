@@ -9,7 +9,7 @@ const TOKENS = ['accent', 'muted', 'info', 'success', 'warning', 'error', 'user'
 type Token = (typeof TOKENS)[number]
 const FIRST_CODE = 240
 
-const TONE_TOKENS: Record<Tone, Token | null> = {
+export const TONE_TOKENS: Record<Tone, Token | null> = {
   needsYou: 'warning',
   issue: 'error',
   findings: 'user',

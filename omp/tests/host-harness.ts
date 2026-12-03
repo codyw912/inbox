@@ -204,6 +204,7 @@ export type DrawnNode = {
   handlers: {
     onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean
     onAction?(act: string): void
+    onSelect?(item: string): void
   }
   props(): Record<string, unknown>
   children(): DrawnNode[]

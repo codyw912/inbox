@@ -9903,13 +9903,20 @@ function handleKey(screen, ui, key, now, text) {
 var tabTarget = (hotkey) => `tab:${hotkey}`;
 var rowTarget2 = (id) => `row:${encodeURIComponent(id)}`;
 var buttonTarget = (id, index) => `button:${encodeURIComponent(id)}:${index}`;
+var undoTarget = (id) => `undo:${encodeURIComponent(id)}`;
+var CLOSE_TARGET = "close";
 function handleClick(screen, ui, target, now) {
   const [kind = "", id = "", index] = target.split(":");
   if (kind === "tab")
     return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now);
+  if (kind === CLOSE_TARGET)
+    return { ui, close: true };
   if (ui.isHelpShown || !isListedTab2(ui.tab))
     return { ui };
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find((l) => l.id === decodeURIComponent(id));
+  const undo = kind === "undo" ? line?.settled?.undo : undefined;
+  if (line && undo)
+    return { ui: withSelection({ ...ui, typing: null }, line.id), press: undo };
   if (!line || !isSelectable(line))
     return { ui };
   const selected = { ...ui, typing: null };
@@ -10181,10 +10188,8 @@ function tabBar(d) {
   const { naming, layout } = fitTabs(TAB_FORMS, (naming, form) => visibleLength(lineOf(naming, form)) <= width);
   return spread(lineOf(naming, layout), ui.isHelpShown ? "" : s.dim("esc to close "), width);
 }
-function footer(d, isPageScrolling) {
-  const { screen, ui, width, style: s } = d;
-  const out = [s.dim("\u2500".repeat(width))];
-  const hints = ui.typing !== null ? [
+function footerHints(screen, ui, isPageScrolling) {
+  const texts = ui.typing !== null ? [
     `\u21B5 ${ui.typing === GOAL_KEYS_ID ? goalSubmitLabel(screen.view.statusPage) : ROW_COPY.send}`,
     `esc ${ROW_COPY.cancel}`
   ] : ui.isHelpShown ? [...isPageScrolling ? ["\u2191\u2193 scroll"] : [], "esc close help"] : isListedTab2(ui.tab) ? ["\u2190\u2192 pick", "\u21B5 press", "\u2191\u2193 move", "tab switch", "? help"] : [
@@ -10193,7 +10198,17 @@ function footer(d, isPageScrolling) {
     "tab switch",
     "? help"
   ];
-  const model = `${screen.modelName ? `inbox model ${screen.modelName}` : "no inbox model: set @inbox"} `;
+  return texts.map((text) => {
+    const [, key = "", label = ""] = /^(j k|\S+) (.*)$/.exec(text) ?? [];
+    return { key, label };
+  });
+}
+var modelText = (screen) => screen.modelName ? `inbox model ${screen.modelName}` : "no inbox model: set @inbox";
+function footer(d, isPageScrolling) {
+  const { screen, ui, width, style: s } = d;
+  const out = [s.dim("\u2500".repeat(width))];
+  const hints = footerHints(screen, ui, isPageScrolling).map((h) => `${h.key} ${h.label}`);
+  const model = `${modelText(screen)} `;
   const hintLine = ` ${hints.map((h) => s.dim(h)).join(` ${s.tone("sep", "\xB7")} `)}`;
   const fitsBesideHints = width - visibleLength(hintLine) - visibleLength(model) >= 2;
   if (fitsBesideHints)
@@ -10361,8 +10376,11 @@ function drawPanel(screen, ui, width, now, style, height, minHeight = 0) {
   const isStatusShown = ui.tab === "overview" && !ui.isHelpShown;
   const shownLines = isOverflowing ? pageWindowLines(body.length, pageTop, room) : { start: 0, end: body.length };
   const shownSubjects = isStatusShown ? subjectAt.filter(([, at]) => at >= shownLines.start && at < shownLines.end).map(([id]) => id) : [];
+  const shownBody = shown.map((l) => fit(l, width));
   return {
-    lines: [...head, ...shown, ...blanks(shown), ...foot].map((l) => fit(l, width)),
+    lines: [...head.map((l) => fit(l, width)), ...shownBody, ...blanks(shown), ...foot.map((l) => fit(l, width))],
+    body: shownBody,
+    isPageScrolling: isPageTaller,
     pageTop,
     isRevealed,
     shownSubjects
@@ -10381,6 +10399,282 @@ function bandLines(screen, width, now, style, shortcut = "/inbox to open ") {
     return [countLine];
   const stopLine = ` ${style.tone("error", `Stopped ${ago(now - stop.at)}:`)} ${stopText(stop)}. ${style.dim(stopFix(stop))}`;
   return [countLine, fit(stopLine, width)];
+}
+
+// src/panel-spans.ts
+var TOKENS = ["accent", "muted", "info", "success", "warning", "error", "user"];
+var FIRST_CODE = 240;
+var TONE_TOKENS = {
+  needsYou: "warning",
+  issue: "error",
+  findings: "user",
+  tasks: "user",
+  prs: "info",
+  done: "info",
+  success: "success",
+  opportunity: "success",
+  working: null,
+  error: "error",
+  key: "accent",
+  accent: "accent",
+  sep: "muted"
+};
+var BANNER_TOKENS = { error: "error", warning: "warning", notice: "accent", ask: "accent" };
+var ESC = "\x1B[";
+var colored = (token, text) => token === null ? text : `${ESC}38;5;${FIRST_CODE + TOKENS.indexOf(token)}m${text}${ESC}39m`;
+var ternStyle = {
+  bold: (text) => `${ESC}1m${text}${ESC}22m`,
+  dim: (text) => `${ESC}2m${text}${ESC}22m`,
+  inverse: (text) => `${ESC}7m${text}${ESC}27m`,
+  underline: (text) => `${ESC}4m${text}${ESC}24m`,
+  tone: (name, text) => colored(TONE_TOKENS[name], text),
+  banner: (tone, part, text) => part === "line" ? colored(BANNER_TOKENS[tone], text) : text,
+  tint: (tone, share, text) => colored(share >= 0.5 ? TONE_TOKENS[tone === "muted" ? "sep" : tone] : null, text),
+  click: clickMark
+};
+var ATTRIBUTES = new Set([1, 2, 4, 7]);
+var ATTRIBUTE_OFF = { 22: [1, 2], 24: [4], 27: [7] };
+function tokenOf(token, on) {
+  if (on.has(7))
+    return "mark";
+  if (token)
+    return token;
+  if (on.has(1))
+    return "strong";
+  if (on.has(4))
+    return "underline";
+  return on.has(2) ? "muted" : "";
+}
+function lineSpans(line) {
+  const spans = [];
+  const on = new Set;
+  let token = null;
+  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+    if (!part.startsWith(ESC)) {
+      if (!part)
+        continue;
+      const s = tokenOf(token, on);
+      const last = spans.at(-1);
+      if (last && (last.s ?? "") === s)
+        last.t += part;
+      else
+        spans.push(s ? { t: part, s } : { t: part });
+      continue;
+    }
+    const codes = part.slice(2, -1).split(";").map(Number);
+    for (let i = 0;i < codes.length; i++) {
+      const code = codes[i];
+      if (code === 38 && codes[i + 1] === 5) {
+        token = TOKENS[codes[i + 2] - FIRST_CODE] ?? null;
+        i += 2;
+      } else if (code === 39)
+        token = null;
+      else if (code === 0) {
+        on.clear();
+        token = null;
+      } else if (ATTRIBUTES.has(code))
+        on.add(code);
+      else
+        for (const off of ATTRIBUTE_OFF[code] ?? [])
+          on.delete(off);
+    }
+  }
+  return spans;
+}
+
+// src/panel-native-rows.ts
+var BANNER_TONES2 = {
+  error: "error",
+  warning: "warning",
+  notice: "accent",
+  ask: "accent"
+};
+var span = (t, s) => s ? { t, s } : { t };
+var token = (tone) => tone === "dim" ? "muted" : tone ? TONE_TOKENS[tone] : null;
+var muted = (tone) => token(tone) ?? "muted";
+var BODY_LINES2 = 8;
+var DETAIL_LINES = 4;
+function buttonOf(b, isFocused, target) {
+  return {
+    label: b.label,
+    keys: b.key ? [b.key] : [],
+    variant: b.isRecommended ? "primary" : b.isFollowUp || b.isQuiet ? "quiet" : "default",
+    isFocused,
+    isOut: b.isOut === true,
+    ...b.isRecommended ? { title: "Recommended" } : {},
+    target
+  };
+}
+function askLines(line, isAllShown) {
+  const row = line.row;
+  if (!row || row.state.is !== "open")
+    return [];
+  const out = [];
+  if (row.contextLine)
+    out.push({ spans: [span(row.contextLine, "muted")] });
+  const earlier = row.earlierLine;
+  if (earlier)
+    out.push({ spans: [span(earlier.lead, "muted"), span(earlier.answer, "strong"), span(earlier.rest, "muted")] });
+  for (const o of shownOptionDescriptions(row, isAllShown)) {
+    const body = optionBody(o);
+    const reason = optionReasonLine(o);
+    out.push({ spans: [span(`\xB7 ${o.label}`), ...body === null ? [] : [span(`: ${body}`, "muted")]] });
+    if (reason)
+      out.push({ spans: [span(`  ${reason}`, "muted")] });
+  }
+  if (row.holdsUpLine)
+    out.push({ spans: [span(row.holdsUpLine, "muted")] });
+  return out;
+}
+function rowOf(line, isSelected, d) {
+  const { screen, ui, now } = d;
+  const isOpen = isSelected && line.isCollapsed !== true;
+  const isClosedUp = line.settled !== null || isShut(line, ui);
+  const statusUnder = line.feedback && !isClosedUp && isStatusUnderActions(line.feedback.source, isOpen) ? line.feedback : null;
+  const clock = line.settled ? closedTitleClock(ui.closedSeen, line.id, line.settled.at, now) : line.isPrHead ? undefined : newRowIn(ui.newRows, line.id, ui.tab);
+  const tintTone = line.settled ? line.settled.tint : "key";
+  const tint = tintTone && steppedTitleTint(clock, now) >= 0.5 ? TONE_TOKENS[tintTone === "muted" ? "sep" : tintTone] : null;
+  const mark = line.mark ? span(`${resultGlyph(line.mark, now)} `, (line.settled ? tint : null) ?? muted(line.mark.tone)) : null;
+  const head = [];
+  if (line.lead?.text)
+    head.push(span(`${line.lead.text} `, tint ?? token(line.lead.tone)));
+  const titleToken = line.isDim ? "muted" : line.titleTone ? token(line.titleTone) : isOpen ? "strong" : null;
+  head.push(span(line.title, tint ?? titleToken));
+  if (line.status)
+    head.push(span(`  ${line.status.text}`, muted(line.status.tone)), span(line.status.rest, "muted"));
+  if (line.settled)
+    head.push(span("  "), ...mark ? [mark] : [], span(line.settled.label, line.settled.tone === "done" ? token("done") : "muted"));
+  else if (line.feedback && !statusUnder)
+    head.push(span("  "), ...mark ? [mark] : [], span(line.feedback.text, muted(line.feedback.tone)));
+  const lines = [];
+  if (!isClosedUp) {
+    const tree = isOpen ? askLines(line, ui.optionsShown.includes(line.id)) : [];
+    if (tree.length > 0)
+      lines.push(...tree);
+    else if (line.row?.holdsUpLine)
+      lines.push({ spans: [span(line.row.holdsUpLine, "muted")] });
+    if (line.body && isOpen)
+      lines.push({ spans: [span(line.body)], max: BODY_LINES2 });
+    if (line.detail && (isOpen || line.isDetailShown))
+      lines.push({ spans: [span(line.detail, "muted")], max: DETAIL_LINES });
+    if (line.file && isOpen)
+      lines.push({ spans: [span(line.file, "accent")] });
+  }
+  const isTyping = ui.typing === line.id;
+  const focused = focusOf2(line, ui);
+  const stopTone = line.id === STOP_ID && screen.stop ? BANNER_TONES2[stopBanner(screen.stop).tone] : null;
+  return {
+    kind: "row",
+    id: line.id,
+    target: isSelectable(line) ? rowTarget2(line.id) : null,
+    tone: line.id === HERDR_ASK_ID ? "accent" : stopTone,
+    depth: line.depth,
+    isSelected,
+    isOpen,
+    head,
+    age: line.age !== null && line.settled === null ? ago(now - line.age) : null,
+    lines,
+    buttons: isOpen && !isClosedUp && !isTyping ? line.buttons.map((b, i) => buttonOf(b, i === focused, buttonTarget(line.id, i))) : [],
+    field: isOpen && isTyping ? { hint: line.row ? replyHint(line.row, AGENT) : "Your reply", text: ui.drafts[line.id]?.text ?? "" } : null,
+    status: statusUnder ? [...mark ? [mark] : [], span(statusUnder.text, muted(statusUnder.tone))] : null,
+    undo: line.settled?.undo ? {
+      label: "Undo",
+      keys: [UNDO_KEY],
+      variant: "quiet",
+      isFocused: false,
+      isOut: false,
+      target: undoTarget(line.id)
+    } : null
+  };
+}
+function foldOf(line, isOpen, isSelected) {
+  const chevron = ` ${foldGlyph(isOpen)}`;
+  const text = line.title.endsWith(chevron) ? line.title.slice(0, -chevron.length) : line.title;
+  return {
+    kind: "fold",
+    id: line.id,
+    target: rowTarget2(line.id),
+    head: [span(text, "muted")],
+    isOpen,
+    isSelected,
+    children: []
+  };
+}
+function blocksOf(entries, d) {
+  const { ui } = d;
+  const selected = resolveSelected(linesOf(entries), ui.selectedId);
+  const out = [];
+  let fold = null;
+  for (const e of entries) {
+    const endsFold = e.kind === "heading" || e.kind === "row" && e.line.depth === 0;
+    if (fold && !fold.isEnded && endsFold)
+      fold = null;
+    const into = fold ? fold.block.children : out;
+    if (e.kind === "heading") {
+      const head = [...e.mark ? [span(`${e.mark.text} `, token(e.mark.tone))] : [], span(e.text, "strong")];
+      into.push({
+        kind: "heading",
+        id: `heading ${e.text} ${e.aside ?? ""}`,
+        head,
+        count: e.count || null,
+        aside: e.aside ?? null
+      });
+    } else if (e.kind === "note")
+      into.push({
+        kind: "note",
+        text: {
+          spans: [span(e.text, e.isStrong ? "strong" : e.isPlain ? null : "muted")],
+          ...e.isWhole ? {} : { max: 3 }
+        }
+      });
+    else if (e.kind === "row") {
+      const { line } = e;
+      const isSelected = line.id === selected?.id;
+      if (line.fold !== null || line.isOthersFold) {
+        const isOpen = line.isOthersFold ? ui.isEndedShown : ui.unfolded.includes(line.fold);
+        const block = foldOf(line, isOpen, isSelected);
+        out.push(block);
+        fold = { block, isEnded: line.isOthersFold === true };
+      } else
+        into.push(rowOf(line, isSelected, d));
+    }
+  }
+  return out;
+}
+
+// src/panel-native.ts
+var isNativeTab = (ui) => !ui.isHelpShown && isListedTab2(ui.tab) && ui.tab !== "prs";
+var keycaps = (key) => key.includes(" ") ? key.split(" ") : /^[\u2190\u2192\u2191\u2193]+$/u.test(key) ? [...key] : [key];
+function describePanel(screen, ui, now, painted) {
+  const { view } = screen;
+  const counts = {
+    needsYou: view.needsYou.count,
+    findings: view.findings.count,
+    prs: view.prs.count
+  };
+  const tabs = shownTabs(screen.others != null).map((t) => ({
+    id: t.id,
+    label: t.label,
+    count: tabBadge(t.id, { ...counts, others: screen.others?.count ?? 0 }),
+    countTone: isRowTab(t.id) ? TONE_TOKENS[t.id] : null,
+    target: tabTarget(t.hotkey)
+  }));
+  const error = footerError(ui.tab, view.status, view.statusPage.error);
+  const notice = ui.notice !== null && now - ui.notice.at < SETTLED_MS ? ui.notice : null;
+  const host = screen.herdrModFailure ? [bannerOf("herdr-mod-failed", screen.herdrModFailure)] : [];
+  const banners = [...screen.isDemo ? [bannerOf("demo", DEMO_NOTICE)] : [], ...tabBarBanners(host, error, notice)];
+  return {
+    tabs,
+    active: ui.tab,
+    close: ui.isHelpShown ? null : { label: "Close", keys: ["esc"], variant: "quiet", isFocused: false, isOut: false, target: CLOSE_TARGET },
+    banners: banners.map((b) => ({ tone: BANNER_TONES2[b.tone], lead: b.lead, body: b.body })),
+    body: painted ? [{ kind: "lines", lines: painted.body }] : blocksOf(entriesOf(screen, ui, ui.tab, now), { screen, ui, now }),
+    hints: footerHints(screen, ui, painted?.isPageScrolling ?? false).map((h) => ({
+      keys: keycaps(h.key),
+      label: h.label
+    })),
+    model: modelText(screen)
+  };
 }
 
 // src/controller.ts
@@ -10506,22 +10800,32 @@ function createPanel(deps) {
       refresh();
     deps.requestRender();
   }
+  function shownNow() {
+    const now = deps.now();
+    if (!ui.isHelpShown)
+      ui = { ...ui, newRows: showNewRows(ui.newRows, ui.tab, now) };
+    syncFrames();
+    return now;
+  }
+  function paint(shown, width, now) {
+    const maxHeight = deps.height();
+    heldHeight ??= tallestTabHeight(shown, ui, width, now, style, maxHeight);
+    const drawn = drawPanel(shown, ui, width, now, style, maxHeight, Math.min(heldHeight, maxHeight ?? Infinity));
+    heldHeight = Math.max(heldHeight, drawn.lines.length);
+    if (drawn.shownSubjects.length > 0)
+      source.showedRows(drawn.shownSubjects);
+    ui = { ...ui, pageTop: drawn.pageTop, pageReveal: drawn.isRevealed ? null : ui.pageReveal };
+    return drawn;
+  }
   return {
     render(width) {
+      return screen === null ? [` ${READING_TEXT}`] : paint(screen, width, shownNow()).lines;
+    },
+    describe(width) {
       if (screen === null)
-        return [` ${READING_TEXT}`];
-      const now = deps.now();
-      const maxHeight = deps.height();
-      if (!ui.isHelpShown)
-        ui = { ...ui, newRows: showNewRows(ui.newRows, ui.tab, now) };
-      syncFrames();
-      heldHeight ??= tallestTabHeight(screen, ui, width, now, style, maxHeight);
-      const drawn = drawPanel(screen, ui, width, now, style, maxHeight, Math.min(heldHeight, maxHeight ?? Infinity));
-      heldHeight = Math.max(heldHeight, drawn.lines.length);
-      if (drawn.shownSubjects.length > 0)
-        source.showedRows(drawn.shownSubjects);
-      ui = { ...ui, pageTop: drawn.pageTop, pageReveal: drawn.isRevealed ? null : ui.pageReveal };
-      return drawn.lines;
+        return null;
+      const now = shownNow();
+      return describePanel(screen, ui, now, isNativeTab(ui) ? null : paint(screen, width, now));
     },
     handleInput(key, text) {
       if (screen !== null)
@@ -12795,87 +13099,6 @@ function answersOf2({ questions, rows, others }, answers) {
   return result;
 }
 
-// src/panel-spans.ts
-var TOKENS = ["accent", "muted", "info", "success", "warning", "error", "user"];
-var FIRST_CODE = 240;
-var TONE_TOKENS = {
-  needsYou: "warning",
-  issue: "error",
-  findings: "user",
-  tasks: "user",
-  prs: "info",
-  done: "info",
-  success: "success",
-  opportunity: "success",
-  working: null,
-  error: "error",
-  key: "accent",
-  accent: "accent",
-  sep: "muted"
-};
-var BANNER_TOKENS = { error: "error", warning: "warning", notice: "accent", ask: "accent" };
-var ESC = "\x1B[";
-var colored = (token, text) => token === null ? text : `${ESC}38;5;${FIRST_CODE + TOKENS.indexOf(token)}m${text}${ESC}39m`;
-var ternStyle = {
-  bold: (text) => `${ESC}1m${text}${ESC}22m`,
-  dim: (text) => `${ESC}2m${text}${ESC}22m`,
-  inverse: (text) => `${ESC}7m${text}${ESC}27m`,
-  underline: (text) => `${ESC}4m${text}${ESC}24m`,
-  tone: (name, text) => colored(TONE_TOKENS[name], text),
-  banner: (tone, part, text) => part === "line" ? colored(BANNER_TOKENS[tone], text) : text,
-  tint: (tone, share, text) => colored(share >= 0.5 ? TONE_TOKENS[tone === "muted" ? "sep" : tone] : null, text),
-  click: clickMark
-};
-var ATTRIBUTES = new Set([1, 2, 4, 7]);
-var ATTRIBUTE_OFF = { 22: [1, 2], 24: [4], 27: [7] };
-function tokenOf(token, on) {
-  if (on.has(7))
-    return "mark";
-  if (token)
-    return token;
-  if (on.has(1))
-    return "strong";
-  if (on.has(4))
-    return "underline";
-  return on.has(2) ? "muted" : "";
-}
-function lineSpans(line) {
-  const spans = [];
-  const on = new Set;
-  let token = null;
-  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
-    if (!part.startsWith(ESC)) {
-      if (!part)
-        continue;
-      const s = tokenOf(token, on);
-      const last = spans.at(-1);
-      if (last && (last.s ?? "") === s)
-        last.t += part;
-      else
-        spans.push(s ? { t: part, s } : { t: part });
-      continue;
-    }
-    const codes = part.slice(2, -1).split(";").map(Number);
-    for (let i = 0;i < codes.length; i++) {
-      const code = codes[i];
-      if (code === 38 && codes[i + 1] === 5) {
-        token = TOKENS[codes[i + 2] - FIRST_CODE] ?? null;
-        i += 2;
-      } else if (code === 39)
-        token = null;
-      else if (code === 0) {
-        on.clear();
-        token = null;
-      } else if (ATTRIBUTES.has(code))
-        on.add(code);
-      else
-        for (const off of ATTRIBUTE_OFF[code] ?? [])
-          on.delete(off);
-    }
-  }
-  return spans;
-}
-
 // src/host-views.ts
 function frames(tui) {
   const frame = tui.signal(0);
@@ -12953,6 +13176,155 @@ function bandNode(tui, columns, open, review, answer) {
     }
   });
 }
+function buttonNode(tui, b, key) {
+  return tui.jsx("button", {
+    key,
+    text: b.label,
+    keys: b.keys,
+    variant: b.variant,
+    size: "sm",
+    shrink: 0,
+    on: b.isFocused || undefined,
+    disabled: b.isOut || undefined,
+    title: b.title,
+    actions: { click: b.target }
+  });
+}
+var textNode = (tui, key, t) => tui.jsx("text", { key, spans: t.spans.length > 0 ? t.spans : [{ t: " " }], wrap: "word", lines: t.max });
+function rowNode(tui, r) {
+  const { jsx } = tui;
+  const head = jsx("row", {
+    key: "head",
+    gap: "sm",
+    align: "baseline",
+    children: [
+      jsx("text", { key: "title", spans: r.head, wrap: "word", grow: 1 }),
+      ...r.undo ? [buttonNode(tui, r.undo, "undo")] : [],
+      ...r.age ? [jsx("text", { key: "age", spans: [{ t: r.age, s: "muted" }], shrink: 0 })] : []
+    ]
+  });
+  const field = r.field && [
+    jsx("col", {
+      key: "field",
+      role: "inbox.panel.field",
+      children: [
+        jsx("text", { spans: [{ t: `${r.field.hint}:`, s: "muted" }] }),
+        jsx("text", { spans: [{ t: r.field.text }, { t: " ", s: "mark" }], wrap: "word" })
+      ]
+    })
+  ];
+  const buttons = r.buttons.map((b, i) => buttonNode(tui, b, `b${i}`));
+  return jsx("card", {
+    key: r.id,
+    motionKey: r.id,
+    role: "inbox.panel.row",
+    selected: r.isSelected,
+    variant: r.isSelected || r.tone ? undefined : "bare",
+    tone: r.tone ?? undefined,
+    actions: r.target ? { click: r.target } : undefined,
+    children: [
+      head,
+      ...r.lines.map((t, n) => textNode(tui, `l${n}`, t)),
+      ...buttons.length > 0 ? [jsx("row", { key: "buttons", gap: "xs", wrap: true, children: buttons })] : [],
+      ...field ?? [],
+      ...r.status ? [textNode(tui, "status", { spans: r.status })] : []
+    ]
+  });
+}
+function blockNode(tui, b, width, click) {
+  const { jsx } = tui;
+  if (b.kind === "row")
+    return rowNode(tui, b);
+  if (b.kind === "note")
+    return textNode(tui, undefined, b.text);
+  if (b.kind === "lines")
+    return jsx("col", { key: "painted", children: ternLines(tui, b.lines, width) });
+  if (b.kind === "heading")
+    return jsx("row", {
+      key: b.id,
+      motionKey: b.id,
+      role: "inbox.panel.heading",
+      gap: "sm",
+      align: "center",
+      children: [
+        jsx("text", { key: "head", spans: b.head, shrink: 0 }),
+        ...b.count ? [jsx("badge", { key: "count", text: String(b.count) })] : [],
+        jsx("spacer", { key: "gap", grow: 1 }),
+        ...b.aside ? [jsx("text", { key: "aside", spans: [{ t: b.aside, s: "muted" }], shrink: 0 })] : []
+      ]
+    });
+  return jsx("section", {
+    key: b.id,
+    motionKey: b.id,
+    role: "inbox.panel.fold",
+    head: b.isSelected ? [{ t: "\u276F ", s: "accent" }, ...b.head] : b.head,
+    collapsible: true,
+    collapsed: !b.isOpen,
+    onToggle: () => click(b.target),
+    children: b.isOpen ? b.children.map((c) => blockNode(tui, c, width, click)) : []
+  });
+}
+function nativeNodes(tui, view, width, click) {
+  const { jsx } = tui;
+  const pick = (id) => {
+    const tab = view.tabs.find((t) => t.id === id);
+    if (tab)
+      click(tab.target);
+  };
+  const tabs = jsx("tabs", {
+    key: "tabs",
+    items: view.tabs.map((t) => ({
+      id: t.id,
+      label: t.count ? [{ t: `${t.label} ` }, { t: t.count, s: t.countTone ?? "muted" }] : t.label
+    })),
+    active: view.active,
+    grow: 1,
+    onSelect: pick,
+    onActivate: pick
+  });
+  const hints = view.hints.map((h, n) => jsx("row", {
+    key: `hint${n}`,
+    gap: "xs",
+    align: "center",
+    shrink: 0,
+    children: [jsx("kbd", { keys: h.keys }), jsx("text", { spans: [{ t: h.label, s: "muted" }] })]
+  }));
+  return [
+    jsx("row", {
+      key: "bar",
+      align: "center",
+      gap: "sm",
+      children: [tabs, ...view.close ? [buttonNode(tui, view.close, "close")] : []]
+    }),
+    ...view.banners.map((b, n) => jsx("card", {
+      key: `banner${n}`,
+      tone: b.tone,
+      role: "inbox.panel.notice",
+      children: [
+        jsx("text", { spans: [{ t: b.lead, s: "strong" }, ...b.body ? [{ t: ` ${b.body}` }] : []], wrap: "word" })
+      ]
+    })),
+    jsx("col", {
+      key: "body",
+      role: "inbox.panel.body",
+      gap: "xs",
+      transition: "layout",
+      children: view.body.map((b) => blockNode(tui, b, width, click))
+    }),
+    jsx("row", {
+      key: "footer",
+      role: "inbox.panel.footer",
+      gap: "md",
+      align: "center",
+      wrap: true,
+      children: [
+        ...hints,
+        jsx("spacer", { key: "gap", grow: 1 }),
+        jsx("text", { key: "model", spans: [{ t: view.model, s: "muted" }], truncate: "end" })
+      ]
+    })
+  ];
+}
 function panelNode(tui, isTern, columns, open) {
   const { frame, redraw } = frames(tui);
   const panel = open(redraw);
@@ -12974,17 +13346,20 @@ function panelNode(tui, isTern, columns, open) {
     });
     return { node, panel };
   }
+  const click = (target) => {
+    panel.click(target);
+    redraw();
+  };
   const node = tui.jsx("col", {
     ...keys,
     role: "inbox.panel",
-    onAction: (target) => {
-      panel.click(target);
-      redraw();
-    },
+    gap: "sm",
+    onAction: click,
     children: () => {
       frame();
       const width = ternColumns(columns());
-      return ternLines(tui, panel.render(width), width);
+      const view = panel.describe(width);
+      return view ? nativeNodes(tui, view, width, click) : ternLines(tui, panel.render(width), width);
     }
   });
   return { node, panel };

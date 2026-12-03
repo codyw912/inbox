@@ -10,7 +10,7 @@ Use `/inbox` if your terminal reserves the shortcut. In a configured Herdr app t
 
 With the shared inbox on, `/inbox full` adds an **Others** tab (`5`), which counts and lists every other session's open questions, tasks and findings under each session's name and host, with the same buttons as Asks and Finds. A press there reads "Sending…" until that session applies it. Ended sessions fold at the bottom, shut at first; their rows offer Dismiss and **Open session** (`o`), which closes the panel and switches omp to that session.
 
-In Tern, the band and `/inbox full` draw as native text in Tern's own colors. In `/inbox full`, click a tab to show it, a row's title to select it, a closed group to open it, or a button to press it. The Status page's buttons take keys only.
+In Tern, `/inbox full` draws as Tern's own controls: a tab bar with each tab's count, a Close button, rows as cards, buttons as Tern buttons with their keys, the closed groups as sections that fold, and the keys in the footer as keycaps. Click a tab to show it, a row to select it, a closed group to open it, a button to press it, or Undo on a settled row to undo it. The Status page, PRs and Help still draw as native text in Tern's colors, and the Status page's buttons take keys only. The band draws as native text too.
 
 A choice closes the question, and a note on it goes to the agent with it. A typed answer keeps the question open for more discussion, and a note goes with it too. A busy agent receives the replies as one follow-up. If the agent changes a question while the card is open, that batch is not sent and the card says why.
 

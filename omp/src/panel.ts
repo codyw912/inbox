@@ -211,7 +211,8 @@ export function render(
 
 /**
  * The panel's lines, and the Status page's scroll clamped to what the panel can show. With `minHeight`, blank lines
- * above the footer make the panel at least that tall.
+ * above the footer make the panel at least that tall. `body` is the lines between the tab bar's notices and the
+ * footer, and `isPageScrolling` whether the page runs past them, for a look that draws its own tab bar and footer.
  */
 export function drawPanel(
   screen: PanelScreen,
@@ -221,7 +222,14 @@ export function drawPanel(
   style: Style,
   height?: number,
   minHeight = 0,
-): { lines: string[]; pageTop: number; isRevealed: boolean; shownSubjects: string[] } {
+): {
+  lines: string[]
+  body: string[]
+  isPageScrolling: boolean
+  pageTop: number
+  isRevealed: boolean
+  shownSubjects: string[]
+} {
   const d: Draw = { screen, ui, width, now, style }
   const entries = entriesOf(screen, ui, ui.tab, now)
   const selected = resolveSelected(linesOf(entries), ui.selectedId)
@@ -330,8 +338,12 @@ export function drawPanel(
     ? subjectAt.filter(([, at]) => at >= shownLines.start && at < shownLines.end).map(([id]) => id)
     : []
 
+  const shownBody = shown.map(l => fit(l, width))
+
   return {
-    lines: [...head, ...shown, ...blanks(shown), ...foot].map(l => fit(l, width)),
+    lines: [...head.map(l => fit(l, width)), ...shownBody, ...blanks(shown), ...foot.map(l => fit(l, width))],
+    body: shownBody,
+    isPageScrolling: isPageTaller,
     pageTop,
     isRevealed,
     shownSubjects,

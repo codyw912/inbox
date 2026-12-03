@@ -126,10 +126,12 @@ export function tabBar(d: Draw): string {
   return spread(lineOf(naming, layout), ui.isHelpShown ? '' : s.dim('esc to close '), width)
 }
 
-export function footer(d: Draw, isPageScrolling: boolean): string[] {
-  const { screen, ui, width, style: s } = d
-  const out: string[] = [s.dim('─'.repeat(width))]
-  const hints =
+/** A footer hint: the key, then what it does, as "↵ press". */
+type Hint = { key: string; label: string }
+
+/** The footer's key hints for what the panel shows now. */
+export function footerHints(screen: PanelScreen, ui: PanelUi, isPageScrolling: boolean): Hint[] {
+  const texts =
     ui.typing !== null
       ? [
           `↵ ${ui.typing === GOAL_KEYS_ID ? goalSubmitLabel(screen.view.statusPage) : ROW_COPY.send}`,
@@ -150,7 +152,22 @@ export function footer(d: Draw, isPageScrolling: boolean): string[] {
               'tab switch',
               '? help',
             ]
-  const model = `${screen.modelName ? `inbox model ${screen.modelName}` : 'no inbox model: set @inbox'} `
+
+  return texts.map(text => {
+    const [, key = '', label = ''] = /^(j k|\S+) (.*)$/.exec(text) ?? []
+    return { key, label }
+  })
+}
+
+/** The model that runs the inbox update, as the footer names it. */
+export const modelText = (screen: PanelScreen) =>
+  screen.modelName ? `inbox model ${screen.modelName}` : 'no inbox model: set @inbox'
+
+export function footer(d: Draw, isPageScrolling: boolean): string[] {
+  const { screen, ui, width, style: s } = d
+  const out: string[] = [s.dim('─'.repeat(width))]
+  const hints = footerHints(screen, ui, isPageScrolling).map(h => `${h.key} ${h.label}`)
+  const model = `${modelText(screen)} `
   const hintLine = ` ${hints.map(h => s.dim(h)).join(` ${s.tone('sep', '·')} `)}`
   const fitsBesideHints = width - visibleLength(hintLine) - visibleLength(model) >= 2
   if (fitsBesideHints) out.push(spread(hintLine, s.dim(model), width))
