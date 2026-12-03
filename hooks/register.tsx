@@ -64,7 +64,7 @@ import { heardCall } from './call-record'
 import { fetchPrs as fetchSessionPrs, isPrFetchDue, isPrPollDue, PR_POLL_MS } from './host-prs'
 import { tabPrs } from './pr-fetch'
 import type { FetchAsk } from './pr-fetch'
-import { prSharedStore } from './mod-pr-shared'
+import { sessionHost } from './mod-session-host'
 import { refreshStatus, type StatusCall, type StatusRecords } from './status-records'
 import { configFolder, recordsFolder, statusRecords, type EngineCalls } from './mod-engine-calls'
 import { startPress, wakeAfterSettle as wakeSessionAfterSettle } from './host-press'
@@ -95,8 +95,7 @@ import {
   TURN_BOX_TOOL,
   turnBoxText,
 } from './claude'
-import { ghIn } from './gh'
-import { isGhUnstartable, pathProbe, placeChange, runOf, sessionFolder } from './mod-commands'
+import { pathProbe, placeChange, runOf, sessionFolder } from './mod-commands'
 import type { HerdrFile } from './herdr-press-file'
 import { applyHerdrFile } from './herdr-app'
 import {
@@ -112,19 +111,15 @@ import {
 import { listenForSharedPresses, publishShared, type SharedCalls } from './mod-shared'
 import {
   clickOthersTitle,
+  foldOthers,
   followOthers,
   isOthersOn,
-  noteOpened,
-  openSessionText,
-  OTHERS_ENDED_FOLD,
   othersNow,
   othersRowOf,
-  sendOthersPress,
-  setEndedOpen,
+  pressOthersRow,
+  type OthersEngine,
 } from './mod-others'
 import { paneOthers } from './mod-others-pane'
-import { openSessionResult } from './others-presses'
-import type { OthersRow } from './others-tab'
 import { ago, cellWidth, turnReply } from './text'
 import { demoAfterPress, demoReplied, demoSent, type DemoSent } from './press-effects'
 import { isPressConfirmed, type Effect } from './press-reducer'
@@ -266,7 +261,6 @@ import {
   PRESENT,
   resultsOrder,
   type SavedRecord,
-  updating,
   withLoadedToolFields,
   type LoadedBy,
   withoutRowActions,
@@ -411,6 +405,22 @@ function sharedCalls($: EngineInterface): SharedCalls {
   }
 }
 
+function othersEngine($: EngineInterface): OthersEngine {
+  return {
+    calls: () => sharedCalls($),
+    redraw: () => redraw($),
+    clearField: id => (
+      openFields.delete(id),
+      Promise.all([
+        update($, TYPING, t => (t === id ? null : t)),
+        update($, DRAFTS, ({ [id]: _sent, ...rest }) => rest),
+      ])
+    ),
+    copy: (effect, surface) => perform($, effect, surface),
+    later: (ms, run) => later($, ms, run),
+  }
+}
+
 function publishStatus($: EngineInterface, isEnding = false): Promise<boolean> {
   const drawn = async () => {
     const [session, dialogs, unreadable] = await Promise.all([read($, SESSION), read($, DIALOGS), read($, UNREADABLE)])
@@ -525,7 +535,7 @@ async function clearingDialog<T>($: EngineInterface, key: string, run: () => Pro
 }
 
 // The plugin directory refuses `$` passed to a function that another of the mod's files declares, so every
-// function that takes `$`, the session's storage and the SessionHost included, lives in this file.
+// function that takes `$`, the session's storage and the SessionHost's engine calls included, lives in this file.
 
 const OLD_LEDGER = atom({ plugin: 'inbox', key: 'ledger' } as const, EMPTY)
 const OLD_PRESENCE = atom({ plugin: 'inbox', key: 'presence' } as const, NO_OLD_PRESENCE)
@@ -730,57 +740,6 @@ async function deliver($: EngineInterface, owner: Owner, text: string, deliveryI
   return outcome
 }
 
-/** The mod's SessionHost for the conversation `owner`, with copies going to `surface`. */
-function sessionHost(
-  $: EngineInterface,
-  owner: Owner,
-  opts: {
-    /** Changes the session, with what the drawing does after each write. */
-    update: SessionHost<Session>['update']
-    surface?: UiPressArgument['surface']
-    settleWindowMs: number
-    onGhMissing: (isMissing: boolean) => void
-    /** Fetches the session's PRs, and resolves once that fetch ends. */
-    refreshPrs: () => Promise<void>
-  },
-): SessionHost<Session> {
-  // gh is taken to start until a run fails. Then `find` asks it for its version, which only an unstartable gh refuses.
-  let ghFound: string | null | undefined = 'gh'
-
-  return {
-    now: () => $.clock.now(),
-    read: async () => {
-      if (isCurrent(owner)) return upgradeSession(await read($, SESSION))
-      const saved = await readSettled(saveEngine($), owner.id)
-      return saved?.session ? upgradeSession(saved.session) : emptySession()
-    },
-    update: opts.update,
-    exclusive: fn => updating.run(owner.id, fn),
-    ask: (prompt, system, _kind, report) => askInboxModel($, prompt, system, 45_000, report),
-    deliver: (_s, text, deliveryId) => deliver($, owner, text, deliveryId),
-    isDeliveryHeldUntilRun: true,
-    perform: async (_s, effect) => (opts.surface ? perform($, effect, opts.surface) : COPY_FAILURES['no-surface']),
-    refreshPrs: opts.refreshPrs,
-    gh: {
-      shared: prSharedStore(saveEngine($)),
-      find: async () => {
-        if (ghFound === undefined) ghFound = (await isGhUnstartable(commandCalls($))) ? null : 'gh'
-        return ghFound
-      },
-      forget: () => {
-        ghFound = undefined
-      },
-      run: (_s, _bin, onUnstartable) => async args =>
-        ghIn(runOf(commandCalls($)), 'gh', (await sessionFolder(commandCalls($))) ?? '', onUnstartable)(args),
-      noteMissing: opts.onGhMissing,
-    },
-    settleWindowMs: opts.settleWindowMs,
-    comparePage: comparePagePath($.plugin.root),
-    compareInBackground: isCompareInBackground('claude-code'),
-    newId: () => crypto.randomUUID(),
-  }
-}
-
 /** Changes the ledger of `owner`'s session. */
 function commitLedger(
   $: EngineInterface,
@@ -865,34 +824,6 @@ async function toggleRow($: EngineInterface, id: string | null, isAll?: unknown)
   if (isCollapsed) await update($, SELECTION, s => pinnedOn(s, tab, row, index))
   await saveCollapse($, row, isCollapsed)
   if (!isCollapsed) await select($, tab, row, index)
-}
-
-/** A press on another session's row in the Others tab, sent to that session. */
-async function pressOthersRow($: EngineInterface, row: OthersRow, p: RowPress) {
-  if (p.action === 'type') {
-    openFields.delete(p.id)
-    await Promise.all([
-      update($, TYPING, t => (t === p.id ? null : t)),
-      update($, DRAFTS, ({ [p.id]: _sent, ...rest }) => rest),
-    ])
-  }
-  await sendOthersPress(sharedCalls($), row, p, await $.clock.now())
-  await redraw($)
-}
-
-/** Open session on an ended session's row: copies the command that opens it, with its result on the row. */
-async function openOthersSession($: EngineInterface, id: string, surface: UiPressArgument['surface']) {
-  const text = openSessionText(id)
-  const at = await $.clock.now()
-  const effect = { is: 'copy' as const, text: text ?? '' }
-  noteOpened(id, openSessionResult(effect, at), at)
-  await redraw($)
-  const name = 'the command that opens it'
-  const error =
-    text === null ? 'no command opens it' : await perform($, { kind: 'copy', text, name, isCommand: true }, surface)
-  noteOpened(id, openSessionResult(effect, at, error), at)
-  await redraw($)
-  later($, SETTLED_MS, () => (noteOpened(id, null, at), redraw($)))
 }
 
 function commandCalls($: EngineInterface): EngineCalls {
@@ -1086,16 +1017,21 @@ function recordsOf($: EngineInterface, owner: Owner): StatusRecords | undefined 
 
 /** The mod's SessionHost for `owner`'s conversation. A press passes its surface, which copies go to. */
 function hostOf($: EngineInterface, owner: Owner, surface?: UiPressArgument['surface']): SessionHost<Session> {
-  return sessionHost($, owner, {
-    update: change => commit($, owner, change),
+  return sessionHost(
+    {
+      calls: commandCalls($),
+      saves: saveEngine($),
+      pluginRoot: $.plugin.root,
+      drawn: () => read($, SESSION),
+      ask: (prompt, system, report) => askInboxModel($, prompt, system, 45_000, report),
+      deliver: (text, deliveryId) => deliver($, owner, text, deliveryId),
+      perform: (effect, at) => perform($, effect, at),
+      update: change => commit($, owner, change),
+      refreshPrs: () => fetchPrs($, true, true),
+    },
+    owner,
     surface,
-    settleWindowMs: SETTLED_MS,
-    onGhMissing: isGhMissing =>
-      void commit($, owner, s =>
-        s.prViews.isGhMissing === isGhMissing ? s : { ...s, prViews: { ...s.prViews, isGhMissing } },
-      ).catch(() => undefined),
-    refreshPrs: () => fetchPrs($, true, true),
-  })
+  )
 }
 
 async function tick($: EngineInterface) {
@@ -1594,10 +1530,7 @@ async function showAsk($: EngineInterface, askId: string) {
 /** A set, not a toggle: a second click before the redraw posts the same state, so a double-click leaves it unfolded. */
 async function setFold($: EngineInterface, key: string, isUnfolded: unknown, isAll?: unknown) {
   const fold = foldOf(key)
-  if (key === OTHERS_ENDED_FOLD && typeof isUnfolded === 'boolean') {
-    setEndedOpen(isUnfolded)
-    return void (await redraw($))
-  }
+  if (foldOthers(key, isUnfolded)) return void (await redraw($))
   if (!fold || typeof isUnfolded !== 'boolean') return
   if (isAll) return foldAll($, isUnfolded)
   await ('kind' in fold
@@ -1773,7 +1706,7 @@ async function wakeForHeldSends($: EngineInterface) {
 
 async function runPress($: EngineInterface, p: RowPress | PrPress, surface: UiPressArgument['surface']) {
   const other = isPrPress(p) ? null : othersRowOf(p.id)
-  if (other && !isPrPress(p)) return pressOthersRow($, other, p)
+  if (other && !isPrPress(p)) return pressOthersRow(othersEngine($), other, p)
   const mayStayOnRow = isPrPress(p)
     ? ['pr-open', 'pr-refresh', 'thread-open', 'log', 'check-rerun'].includes(p.action)
     : p.action === 'step'
@@ -2149,11 +2082,7 @@ async function initializeInbox($: EngineInterface) {
   const press = (id: string, f: HerdrFile) => herdrPress($, id, f)
   const herdr = await listenForHerdrPresses(herdrCalls($), () => conversation.id, press)
   const shared = listenForSharedPresses(sharedCalls($), () => conversation.id, press)
-  const others = followOthers(
-    sharedCalls($),
-    () => conversation.id,
-    () => void redraw($),
-  )
+  const others = followOthers(othersEngine($), () => conversation.id)
   mod.stopHerdrPresses = () => (herdr(), shared(), others())
   // After loadConversation, which brings saved state up to date. A band or pane drawn while the mod was off read no
   // state, so no state write draws it again.
@@ -3401,7 +3330,8 @@ export const register: Register = on => {
         ? paneOthers(
             rowsBase,
             { view, terminalText, inlineText, divided, emptyState, section, sections, groupTitle, titleGap, foldRow },
-            { ...handlers, openSession: (id, surface) => openOthersSession($, id, surface), redraw: () => redraw($) },
+            handlers,
+            othersEngine($),
             othersTab,
           )
         : null

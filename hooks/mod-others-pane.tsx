@@ -1,9 +1,9 @@
-import type { UiPressArgument } from 'claude-code'
 import { emptyTab } from './empty-tab'
 import type { EmptyTab } from './empty-tab'
 import {
   isEndedOpen,
   moveOthers,
+  openOthersSession,
   OTHERS_ENDED_FOLD,
   othersAt,
   othersCollapsed,
@@ -11,6 +11,7 @@ import {
   pressOthersTitle,
   setEndedOpen,
 } from './mod-others'
+import type { OthersEngine } from './mod-others'
 import { OPEN_SESSION } from './others-presses'
 import type { OthersGroup, OthersRow, OthersTab } from './others-tab'
 import { paneAskRows } from './pane-asks'
@@ -46,17 +47,15 @@ export function paneOthers(
     Pick<PaneRowParts, 'section' | 'sections' | 'groupTitle' | 'titleGap' | 'foldRow'> & {
       emptyState: (empty: EmptyTab) => JSX.Element
     },
-  handlers: PaneHandlers & {
-    openSession: (id: string, surface: UiPressArgument['surface']) => Promise<void>
-    redraw: () => Promise<unknown>
-  },
+  handlers: PaneHandlers,
+  engine: OthersEngine,
   tab: OthersTab,
 ) {
   const { now, look, Text, pal, optionsShown, Box, blankLine, desktopFrame } = rowsBase
   const ids = othersRows(tab).map(r => r.id)
   const changed = (change: () => void) => {
     change()
-    void handlers.redraw()
+    void engine.redraw()
   }
   const { listRow } = paneRows(
     { ...rowsBase, indexOf: new Map(ids.map((id, n) => [id, n])), at: othersAt(ids), collapsed: othersCollapsed() },
@@ -86,7 +85,7 @@ export function paneOthers(
       key: `open-session-${o.id}`,
       ...OPEN_SESSION,
       kind: 'local',
-      onPress: press => handlers.openSession(o.id, press.surface),
+      onPress: press => openOthersSession(engine, o.id, press.surface),
     }
 
     return { ...row, moreKeys: () => [...(row.moreKeys?.() ?? []), open] }

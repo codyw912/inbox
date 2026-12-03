@@ -1,3 +1,4 @@
+import type { UiPressArgument } from 'claude-code'
 import type { LocalResult } from '../types'
 import { steppedIndex } from './action-plan'
 import { envelopeIn, isSameSession, sendPress, sharedFileSession, sharedSessions } from './all-sessions'
@@ -5,11 +6,12 @@ import type { HerdrEnvelope } from './herdr'
 import { placeOf, privateFiles } from './mod-shared'
 import type { SharedCalls } from './mod-shared'
 import { openSessionElsewhere } from './others-open'
-import { failOthers, pressOthers, settleOthers } from './others-presses'
+import { failOthers, openSessionResult, pressOthers, settleOthers } from './others-presses'
 import type { OthersPress } from './others-presses'
 import { othersTab } from './others-tab'
 import type { OthersRow, OthersTab } from './others-tab'
 import { actionId, pressText } from './press-labels'
+import type { Effect } from './press-reducer'
 import type { RowPress } from './presses'
 import { SETTLED_MS } from './timing'
 import { publishedSessionsFolder } from './publish-home'
@@ -98,17 +100,32 @@ async function readOnce(calls: SharedCalls, thisId: string): Promise<boolean> {
 }
 
 /**
- * Follows the shared inbox's other sessions: reads them at once and every `OTHERS_POLL_MS`, and calls `redraw` when
- * what the tab draws may have changed. `thisId` is the conversation this process shows, which the tab leaves out.
- * Returns how to stop.
+ * The engine calls the Others tab makes, which only register.tsx may reach. `clearField` closes row `id`'s field and
+ * drops its draft, as a sent reply does. `copy` returns why the copy failed, or null.
  */
-export function followOthers(calls: SharedCalls, thisId: () => string, redraw: () => void): () => void {
+export type OthersEngine = {
+  calls: () => SharedCalls
+  redraw: () => Promise<unknown>
+  clearField: (id: string) => Promise<unknown>
+  copy: (effect: Extract<Effect, { kind: 'copy' }>, surface: UiPressArgument['surface']) => Promise<string | null>
+  later: (ms: number, run: () => unknown) => void
+}
+
+/**
+ * Follows the shared inbox's other sessions: reads them at once and every `OTHERS_POLL_MS`, and redraws when what the
+ * tab draws may have changed. `thisId` is the conversation this process shows, which the tab leaves out. Returns how to
+ * stop.
+ */
+export function followOthers(engine: OthersEngine, thisId: () => string): () => void {
+  const calls = engine.calls()
   let isStopped = false
   let reading: Promise<void> | null = null
   const wake = () => {
     if (reading || isStopped) return
     reading = readOnce(calls, thisId())
-      .then(isChanged => (isChanged && !isStopped ? redraw() : undefined))
+      .then(isChanged => {
+        if (isChanged && !isStopped) void engine.redraw()
+      })
       .catch(err => calls.log(`inbox: could not read the shared inbox: ${err instanceof Error ? err.message : err}`))
       .finally(() => {
         reading = null
@@ -121,6 +138,29 @@ export function followOthers(calls: SharedCalls, thisId: () => string, redraw: (
     isStopped = true
     timer.cancel()
   }
+}
+
+/** A press on another session's row in the Others tab, sent to that session. */
+export async function pressOthersRow(engine: OthersEngine, row: OthersRow, p: RowPress) {
+  if (p.action === 'type') await engine.clearField(p.id)
+  const calls = engine.calls()
+  await sendOthersPress(calls, row, p, await calls.now())
+  await engine.redraw()
+}
+
+/** Open session on an ended session's row: copies the command that opens it, with its result on the row. */
+export async function openOthersSession(engine: OthersEngine, id: string, surface: UiPressArgument['surface']) {
+  const text = openSessionText(id)
+  const at = await engine.calls().now()
+  const effect = { is: 'copy' as const, text: text ?? '' }
+  noteOpened(id, openSessionResult(effect, at), at)
+  await engine.redraw()
+  const name = 'the command that opens it'
+  const error =
+    text === null ? 'no command opens it' : await engine.copy({ kind: 'copy', text, name, isCommand: true }, surface)
+  noteOpened(id, openSessionResult(effect, at, error), at)
+  await engine.redraw()
+  engine.later(SETTLED_MS, () => (noteOpened(id, null, at), engine.redraw()))
 }
 
 const isAlive = (pid: number) => others.live === null || others.live.has(pid)
@@ -163,7 +203,7 @@ export function othersRowOf(id: string): OthersRow | null {
  * whose press is still out sends nothing. A failed write goes to the log, and the row reads that it was not sent, with
  * why, and its button can be pressed again.
  */
-export async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: RowPress, now: number): Promise<void> {
+async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: RowPress, now: number): Promise<void> {
   const home = others.home
   if (!home) return
   const shown = row.row.actions.find(a => actionId(a.press) === actionId(p))
@@ -182,7 +222,7 @@ export async function sendOthersPress(calls: SharedCalls, row: OthersRow, p: Row
 }
 
 /** The command Open session copies for the Others row `id`, run in its session's folder, or null when none opens it. */
-export function openSessionText(id: string): string | null {
+function openSessionText(id: string): string | null {
   const row = othersRowOf(id)
   const envelope = row && envelopes().find(e => isSameSession(e, row))
   const effect = envelope ? openSessionElsewhere(envelope) : null
@@ -191,7 +231,7 @@ export function openSessionText(id: string): string | null {
 }
 
 /** Shows `result` on the Others row `id`, or with null clears the result shown since `at`. */
-export function noteOpened(id: string, result: LocalResult | null, at: number) {
+function noteOpened(id: string, result: LocalResult | null, at: number) {
   if (result) others.opened = { ...others.opened, [id]: result }
   else if (others.opened[id]?.at === at) {
     const { [id]: _done, ...rest } = others.opened
@@ -231,6 +271,14 @@ export const isEndedOpen = (): boolean => others.isEndedOpen
 
 export function setEndedOpen(isOpen: boolean) {
   others.isEndedOpen = isOpen
+}
+
+/** Sets the ended sessions' fold when `key` is its key. False for any other fold. */
+export function foldOthers(key: string, isUnfolded: unknown): boolean {
+  if (key !== OTHERS_ENDED_FOLD || typeof isUnfolded !== 'boolean') return false
+  setEndedOpen(isUnfolded)
+
+  return true
 }
 
 /** A desktop click on an Others row's title, on the tab as last drawn. False for this session's own rows. */
