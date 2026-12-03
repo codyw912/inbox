@@ -109,6 +109,7 @@ import {
   publishToHerdr,
   type HerdrCalls,
 } from './mod-herdr'
+import { listenForSharedPresses, publishShared, type SharedCalls } from './mod-shared'
 import { ago, cellWidth, turnReply } from './text'
 import { demoAfterPress, demoReplied, demoSent, type DemoSent } from './press-effects'
 import { isPressConfirmed, type Effect } from './press-reducer'
@@ -385,14 +386,28 @@ function herdrCalls($: EngineInterface): HerdrCalls {
   }
 }
 
+function sharedCalls($: EngineInterface): SharedCalls {
+  const { stateEnv } = historyEngine($)
+  return {
+    ...herdrCalls($),
+    stateEnv,
+    configFolder: () => configFolder(commandCalls($)),
+    sessionId: () => $.session.id(),
+  }
+}
+
 function publishStatus($: EngineInterface, isEnding = false): Promise<boolean> {
-  return publishToHerdr(herdrCalls($), isEnding ? conversation.id : null, async () => {
+  const drawn = async () => {
     const [session, dialogs, unreadable] = await Promise.all([read($, SESSION), read($, DIALOGS), read($, UNREADABLE)])
 
     const root = (await sessionFolder(commandCalls($))) ?? ''
 
     return { id: conversation.id, root, session, dialogs, isUnread: unreadable === conversation.id }
-  })
+  }
+  const shared = publishShared(sharedCalls($), isEnding, drawn)
+  const herdr = publishToHerdr(herdrCalls($), isEnding ? conversation.id : null, drawn)
+  // An ending conversation is read before the next one replaces it.
+  return isEnding ? shared.then(() => herdr) : herdr
 }
 
 /** Applies a Herdr look's press. False when it is for another conversation. */
@@ -2081,11 +2096,10 @@ async function initializeInbox($: EngineInterface) {
   await loadConversation($, await $.session.id(), 'mod-start')
   void startInHerdr(herdrCalls($), () => redrawPane($))
   mod.stopHerdrPresses?.()
-  mod.stopHerdrPresses = await listenForHerdrPresses(
-    herdrCalls($),
-    () => conversation.id,
-    (id, f) => herdrPress($, id, f),
-  )
+  const press = (id: string, f: HerdrFile) => herdrPress($, id, f)
+  const herdr = await listenForHerdrPresses(herdrCalls($), () => conversation.id, press)
+  const shared = listenForSharedPresses(sharedCalls($), () => conversation.id, press)
+  mod.stopHerdrPresses = () => (herdr(), shared())
   // After loadConversation, which brings saved state up to date. A band or pane drawn while the mod was off read no
   // state, so no state write draws it again.
   $.ui.invalidate('ui.render')

@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { detachedUpdate, STATUS_REFRESH } from './detached-update'
-import { herdrOnWrite } from './host'
+import { codexOnWrite } from './host'
 import { handleHook } from './hook'
 import type { HookInput } from './hook'
 import { dataDir } from './data-dir'
@@ -23,7 +23,7 @@ async function main() {
     now: Date.now,
     startUpdate: id => startUpdate(id),
     startStatusRefresh: id => startUpdate(id, STATUS_REFRESH),
-    onWrite: herdrOnWrite(process.env, run, dir, Date.now),
+    onWrite: codexOnWrite(process.env, run, dir, Date.now),
     run,
   })
   if (out) process.stdout.write(JSON.stringify(out))

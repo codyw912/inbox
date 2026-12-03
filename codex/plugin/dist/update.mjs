@@ -30,7 +30,7 @@ function dataDir(env, pluginRoot) {
 }
 
 // src/host.ts
-import { appendFile, mkdir as mkdir2, rename as rename2, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import { appendFile, chmod, mkdir as mkdir2, rename as rename2, rm, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname as dirname2, join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4231,14 +4231,16 @@ function emptyState(sessionId) {
     delegateCalls: []
   };
 }
-function isPrFetchRunning(s) {
-  if (s.prFetchPid === void 0) return false;
+function isProcessRunning(pid) {
   try {
-    process.kill(s.prFetchPid, 0);
+    process.kill(pid, 0);
     return true;
   } catch (err) {
     return err.code !== "ESRCH";
   }
+}
+function isPrFetchRunning(s) {
+  return s.prFetchPid !== void 0 && isProcessRunning(s.prFetchPid);
 }
 function statePath(dir, sessionId) {
   return join2(dir, "sessions", sessionFile(sessionId));
@@ -4986,6 +4988,13 @@ function publishedSessionPath(appHome, sessionId) {
   return `${publishedSessionsFolder(appHome)}/${sessionFile(sessionId)}`;
 }
 
+// ../hooks/all-sessions.ts
+var ENDED_KEPT_MS = 7 * 24 * 60 * 60 * 1e3;
+function sharedHome(env) {
+  const folder = stateFolder(env);
+  return folder?.startsWith("/") ? folder : null;
+}
+
 // ../hooks/host-prs.ts
 var PRS_HIDDEN_REFRESH_MS = 10 * 6e4;
 
@@ -5069,6 +5078,18 @@ var publishFiles = {
   remove: (path) => rm(path, { force: true }),
   removeFolder: (path) => rm(path, { recursive: true, force: true })
 };
+async function privateFolder(home, folder) {
+  await mkdir2(folder, { recursive: true, mode: 448 });
+  const inbox = join3(home, "inbox");
+  for (let f = folder; f.startsWith(inbox); f = dirname2(f)) await chmod(f, 448);
+}
+var sharedFiles = (home) => ({
+  ...publishFiles,
+  write: async (path, text2) => {
+    await privateFolder(home, dirname2(path));
+    await writeFile2(path, text2, { mode: 384 });
+  }
+});
 var HERDR_LOG_BYTES = 64 * 1024;
 function herdrLog(dir) {
   const path = join3(dir, "herdr.log");
@@ -5083,6 +5104,19 @@ function herdrLog(dir) {
     await (size > HERDR_LOG_BYTES ? writeFile2(path, line) : appendFile(path, line));
   })().catch(() => void 0);
 }
+function codexSource(id, s, terminal, writtenAt) {
+  return {
+    host: "codex",
+    agent: CODEX.agent,
+    sessionId: id,
+    terminal,
+    writtenAt,
+    projectFolder: s.root,
+    isFetchingPrs: isPrFetchRunning(s),
+    version: "0.5.0",
+    isNextBuild: existsSync(join3(dirname2(dirname2(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK))
+  };
+}
 function herdrOnWrite(env, run2, dir, now, log = herdrLog(dir)) {
   const target = herdrTarget(env);
   if (!target) return void 0;
@@ -5093,23 +5127,7 @@ function herdrOnWrite(env, run2, dir, now, log = herdrLog(dir)) {
       const s = await readState(dir, id);
       const at = now();
       const seq = s.writtenAt ?? at;
-      const isPublished = target.kind === "terminal" && await publishedSession(
-        publishFiles,
-        target.appHome,
-        {
-          host: "codex",
-          agent: CODEX.agent,
-          sessionId: id,
-          terminal: target.terminal,
-          writtenAt: seq,
-          projectFolder: s.root,
-          isFetchingPrs: isPrFetchRunning(s),
-          version: "0.5.0",
-          isNextBuild: existsSync(join3(dirname2(dirname2(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK))
-        },
-        s,
-        log
-      );
+      const isPublished = target.kind === "terminal" && await publishedSession(publishFiles, target.appHome, codexSource(id, s, target.terminal, seq), s, log);
       const tokens = herdrTokens(s.ledger, s.stop, viewOf(s, at), []);
       const r = { target, tokens, session: isPublished ? id : null, seq };
       const key = herdrReportKey(r);
@@ -5118,6 +5136,29 @@ function herdrOnWrite(env, run2, dir, now, log = herdrLog(dir)) {
       await updateState(dir, id, (saved) => ({ ...saved, herdrReport: { key, seq } }));
     }).catch(() => void 0);
   };
+}
+function sharedOnWrite(env, dir, now, log) {
+  const home = sharedHome(env);
+  if (!home) return void 0;
+  return async (written) => {
+    const id = written.sessionId;
+    await withLock(`${statePath(dir, id)}.shared`, async () => {
+      const s = await readState(dir, id);
+      const { ownerPid } = s;
+      if (ownerPid === void 0) return;
+      const source = {
+        ...codexSource(id, s, "", s.writtenAt ?? now()),
+        ...isProcessRunning(ownerPid) && { pid: ownerPid },
+        reopen: { kind: "command", argv: ["codex", "resume", id] }
+      };
+      await publishedSession(sharedFiles(home), home, source, s, log);
+    }).catch(() => void 0);
+  };
+}
+function codexOnWrite(env, run2, dir, now, log = herdrLog(dir)) {
+  const writes = [herdrOnWrite(env, run2, dir, now, log), sharedOnWrite(env, dir, now, log)].filter((w) => w !== void 0);
+  if (writes.length === 0) return void 0;
+  return async (s) => void await Promise.all(writes.map((write) => write(s)));
 }
 
 // src/question-history.ts
@@ -6479,7 +6520,7 @@ async function main() {
   const cli = cliPath ?? await findCli(process.env, run, process.ppid);
   const personHome = process.env.CODEX_HOME || join7(homedir3(), ".codex");
   const ask = codexAsk(run, cli, dir, personHome);
-  const onWrite = herdrOnWrite(process.env, run, dir, Date.now);
+  const onWrite = codexOnWrite(process.env, run, dir, Date.now);
   const records = existsSync2(join7(pluginRoot, NEXT_BUILD_MARK)) ? statusRecords(dir, sessionId) : void 0;
   if (isStatusRefresh) await refreshStatus2(dir, sessionId, ask, Date.now, onWrite, records);
   else await runUpdates2(dir, sessionId, ask, Date.now, onWrite, records);

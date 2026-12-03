@@ -410,8 +410,11 @@ export type EnvelopeSource = {
   reopen?: Reopen
 }
 
-/** How to open a session again: for omp, its session file, which omp's `switchSession` takes. */
-type Reopen = { kind: 'omp-session'; file: string }
+/**
+ * How to open a session again: for omp, its session file, which omp's `switchSession` takes. For Claude Code and Codex,
+ * the command that resumes it, run in its project folder.
+ */
+type Reopen = { kind: 'omp-session'; file: string } | { kind: 'command'; argv: readonly string[] }
 
 /**
  * The file a host publishes for the Herdr look. It has `projectFolder` only when that is an absolute path. `trimmed` is set when the host left out closed items the view does not

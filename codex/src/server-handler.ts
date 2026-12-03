@@ -13,8 +13,9 @@ import { run } from './run'
 import { useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
 import { listHooksTrust } from './hook-trust'
-import { herdrLog, herdrOnWrite } from './host'
-import { codexHerdrAsk, followCodexPresses, startCodexInHerdrApp } from './server-herdr'
+import { codexOnWrite, herdrLog } from './host'
+import { codexHerdrAsk, followCodexPresses, followSharedCodexPresses, startCodexInHerdrApp } from './server-herdr'
+import { sharedHome } from '../../hooks/all-sessions'
 import { COMPARE_PAGE_FILE } from '../../hooks/press-messages'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 
@@ -42,14 +43,16 @@ function devPageIn(dir: string): () => Promise<string | null> {
  * needs Codex restarted, and a loader from before `isPluginFolderGone` passes only the first two. `startUpdate` starts
  * an update outside this process; a loader from before it passes none, and a tab then opens without catching its chat up.
  */
-/** Where the running handler keeps how to stop its press watcher, so a reloaded handler stops the one before it. */
+/** Where the running handler keeps how to stop its press watchers, so a reloaded handler stops the ones before it. */
 const HERDR_PRESSES = Symbol.for('inbox.herdrPresses')
 
+/** Applies the presses the Herdr look writes for this terminal's chats, and those other sessions write for this server's. */
 function followHerdrPresses(log: (text: string) => void) {
   return (apply: Parameters<typeof followCodexPresses>[1]) => {
     const shared = globalThis as { [HERDR_PRESSES]?: (() => void) | null }
     shared[HERDR_PRESSES]?.()
-    shared[HERDR_PRESSES] = followCodexPresses(process.env, apply, log)
+    const stops = [followCodexPresses(process.env, apply, log), followSharedCodexPresses(process.env, apply, log)]
+    shared[HERDR_PRESSES] = () => stops.forEach(stop => stop?.())
   }
 }
 
@@ -80,8 +83,9 @@ export function createHandler(
     isPluginFolderGone,
     isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
     comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),
-    onWrite: herdrOnWrite(process.env, run, dir, Date.now, log),
+    onWrite: codexOnWrite(process.env, run, dir, Date.now, log),
     followHerdrPresses: followHerdrPresses(log),
+    ...(sharedHome(process.env) && { ownerPid: process.pid }),
     herdrAsk: codexHerdrAsk(process.env, join(here, 'herdr-mod')),
     openCatchUp: startUpdate && {
       codexHome,

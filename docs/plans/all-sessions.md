@@ -1,6 +1,6 @@
 # One inbox across sessions
 
-Status: building. Phase 1 is built: the shared home, the owner check, the sweep and the grouped view, in `hooks/all-sessions.ts` and `hooks/all-sessions-view.ts`. Phase 2 is built: omp publishes the session it shows to the shared home on each save, in any terminal, applies the presses written there for it, and sweeps ended sessions once per start, in `omp/src/host-shared.ts`, `host-sessions.ts` and `host-presses.ts`. Phases 3 to 6 are not built.
+Status: building. Phase 1 is built: the shared home, the owner check, the sweep and the grouped view, in `hooks/all-sessions.ts` and `hooks/all-sessions-view.ts`. Phase 2 is built: omp publishes the session it shows to the shared home on each save, in any terminal, applies the presses written there for it, and sweeps ended sessions once per start, in `omp/src/host-shared.ts`, `host-sessions.ts` and `host-presses.ts`. Phase 5 is built: Claude Code publishes each conversation and applies its presses in `hooks/mod-shared.ts`, and Codex in `codex/src/host.ts` and `codex/src/server-herdr.ts`, with the MCP server as each chat's owner. Phases 3, 4 and 6 are not built.
 
 Today each session has its own inbox. A person who runs five sessions has five inboxes, and sees one at a time. In omp the review card then works much like omp's own ask tool. This plan adds one place where every session's open questions, tasks and findings show together, and where the person can answer them.
 

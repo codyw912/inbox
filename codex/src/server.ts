@@ -69,10 +69,15 @@ export type ServerDeps = {
     codexHome: string
     startUpdate: (sessionId: string) => void
   }
-  /** Reports each state the server writes to the Herdr app terminal Codex runs in. */
+  /** Reports each state the server writes to the Herdr app terminal Codex runs in, and to the shared inbox. */
   onWrite?: OnWrite
-  /** Starts applying the presses the Herdr look writes, with `apply`. */
+  /** Starts applying the presses the Herdr look and other sessions write, with `apply`. */
   followHerdrPresses?: (apply: (sessionId: string, file: HerdrFile) => Promise<void>) => void
+  /**
+   * The process id the server saves as the owner of each chat a tool call names, for the shared inbox: the process
+   * that applies the presses other sessions write for it. Without it, the server saves none.
+   */
+  ownerPid?: number
   /** The question before the tab installs the inbox's Herdr mod. Without it, the tab never asks. */
   herdrAsk?: CodexHerdrAsk
 }
@@ -98,10 +103,21 @@ export function makeServer(given: ServerDeps): Server {
   const deps = { ...given, onWrite: onWrite && (async (s: SessionState) => void onWrite(s).catch(() => undefined)) }
   const { dir, now } = deps
   const prunedFor = new Set<string>()
+  /** The chats this server has saved itself as the owner of. */
+  const owned = new Set<string>()
   /** Each chat's newest turn in its rollout, as its last view read it. */
   const newestTurns = new Map<string, string>()
   const hooksTrustNow = makeHooksTrustNow(deps, newestTurns)
   const catchUpOnOpen = makeCatchUpOnOpen(deps)
+
+  /** Saves this server as the owner of chat `id`, once per chat, so the chat's next publishes name it. */
+  async function own(id: string) {
+    const pid = deps.ownerPid
+    if (pid === undefined || owned.has(id)) return
+    if ((await readState(dir, id)).ownerPid !== pid)
+      await codexStore(dir, id, now, deps.onWrite).update(s => ({ ...s, ownerPid: pid }))
+    owned.add(id)
+  }
 
   const currentPage = async () => (await deps.devPage?.()) ?? deps.tabHtml
   const background = makeBackground()
@@ -222,6 +238,7 @@ export function makeServer(given: ServerDeps): Server {
         const args = (params?.arguments ?? {}) as Record<string, unknown>
         const session = sessionOf(params)
         try {
+          if (session) await own(session).catch(() => undefined)
           const result = ok(await callTool(name, args, session, turnOf(params)))
           if (session && !prunedFor.has(session)) {
             prunedFor.add(session)

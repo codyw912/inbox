@@ -1,15 +1,17 @@
-import { appendFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isPrFetchRunning, statePath, readState, tryWithLock, updateState, withLock } from './state'
+import { isPrFetchRunning, isProcessRunning, statePath, readState, tryWithLock, updateState, withLock } from './state'
 import type { SessionState } from './state'
 import { viewOf } from './core'
 import { CODEX } from './texts'
 import type { Run } from '../../hooks/gh'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
+import { sharedHome } from '../../hooks/all-sessions'
 import { herdrReporter, herdrReportKey, herdrTarget, herdrTokens } from '../../hooks/herdr'
+import type { EnvelopeSource } from '../../hooks/herdr'
 import { publishedSession } from '../../hooks/herdr-app'
 import type { PublishFiles } from '../../hooks/herdr-app'
 import type { SessionHost } from '../../hooks/session-host'
@@ -58,6 +60,25 @@ const publishFiles: PublishFiles = {
   removeFolder: path => rm(path, { recursive: true, force: true }),
 }
 
+/**
+ * Makes `folder` in the shared inbox under `home` owner-only, 0700, with each folder from `<home>/inbox` down to it,
+ * since `mkdir` sets the mode only on the folders it makes.
+ */
+export async function privateFolder(home: string, folder: string): Promise<void> {
+  await mkdir(folder, { recursive: true, mode: 0o700 })
+  const inbox = join(home, 'inbox')
+  for (let f = folder; f.startsWith(inbox); f = dirname(f)) await chmod(f, 0o700)
+}
+
+/** As `publishFiles`, for the shared inbox under `home`, which only its owner reads: folders 0700 and files 0600. */
+const sharedFiles = (home: string): PublishFiles => ({
+  ...publishFiles,
+  write: async (path, text) => {
+    await privateFolder(home, dirname(path))
+    await writeFile(path, text, { mode: 0o600 })
+  },
+})
+
 /** The most `herdr.log` holds before the next line starts it over. */
 const HERDR_LOG_BYTES = 64 * 1024
 
@@ -78,6 +99,21 @@ export function herdrLog(dir: string): (text: string) => void {
       await mkdir(dir, { recursive: true })
       await (size > HERDR_LOG_BYTES ? writeFile(path, line) : appendFile(path, line))
     })().catch(() => undefined)
+}
+
+/** Who publishes the chat `id`, as the Herdr look and the shared inbox read it. */
+function codexSource(id: string, s: SessionState, terminal: string, writtenAt: number): EnvelopeSource {
+  return {
+    host: 'codex',
+    agent: CODEX.agent,
+    sessionId: id,
+    terminal,
+    writtenAt,
+    projectFolder: s.root,
+    isFetchingPrs: isPrFetchRunning(s),
+    version: VERSION,
+    isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
+  }
 }
 
 /**
@@ -111,23 +147,7 @@ export function herdrOnWrite(
       const seq = s.writtenAt ?? at
       const isPublished =
         target.kind === 'terminal' &&
-        (await publishedSession(
-          publishFiles,
-          target.appHome,
-          {
-            host: 'codex',
-            agent: CODEX.agent,
-            sessionId: id,
-            terminal: target.terminal,
-            writtenAt: seq,
-            projectFolder: s.root,
-            isFetchingPrs: isPrFetchRunning(s),
-            version: VERSION,
-            isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
-          },
-          s,
-          log,
-        ))
+        (await publishedSession(publishFiles, target.appHome, codexSource(id, s, target.terminal, seq), s, log))
       const tokens = herdrTokens(s.ledger, s.stop, viewOf(s, at), [])
       const r = { target, tokens, session: isPublished ? id : null, seq }
       const key = herdrReportKey(r)
@@ -136,4 +156,45 @@ export function herdrOnWrite(
       await updateState(dir, id, saved => ({ ...saved, herdrReport: { key, seq } }))
     }).catch(() => undefined)
   }
+}
+
+/**
+ * Publishes each written state to the shared inbox `env` places, or is undefined when `env` places none. A chat is
+ * published once a server owns it, as its `ownerPid` says, and the file names that server while it runs: hooks and
+ * updates run in their own short-lived processes, and only the server applies presses and delivers their messages.
+ * Once the server quit, the file names no process, so the chat reads as ended, and `codex resume` opens it again. As
+ * for Herdr, each publish runs under a lock and reads the newest saved state. Problems go to `log`.
+ */
+function sharedOnWrite(env: NodeJS.ProcessEnv, dir: string, now: () => number, log: (text: string) => void) {
+  const home = sharedHome(env)
+  if (!home) return undefined
+
+  return async (written: SessionState) => {
+    const id = written.sessionId
+    await withLock(`${statePath(dir, id)}.shared`, async () => {
+      const s = await readState(dir, id)
+      const { ownerPid } = s
+      if (ownerPid === undefined) return
+      const source: EnvelopeSource = {
+        ...codexSource(id, s, '', s.writtenAt ?? now()),
+        ...(isProcessRunning(ownerPid) && { pid: ownerPid }),
+        reopen: { kind: 'command', argv: ['codex', 'resume', id] },
+      }
+      await publishedSession(sharedFiles(home), home, source, s, log)
+    }).catch(() => undefined)
+  }
+}
+
+/** Each written state's reports: to Herdr, as `herdrOnWrite` says, and to the shared inbox. Undefined for neither. */
+export function codexOnWrite(
+  env: NodeJS.ProcessEnv,
+  run: Run,
+  dir: string,
+  now: () => number,
+  log = herdrLog(dir),
+): OnWrite | undefined {
+  const writes = [herdrOnWrite(env, run, dir, now, log), sharedOnWrite(env, dir, now, log)].filter(w => w !== undefined)
+  if (writes.length === 0) return undefined
+
+  return async s => void (await Promise.all(writes.map(write => write(s))))
 }

@@ -33,7 +33,13 @@ import { sessionView } from './session-view'
 import { SETTLED_MS } from './timing'
 
 /** The drawn conversation, as a report reads it when its turn comes. `root` is the folder its opens resolve against. */
-type DrawnForHerdr = { id: string; root: string; session: Session; dialogs: readonly Dialog[]; isUnread: boolean }
+export type DrawnForHerdr = {
+  id: string
+  root: string
+  session: Session
+  dialogs: readonly Dialog[]
+  isUnread: boolean
+}
 
 /**
  * The engine calls the mod's Herdr code needs. `env` reads `HERDR_PANE_ID`, `HC_TERMINAL_ID`, `HERDR_APP_HOME` and
@@ -65,7 +71,7 @@ const isHerdrCheckDue = herdrCheckGate()
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 /** The engine has no call that moves or removes a file, so those run `mv` and `rm`. A `mv` whose file is gone fails. */
-function herdrFiles(calls: HerdrCalls): PublishFiles & PressFiles & ModFiles & SweepFiles {
+export function herdrFiles(calls: HerdrCalls): PublishFiles & PressFiles & ModFiles & SweepFiles {
   const runOrThrow = async (argv: string[]) => {
     const r = await calls.run(argv, { cwd: '/', timeoutMs: FILE_TIMEOUT_MS })
     if (r.code !== 0) throw new Error(`${argv[0]} exited ${r.code}: ${r.stderr.trim()}`)

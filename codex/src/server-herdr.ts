@@ -4,6 +4,8 @@ import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'no
 import { dirname, join } from 'node:path'
 
 import type { Run } from '../../hooks/gh'
+import { privateFolder } from './host'
+import { sharedHome } from '../../hooks/all-sessions'
 import { herdrAppHome, herdrTarget } from '../../hooks/herdr'
 import { answerHerdrAsk, herdrAskInApp } from '../../hooks/herdr-ask'
 import type { ModFiles } from '../../hooks/herdr-install'
@@ -82,26 +84,60 @@ export type CodexHerdrAsk = ReturnType<typeof codexHerdrAsk>
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
+type ApplyFile = (sessionId: string, file: HerdrFile) => Promise<void>
+
 /**
  * In a Herdr app terminal, applies the presses the Herdr look writes for the Codex sessions this terminal publishes,
  * with `apply`. The server cannot tell which session it serves until a tool call names one, so a session is this
- * terminal's when its published file names Codex and this terminal. The presses folder is read at once, again once
- * its watcher starts, on each change, and every `PRESS_POLL_MS` in case the watcher missed a press. Returns how to stop,
- * or null outside an app terminal.
+ * terminal's when its published file names Codex and this terminal. Presses are read as `followPressesIn` says.
+ * Returns how to stop, or null outside an app terminal.
  */
 export function followCodexPresses(
   env: NodeJS.ProcessEnv,
-  apply: (sessionId: string, file: HerdrFile) => Promise<void>,
+  apply: ApplyFile,
   log: (text: string) => void,
 ): (() => void) | null {
   const target = herdrTarget(env)
   if (target?.kind !== 'terminal' || !target.appHome) return null
   const { appHome, terminal } = target
-  const root = join(appHome, 'inbox', 'presses')
+
+  return followPressesIn(appHome, { host: 'codex', terminal }, root => mkdir(root, { recursive: true }), apply, log)
+}
+
+/**
+ * Applies the presses other sessions write in the shared inbox `env` places for the Codex chats this server owns: those
+ * whose published file names this process, as `ownerPid` saves it. Returns how to stop, or null when `env` places no
+ * shared inbox.
+ */
+export function followSharedCodexPresses(
+  env: NodeJS.ProcessEnv,
+  apply: ApplyFile,
+  log: (text: string) => void,
+): (() => void) | null {
+  const home = sharedHome(env)
+
+  if (!home) return null
+
+  return followPressesIn(home, { host: 'codex', pid: process.pid }, root => privateFolder(home, root), apply, log)
+}
+
+/**
+ * Applies with `apply` the presses under `home` for the sessions whose published file names `owner`. The presses folder
+ * is made with `makeRoot`, then read at once, again once its watcher starts, on each change, and every `PRESS_POLL_MS`
+ * in case the watcher missed a press. Returns how to stop.
+ */
+function followPressesIn(
+  home: string,
+  owner: Parameters<typeof isPublishedHere>[3],
+  makeRoot: (root: string) => Promise<unknown>,
+  apply: ApplyFile,
+  log: (text: string) => void,
+): () => void {
+  const root = join(home, 'inbox', 'presses')
 
   const drain = pressDrainer(
     pressFiles,
-    id => isPublishedHere(path => readFile(path, 'utf8'), appHome, id, { host: 'codex', terminal }),
+    id => isPublishedHere(path => readFile(path, 'utf8'), home, id, owner),
     async (id, file) => {
       await apply(id, file)
       return true
@@ -111,13 +147,13 @@ export function followCodexPresses(
   const drainAll = async () => {
     const folders = await readdir(root, { withFileTypes: true }).catch(() => [])
     const ids = folders.filter(entry => entry.isDirectory() && isSessionFile(`${entry.name}.json`)).map(e => e.name)
-    const drains = await Promise.allSettled(ids.map(id => drain(appHome, id)))
+    const drains = await Promise.allSettled(ids.map(id => drain(home, id)))
     for (const d of drains) if (d.status === 'rejected') log(`Herdr presses not read: ${message(d.reason)}`)
   }
   const watchFolder = (wake: () => void) => {
     let isStopped = false
     let watcher: FSWatcher | null = null
-    void mkdir(root, { recursive: true })
+    void makeRoot(root)
       .then(() => {
         if (isStopped) return
         watcher = watch(root, { recursive: true }, () => wake())
