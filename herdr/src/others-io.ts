@@ -4,8 +4,10 @@ import type { PublishFiles } from '../../hooks/herdr-app'
 /**
  * How the Others tab reads and writes the shared inbox through Herdr's calls. Herdr lets a mod's `readTextFile` read
  * anywhere in the home folder, where the shared inbox's default `~/.local/state` lies, but its `writeTextFile` writes
- * only under the app home. So a press file goes through `exec`, as the look's own `mv` and `rm` already do, in a shell
- * whose umask keeps the folders 0700 and the file 0600, open to their owner only, as the hosts keep them.
+ * only under the app home. So a press file is written into a staging folder under the app home, open to its owner
+ * only, then copied into the shared inbox through `exec`, as the look's own `mv` and `rm` already go, in a shell whose
+ * umask keeps the folders 0700 and the file 0600, as the hosts keep them. Only paths go on a command line, never a
+ * press's text, which any local user could read in the process list.
  */
 export type OthersIo = {
   /** The two variables that place the shared inbox, as Herdr's own processes see them. */
@@ -27,6 +29,8 @@ export type OthersIo = {
 type SharedCalls = {
   run: Run
   readTextFile: (path: string) => Promise<string | null>
+  writeTextFile: (path: string, text: string, expected: null) => Promise<null>
+  appHome: () => string
   watchFolder: (path: string) => Promise<readonly string[]>
   focus: OthersIo['focus']
 }
@@ -34,13 +38,14 @@ type SharedCalls = {
 const FILE_TIMEOUT_MS = 5_000
 
 /**
- * Writes `$3` to `$1` with no access for others, after it makes its folder and keeps it and `$2` to their owner. BSD
- * chmod ends its options at the mode, so `--` comes before the mode.
+ * Copies the staged file `$1` to `$2` with no access for others, after it makes `$2`'s folder and keeps it and `$3` to
+ * their owner, then removes `$1` whether the copy worked or not. BSD chmod ends its options at the mode, so `--` comes
+ * before the mode.
  */
-const PRIVATE_WRITE =
-  'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod -- 700 "$2" "$d" && printf %s "$3" > "$1"'
+const PRIVATE_COPY =
+  'umask 077 && d=$(dirname -- "$2") && mkdir -p -- "$d" && chmod -- 700 "$3" "$d" && cp -- "$1" "$2"; s=$?; rm -f -- "$1"; exit $s'
 
-export function othersIo({ run, readTextFile, watchFolder, focus }: SharedCalls): OthersIo {
+export function othersIo({ run, readTextFile, writeTextFile, appHome, watchFolder, focus }: SharedCalls): OthersIo {
   const ran = (argv: string[]) => run(argv, { cwd: '/', timeoutMs: FILE_TIMEOUT_MS })
   const orThrow = async (argv: string[]) => {
     const r = await ran(argv)
@@ -74,8 +79,14 @@ export function othersIo({ run, readTextFile, watchFolder, focus }: SharedCalls)
     },
     watch: watchFolder,
     files: home => ({
-      write: (path, text) =>
-        orThrow(['sh', '-c', PRIVATE_WRITE, 'sh', path, `${home}/inbox`, text]).then(() => undefined),
+      async write(path, text) {
+        const staging = `${appHome()}/inbox/outbox`
+        const staged = `${staging}/${path.slice(path.lastIndexOf('/') + 1)}`
+        await orThrow(['mkdir', '-p', '-m', '700', '--', staging])
+        await orThrow(['chmod', '--', '700', staging])
+        await writeTextFile(staged, text, null)
+        await orThrow(['sh', '-c', PRIVATE_COPY, 'sh', staged, path, `${home}/inbox`])
+      },
       move: (from, to) => orThrow(['mv', '-f', '--', from, to]).then(() => undefined),
       remove: path => orThrow(['rm', '-f', '--', path]).then(() => undefined),
     }),

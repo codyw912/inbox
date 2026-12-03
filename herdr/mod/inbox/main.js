@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-03T19:19:36.410Z. 292696 characters follow.
+// Built at 2026-12-03T19:21:19.660Z. 293060 characters follow.
 
 // src/main.ts
 import { View, div as div8 } from "gpui-kit";
@@ -6489,8 +6489,8 @@ function herdrIo({ exec, hc, readTextFile, writeTextFile }) {
 
 // src/others-io.ts
 var FILE_TIMEOUT_MS = 5000;
-var PRIVATE_WRITE = 'umask 077 && d=$(dirname -- "$1") && mkdir -p -- "$d" && chmod -- 700 "$2" "$d" && printf %s "$3" > "$1"';
-function othersIo({ run, readTextFile, watchFolder, focus }) {
+var PRIVATE_COPY = 'umask 077 && d=$(dirname -- "$2") && mkdir -p -- "$d" && chmod -- 700 "$3" "$d" && cp -- "$1" "$2"; s=$?; rm -f -- "$1"; exit $s';
+function othersIo({ run, readTextFile, writeTextFile, appHome, watchFolder, focus }) {
   const ran = (argv) => run(argv, { cwd: "/", timeoutMs: FILE_TIMEOUT_MS });
   const orThrow = async (argv) => {
     const r = await ran(argv);
@@ -6522,9 +6522,14 @@ function othersIo({ run, readTextFile, watchFolder, focus }) {
     },
     watch: watchFolder,
     files: (home) => ({
-      write: (path, text) => orThrow(["sh", "-c", PRIVATE_WRITE, "sh", path, `${home}/inbox`, text]).then(() => {
-        return;
-      }),
+      async write(path, text) {
+        const staging = `${appHome()}/inbox/outbox`;
+        const staged = `${staging}/${path.slice(path.lastIndexOf("/") + 1)}`;
+        await orThrow(["mkdir", "-p", "-m", "700", "--", staging]);
+        await orThrow(["chmod", "--", "700", staging]);
+        await writeTextFile(staged, text, null);
+        await orThrow(["sh", "-c", PRIVATE_COPY, "sh", staged, path, `${home}/inbox`]);
+      },
       move: (from, to) => orThrow(["mv", "-f", "--", from, to]).then(() => {
         return;
       }),
@@ -6966,7 +6971,7 @@ async function writeLook(io, appHome, ended) {
 // src/main.ts
 var { herdrRun, probe, queueIo } = herdrIo({ exec, hc, readTextFile, writeTextFile });
 var focusTerminal = (terminal) => terminals().some((t) => t.address === terminal) && (run("pane.focus", { terminal }), true);
-var sharedIo = othersIo({ run: herdrRun, readTextFile, watchFolder, focus: focusTerminal });
+var sharedIo = othersIo({ run: herdrRun, readTextFile, writeTextFile, appHome, watchFolder, focus: focusTerminal });
 
 class Inbox extends View {
   tab = null;

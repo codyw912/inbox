@@ -82,7 +82,7 @@ type Press = Extract<Does, { is: 'press' }>
 const { herdrRun, probe, queueIo } = herdrIo({ exec, hc, readTextFile, writeTextFile })
 const focusTerminal = (terminal: string) =>
   terminals().some(t => t.address === terminal) && (run('pane.focus', { terminal }), true)
-const sharedIo = othersIo({ run: herdrRun, readTextFile, watchFolder, focus: focusTerminal })
+const sharedIo = othersIo({ run: herdrRun, readTextFile, writeTextFile, appHome, watchFolder, focus: focusTerminal })
 
 type Timer = { cancel(): void }
 

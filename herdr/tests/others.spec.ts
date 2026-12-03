@@ -9,7 +9,9 @@ import { tabBlocks, tabCells } from '../src/draw'
 import type { Block, Does, RowBlock } from '../src/blocks'
 import { ENDED_FOLD } from '../src/draw-others'
 import { OthersLook } from '../src/others-look'
+import { othersIo } from '../src/others-io'
 import type { OthersIo } from '../src/others-io'
+import { sendPress } from '../../hooks/all-sessions'
 import type { Paint, Theme } from '../src/paint-theme'
 import { allOf, columnOf } from './gpui-stand-in'
 import { NOW, demoScreen, uiOn } from './fixtures'
@@ -214,4 +216,31 @@ test('with no other session the tab draws its empty state', async () => {
   const { look } = await lookWith({ [`${FOLDER}/codex-s1.json`]: envelopeText('s1', 41) }, [41])
   const blocks = tabBlocks(screenWith(look), uiOn('others'))
   expect(blocks).toMatchObject([{ kind: 'empty', empty: { title: 'Nothing waits in other sessions' } }])
+})
+
+test("a press's typed text goes to a staging file under the app home, never onto a command line", async () => {
+  const answer = 'my distinctive secret answer 7f3q'
+  const argvs: string[][] = []
+  const writes: { path: string; text: string }[] = []
+  const io = othersIo({
+    run: async argv => (argvs.push(argv), { code: 0, stdout: '', stderr: '' }),
+    readTextFile: async () => null,
+    writeTextFile: async (path, text) => (writes.push({ path, text }), null),
+    appHome: () => '/app',
+    watchFolder: () => new Promise(() => {}),
+    focus: () => false,
+  })
+  const file = {
+    format: 1,
+    id: 'p1',
+    pressedAt: NOW,
+    press: { action: 'type' as const, id: 'd13', text: answer },
+    holds: { replies: {}, discarded: {}, shownSince: null, listInput: null },
+  }
+  await sendPress(io.files(HOME), HOME, { host: 'codex', sessionId: 's2' }, file)
+  expect(writes.map(w => w.path)).toEqual(['/app/inbox/outbox/p1.json.tmp'])
+  expect(writes[0]!.text).toContain(answer)
+  expect(argvs.length).toBeGreaterThan(0)
+  expect(argvs.flat().some(arg => arg.includes(answer))).toBe(false)
+  expect(argvs.flat().some(arg => arg.startsWith(`${HOME}/inbox/presses/`) && arg.endsWith('/p1.json.tmp'))).toBe(true)
 })
