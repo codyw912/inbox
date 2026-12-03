@@ -68,5 +68,7 @@ export function styleOf(theme: OmpTheme): Style {
         ),
         text,
       ),
+    // The terminal draws the panel as rows, which take keys only.
+    click: (_target, text) => text,
   }
 }

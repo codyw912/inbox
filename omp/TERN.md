@@ -20,6 +20,8 @@ Review shows the questions first, then the open tasks, then the open findings. A
 
 Use `/inbox` if your terminal reserves the shortcut. Use `s` for a batch if your terminal sends the same keycode for Enter and Shift+Enter. In a configured Herdr app terminal, `/inbox` opens the Herdr panel and the shortcut opens composer review. Use `/inbox full` for Status, Asks, Finds and PR actions, or `/inbox demo` for the sample panel.
 
+In Tern, review, the band and `/inbox full` draw as native text in Tern's own colors. Click a choice or action in review to stage or press it. In `/inbox full`, click a tab to show it, a row's title to select it, a closed group to open it, or a button to press it. The Status page's buttons take keys only.
+
 Choices close the question on submission. A written reply keeps it available for further discussion. A busy agent receives a batch as one follow-up. Staged replies survive leaving and re-entering review in the active session. Switching sessions or restarting omp clears unsent drafts. If the agent revises or closes a question, its old answer is discarded. An action on a task or finding runs at once, as it does in the panel.
 
 From this checkout, try the bundled extension in either terminal:

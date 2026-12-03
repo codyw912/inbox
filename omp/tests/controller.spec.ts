@@ -16,6 +16,7 @@ const style: Style = {
   tone: (_n, s) => s,
   banner: (_t, _p, s) => s,
   tint: (_tone, _share, s) => s,
+  click: (_target, s) => s,
 }
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 

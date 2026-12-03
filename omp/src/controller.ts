@@ -12,7 +12,8 @@ import type { Holds } from '../../hooks/timing'
 import type { ShownTab } from '../../hooks/tabs'
 import { INITIAL_UI, drawPanel, holdsOf, isAnimating, noticeFor, tallestTabHeight } from './panel'
 import type { PanelPress, PanelScreen, PanelUi, Style } from './panel'
-import { afterHandOff, handleKey, isLineWaiting } from './panel-keys'
+import { afterHandOff, handleClick, handleKey, isLineWaiting } from './panel-keys'
+import type { KeyResult } from './panel-keys'
 import { followRows } from './panel-tabs'
 import type { SeenRows } from './panel-tabs'
 
@@ -66,6 +67,8 @@ export type Panel = {
   render(width: number): string[]
   /** `key` is the parsed key name and `text` the printable text the key types. */
   handleInput(key: string, text?: string): void
+  /** Applies a click on a span the panel marked with `Style.click`, naming `target`. */
+  click(target: string): void
   start(): Promise<void>
   dispose(): void
 }
@@ -186,6 +189,16 @@ export function createPanel(deps: PanelDeps): Panel {
     await refresh(wasWaiting ? rowId : undefined)
   }
 
+  /** Takes what a key or click did: the panel's new state, and the press or close it asks for. */
+  function apply(result: KeyResult) {
+    ui = { ...result.ui, listInput: withListInput(ui.listInput, deps.now()) }
+    source.shown(ui.tab, holdsOf(ui))
+    if (result.close) deps.close()
+    if (result.press) void press(result.press)
+    else void refresh()
+    deps.requestRender()
+  }
+
   return {
     render(width) {
       if (screen === null) return [` ${READING_TEXT}`]
@@ -203,15 +216,10 @@ export function createPanel(deps: PanelDeps): Panel {
       return drawn.lines
     },
     handleInput(key, text) {
-      if (screen === null) return
-      const now = deps.now()
-      const result = handleKey(screen, ui, key, now, text)
-      ui = { ...result.ui, listInput: withListInput(ui.listInput, now) }
-      source.shown(ui.tab, holdsOf(ui))
-      if (result.close) deps.close()
-      if (result.press) void press(result.press)
-      else void refresh()
-      deps.requestRender()
+      if (screen !== null) apply(handleKey(screen, ui, key, deps.now(), text))
+    },
+    click(target) {
+      if (screen !== null) apply(handleClick(screen, ui, target, deps.now()))
     },
     async start() {
       stops.push(source.onChange(() => void refresh()))

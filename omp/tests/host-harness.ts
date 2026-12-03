@@ -172,6 +172,7 @@ export const deps = (): HostDeps => ({
   after: () => undefined,
   isUsageLimit: async (_status, message) => /usage limit/i.test(message),
   herdrTarget: null,
+  isTern: false,
 })
 
 export const settle = async () => {
@@ -199,6 +200,7 @@ export type DrawnNode = {
   handlers: {
     onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean
     onEdit?(edit: { type: 'edit'; from: number; to: number; text: string; cursor: number; len: number }): void
+    onAction?(act: string): void
   }
   props(): Record<string, unknown>
   children(): DrawnNode[]

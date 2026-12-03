@@ -76,6 +76,8 @@ export type Style = {
    * tint. It is the theme's text color when `rest` is null.
    */
   tint(tone: 'key' | 'done' | 'muted' | 'error', share: number, s: string, rest?: Tone | 'dim' | null): string
+  /** `s` as a span a click reaches, naming `target` as `panel-keys.ts:handleClick` reads it. */
+  click(target: string, s: string): string
 }
 
 export type PanelUi = {

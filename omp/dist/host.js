@@ -1487,7 +1487,7 @@ import { fileURLToPath as fileURLToPath2 } from "url";
 var version = "0.5.0";
 
 // src/host.ts
-import { jsx, signal } from "@oh-my-pi/pi-tui";
+import { jsx, onCleanup, signal } from "@oh-my-pi/pi-tui";
 
 // ../hooks/press-labels.ts
 function actionId(p) {
@@ -8036,25 +8036,40 @@ async function copyToClipboard(text) {
 }
 
 // src/panel-text.ts
-var ANSI = /\x1b\[[0-9;]*m/g;
-var visibleLength = (s) => cellWidth(s.replace(ANSI, ""));
+var CLICK_SCHEME = "inbox-click:";
+var CLICK_END = "\x1B]8;;\x07";
+var clickMark = (target, text) => `\x1B]8;;${CLICK_SCHEME}${target}\x07${text}${CLICK_END}`;
+var ESCAPES = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07/g;
+var visibleLength = (s) => cellWidth(s.replace(ESCAPES, ""));
 function fit(s, width) {
   if (visibleLength(s) <= width)
     return s;
   let out = "";
   let n = 0;
-  for (const part of s.split(/(\x1b\[[0-9;]*m)/)) {
-    if (part.startsWith("\x1B[")) {
+  for (const part of s.split(/(\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07)/)) {
+    if (part.startsWith("\x1B")) {
       out += part;
       continue;
     }
     const cells = cellWidth(part);
     if (n + cells > width - 1)
-      return `${out}${cutToCells(part, width - 1 - n)}\u2026\x1B[0m`;
+      return `${out}${cutToCells(part, width - 1 - n)}\u2026\x1B[0m${s.includes("\x1B]8;;") ? CLICK_END : ""}`;
     out += part;
     n += cells;
   }
   return out;
+}
+function clickSpans(line) {
+  const spans = [];
+  let target = null;
+  for (const part of line.split(/(\x1b\]8;;[^\x07]*\x07)/)) {
+    if (part.startsWith("\x1B]8;;")) {
+      const url = part.slice(5, -1);
+      target = url.startsWith(CLICK_SCHEME) ? url.slice(CLICK_SCHEME.length) : null;
+    } else if (part)
+      spans.push({ text: part, target });
+  }
+  return spans;
 }
 var MARKED_TITLE_CELLS = 12;
 function cutTitle(title, room) {
@@ -9418,6 +9433,30 @@ function handleKey(screen, ui, key, now, text) {
   const button = key === "enter" ? selected.buttons[focusOf2(selected, base)] : selected.buttons.find((b) => b.key === key);
   return button ? activate(screen, base, selected, button, now) : { ui: base };
 }
+var tabTarget = (hotkey) => `tab:${hotkey}`;
+var rowTarget2 = (id) => `row:${encodeURIComponent(id)}`;
+var buttonTarget = (id, index) => `button:${encodeURIComponent(id)}:${index}`;
+function handleClick(screen, ui, target, now) {
+  const [kind = "", id = "", index] = target.split(":");
+  if (kind === "tab")
+    return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now);
+  if (ui.isHelpShown || !isRowTab(ui.tab))
+    return { ui };
+  const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find((l) => l.id === decodeURIComponent(id));
+  if (!line || !isSelectable(line))
+    return { ui };
+  const selected = { ...ui, typing: null };
+  if (kind === "row") {
+    if (line.fold !== null || line.earlierOf !== null)
+      return handleKey(screen, withSelection(selected, line.id), "enter", now);
+    return ui.selectedId === line.id && isShut(line, ui) ? handleKey(screen, selected, "enter", now) : { ui: withSelection(selected, line.id) };
+  }
+  const button = kind === "button" ? line.buttons[Number(index)] : undefined;
+  if (!button || isGuarded(ui.openedAt, now))
+    return { ui };
+  const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } };
+  return activate(screen, focused, line, button, now);
+}
 function pageKey(screen, ui, key, now) {
   const page = screen.view.statusPage;
   const isUnfolded = (id) => ui.statusUnfolded.includes(id);
@@ -9507,10 +9546,13 @@ function labelMark(b, room, s) {
   return actionLabel({ label: b.label, isPrimary: b.isRecommended }, fits).slice(b.label.length);
 }
 function buttonLines(line, ui, indent, width, s) {
-  return faceLines(line.buttons, focusOf2(line, ui), indent, width, s);
+  return faceLines(line.buttons, focusOf2(line, ui), indent, width, s, "", (i) => buttonTarget(line.id, i));
 }
-function faceLines(buttons, focused, indent, width, s, between = "") {
-  const cells = buttons.map((b, i) => buttonCell(b, i === focused, s, labelMark(b, width - indent, s)));
+function faceLines(buttons, focused, indent, width, s, between = "", targetOf) {
+  const cells = buttons.map((b, i) => {
+    const cell = buttonCell(b, i === focused, s, labelMark(b, width - indent, s));
+    return targetOf ? s.click(targetOf(i), cell) : cell;
+  });
   const sizes = cells.map(visibleLength);
   const firstFollowUp = buttons.findIndex((b) => b.isFollowUp);
   const keyCount = firstFollowUp < 0 ? cells.length : firstFollowUp;
@@ -9547,7 +9589,7 @@ function drawLine(line, isSelected, d) {
   const { ui, width, now, style: s } = d;
   if (line.isTabButtons) {
     const cursor = isSelected ? s.tone("accent", "\u276F") : " ";
-    const cells = line.buttons.map((b, i) => buttonCell(b, isSelected && i === focusOf2(line, ui), s));
+    const cells = line.buttons.map((b, i) => s.click(buttonTarget(line.id, i), buttonCell(b, isSelected && i === focusOf2(line, ui), s)));
     const title = line.title ? `${line.title}  ` : "";
     const head = ` ${cursor} `;
     const buttons = `${head}${title}${cells.join("")}`;
@@ -9574,7 +9616,8 @@ function drawLine(line, isSelected, d) {
   const besideAge = age ? width - visibleLength(`  ${age} `) : width;
   const shownTitle = line.mark ? cutTitle(line.title, besideAge - visibleLength(head) - visibleLength(status) - visibleLength(after)) : line.title;
   const ownTitle = line.isDim ? s.dim(shownTitle) : line.titleTone ? s.tone(line.titleTone, s.bold(shownTitle)) : isOpen ? s.bold(shownTitle) : shownTitle;
-  const title = tint ? s.tint(tint.tone, tint.share, ownTitle) : ownTitle;
+  const tinted = tint ? s.tint(tint.tone, tint.share, ownTitle) : ownTitle;
+  const title = isSelectable(line) ? s.click(rowTarget2(line.id), tinted) : tinted;
   out.push(spread(fit(`${head}${title}${status}${after}`, besideAge), `${age} `, width));
   if (line.settled || isShut(line, ui))
     return out;
@@ -9652,7 +9695,7 @@ function tabCell(t, name, form, s) {
   if (t.isShown)
     return s.inverse(s.bold(` ${key} ${name}${badge === null ? "" : ` ${badge}`} `));
   const badgeText = badge === null ? "" : ` ${t.tone ? s.tone(t.tone, badge) : badge}`;
-  return ` ${s.dim(`${key} ${name}`)}${badgeText} `;
+  return s.click(tabTarget(t.hotkey), ` ${s.dim(`${key} ${name}`)}${badgeText} `);
 }
 function tabBar(d) {
   const { screen, ui, width, style: s } = d;
@@ -9982,6 +10025,17 @@ function createPanel(deps) {
       ui = { ...ui, notice };
     await refresh(wasWaiting ? rowId : undefined);
   }
+  function apply(result) {
+    ui = { ...result.ui, listInput: withListInput(ui.listInput, deps.now()) };
+    source.shown(ui.tab, holdsOf(ui));
+    if (result.close)
+      deps.close();
+    if (result.press)
+      press(result.press);
+    else
+      refresh();
+    deps.requestRender();
+  }
   return {
     render(width) {
       if (screen === null)
@@ -10000,19 +10054,12 @@ function createPanel(deps) {
       return drawn.lines;
     },
     handleInput(key, text) {
-      if (screen === null)
-        return;
-      const now = deps.now();
-      const result = handleKey(screen, ui, key, now, text);
-      ui = { ...result.ui, listInput: withListInput(ui.listInput, now) };
-      source.shown(ui.tab, holdsOf(ui));
-      if (result.close)
-        deps.close();
-      if (result.press)
-        press(result.press);
-      else
-        refresh();
-      deps.requestRender();
+      if (screen !== null)
+        apply(handleKey(screen, ui, key, deps.now(), text));
+    },
+    click(target) {
+      if (screen !== null)
+        apply(handleClick(screen, ui, target, deps.now()));
     },
     async start() {
       stops.push(source.onChange(() => void refresh()));
@@ -12384,6 +12431,87 @@ function answerView(review, done) {
   return { lines, handleKey, act };
 }
 
+// src/panel-spans.ts
+var TOKENS = ["accent", "muted", "info", "success", "warning", "error", "user"];
+var FIRST_CODE = 240;
+var TONE_TOKENS = {
+  needsYou: "warning",
+  issue: "error",
+  findings: "user",
+  tasks: "user",
+  prs: "info",
+  done: "info",
+  success: "success",
+  opportunity: "success",
+  working: null,
+  error: "error",
+  key: "accent",
+  accent: "accent",
+  sep: "muted"
+};
+var BANNER_TOKENS = { error: "error", warning: "warning", notice: "accent", ask: "accent" };
+var ESC = "\x1B[";
+var colored = (token, text) => token === null ? text : `${ESC}38;5;${FIRST_CODE + TOKENS.indexOf(token)}m${text}${ESC}39m`;
+var ternStyle = {
+  bold: (text) => `${ESC}1m${text}${ESC}22m`,
+  dim: (text) => `${ESC}2m${text}${ESC}22m`,
+  inverse: (text) => `${ESC}7m${text}${ESC}27m`,
+  underline: (text) => `${ESC}4m${text}${ESC}24m`,
+  tone: (name, text) => colored(TONE_TOKENS[name], text),
+  banner: (tone, part, text) => part === "line" ? colored(BANNER_TOKENS[tone], text) : text,
+  tint: (tone, share, text) => colored(share >= 0.5 ? TONE_TOKENS[tone === "muted" ? "sep" : tone] : null, text),
+  click: clickMark
+};
+var ATTRIBUTES = new Set([1, 2, 4, 7]);
+var ATTRIBUTE_OFF = { 22: [1, 2], 24: [4], 27: [7] };
+function tokenOf(token, on) {
+  if (on.has(7))
+    return "mark";
+  if (token)
+    return token;
+  if (on.has(1))
+    return "strong";
+  if (on.has(4))
+    return "underline";
+  return on.has(2) ? "muted" : "";
+}
+function lineSpans(line) {
+  const spans = [];
+  const on = new Set;
+  let token = null;
+  for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+    if (!part.startsWith(ESC)) {
+      if (!part)
+        continue;
+      const s = tokenOf(token, on);
+      const last = spans.at(-1);
+      if (last && (last.s ?? "") === s)
+        last.t += part;
+      else
+        spans.push(s ? { t: part, s } : { t: part });
+      continue;
+    }
+    const codes = part.slice(2, -1).split(";").map(Number);
+    for (let i = 0;i < codes.length; i++) {
+      const code = codes[i];
+      if (code === 38 && codes[i + 1] === 5) {
+        token = TOKENS[codes[i + 2] - FIRST_CODE] ?? null;
+        i += 2;
+      } else if (code === 39)
+        token = null;
+      else if (code === 0) {
+        on.clear();
+        token = null;
+      } else if (ATTRIBUTES.has(code))
+        on.add(code);
+      else
+        for (const off of ATTRIBUTE_OFF[code] ?? [])
+          on.delete(off);
+    }
+  }
+  return spans;
+}
+
 // src/host-views.ts
 function frames(tui) {
   const frame = tui.signal(0);
@@ -12504,20 +12632,65 @@ function writeNode(tui, initial, keep, close) {
     }
   });
 }
-function panelNode(tui, open) {
+var ternColumns = (columns) => Math.max(20, Math.min(columns - 4, 92));
+function ternLines(tui, lines, width) {
+  const text = (line, target) => tui.jsx("text", {
+    spans: line ? lineSpans(line) : [{ t: " " }],
+    wrap: "none",
+    shrink: 0,
+    ...target && { actions: { click: target } }
+  });
+  return lines.map((line) => {
+    const spans = clickSpans(fit(line, width));
+    return spans.some((s) => s.target) ? tui.jsx("row", { children: spans.map((s) => text(s.text, s.target)) }) : text(spans.map((s) => s.text).join(""), null);
+  });
+}
+function bandNode(tui, columns, open) {
+  const { frame, redraw } = frames(tui);
+  const band = open(redraw);
+  tui.onCleanup(() => band.dispose());
+  return tui.jsx("col", {
+    role: "inbox.band",
+    children: () => {
+      frame();
+      const width = ternColumns(columns());
+      return ternLines(tui, [...band.render(width), ""], width);
+    }
+  });
+}
+function panelNode(tui, isTern, columns, open) {
   const { frame, redraw } = frames(tui);
   const panel = open(redraw);
   const input = (key, text) => {
     panel.handleInput(key, text);
     return true;
   };
-  const node = tui.jsx("canvas", {
-    paint: (width) => {
-      frame();
-      return panel.render(width).map((line) => fit(line, width));
-    },
+  const keys = {
     onKey: (key) => key.kind === "release" || input(key.id, key.text ?? ""),
     onPaste: (paste) => input("", paste.text)
+  };
+  if (!isTern) {
+    const node = tui.jsx("canvas", {
+      ...keys,
+      paint: (width) => {
+        frame();
+        return panel.render(width).map((line) => fit(line, width));
+      }
+    });
+    return { node, panel };
+  }
+  const node = tui.jsx("col", {
+    ...keys,
+    role: "inbox.panel",
+    onAction: (target) => {
+      panel.click(target);
+      redraw();
+    },
+    children: () => {
+      frame();
+      const width = ternColumns(columns());
+      return ternLines(tui, panel.render(width), width);
+    }
   });
   return { node, panel };
 }
@@ -12576,15 +12749,15 @@ function fadedOver(hex, under, share) {
 }
 
 // src/theme.ts
-var ESC = "\x1B[";
+var ESC2 = "\x1B[";
 function rgbOf(hex) {
   return [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(";");
 }
 function truecolor(hex, text) {
-  return `${ESC}38;2;${rgbOf(hex)}m${text}${ESC}39m`;
+  return `${ESC2}38;2;${rgbOf(hex)}m${text}${ESC2}39m`;
 }
 function truecolorFill(hex, text) {
-  return `${ESC}48;2;${rgbOf(hex)}m${text}${ESC}49m`;
+  return `${ESC2}48;2;${rgbOf(hex)}m${text}${ESC2}49m`;
 }
 function styleOf(theme) {
   const tones = theme.dark ? DARK_TONES : LIGHT_TONES;
@@ -12592,12 +12765,13 @@ function styleOf(theme) {
   const tints = theme.dark ? DARK_BANNER_TINTS : LIGHT_BANNER_TINTS;
   return {
     bold: theme.bold.bind(theme),
-    dim: (text) => `${ESC}2m${text}${ESC}22m`,
+    dim: (text) => `${ESC2}2m${text}${ESC2}22m`,
     inverse: theme.inverse.bind(theme),
     underline: theme.underline.bind(theme),
     tone: (name, text) => name === "sep" || name === "accent" ? theme.fg(name === "sep" ? "statusLineSep" : "accent", text) : name === "working" ? text : truecolor(tones[name], text),
     banner: (tone, part, text) => part === "line" ? truecolor(tints[tone].line, text) : truecolorFill(tints[tone].fill, text),
-    tint: (tone, share, text, rest = null) => truecolor(fadedOver(tone === "key" ? tones.key : tone === "muted" ? MUTED_TEXT[mode] : tones[tone === "error" ? "errorMark" : "done"], rest === "dim" ? MUTED_TEXT[mode] : rest && rest !== "sep" && rest !== "accent" ? tones[rest] : THEME_TEXT[mode], share), text)
+    tint: (tone, share, text, rest = null) => truecolor(fadedOver(tone === "key" ? tones.key : tone === "muted" ? MUTED_TEXT[mode] : tones[tone === "error" ? "errorMark" : "done"], rest === "dim" ? MUTED_TEXT[mode] : rest && rest !== "sep" && rest !== "accent" ? tones[rest] : THEME_TEXT[mode], share), text),
+    click: (_target, text) => text
   };
 }
 
@@ -15233,6 +15407,7 @@ var defaultDeps = {
   after: (ms, fn) => void setTimeout(fn, ms).unref(),
   isUsageLimit: isUsageLimitOutcome,
   herdrTarget: herdrTarget(process.env),
+  isTern: process.env.TERM_PROGRAM?.toLowerCase() === "tern",
   questionHistory: (dir) => questionHistoryPlace(process.env, dir)
 };
 var messageOf = (err) => err instanceof Error ? err.message : String(err);
@@ -15247,7 +15422,7 @@ function inboxModel(ctx) {
   const sonnet = sonnets.find((m) => m.provider === "anthropic") ?? sonnets[0];
   return ctx.models.resolve("@inbox") ?? sonnet ?? ctx.models.resolve("@smol") ?? null;
 }
-var tui = { jsx, signal };
+var tui = { jsx, signal, onCleanup };
 function createInbox(pi, deps = defaultDeps) {
   const dir = deps.stateDir(pi);
   useQuestionHistory(deps.questionHistory?.(dir) ?? null);
@@ -15456,9 +15631,11 @@ function createInbox(pi, deps = defaultDeps) {
   function showBand(ctx) {
     if (ctx.mode !== "tui")
       return;
-    ctx.ui.setWidget(BAND_KEY, (tui, theme) => {
-      const style = styleOf(theme);
-      return bandWidget(ctx, inbox, tui, style, deps.now, decisions.get(ctx));
+    ctx.ui.setWidget(BAND_KEY, (ui, theme) => {
+      const review = decisions.get(ctx);
+      if (!deps.isTern)
+        return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now, review);
+      return bandNode(tui, () => ui.size().columns, (requestRender) => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now, review));
     }, { placement: "aboveEditor" });
   }
   async function openPanelUi(ctx, isDemo) {
@@ -15478,9 +15655,9 @@ function createInbox(pi, deps = defaultDeps) {
     let panel;
     try {
       await ctx.ui.custom((ui, theme, _keybindings, done) => {
-        const view = panelNode(tui, (requestRender) => createPanel({
+        const view = panelNode(tui, deps.isTern, () => ui.size().columns, (requestRender) => createPanel({
           source,
-          style: styleOf(theme),
+          style: deps.isTern ? ternStyle : styleOf(theme),
           now: deps.now,
           openedAt,
           requestRender,

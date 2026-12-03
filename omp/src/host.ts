@@ -10,7 +10,7 @@ import { version } from '../package.json'
 
 import type { AssistantMessage, Context, Model } from '@oh-my-pi/pi-ai'
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
-import { jsx, signal } from '@oh-my-pi/pi-tui'
+import { jsx, onCleanup, signal } from '@oh-my-pi/pi-tui'
 
 import { TIMED_OUT_CODE, UNSTARTABLE_CODE } from '../../hooks/gh'
 import { herdrReporter, herdrTarget } from '../../hooks/herdr'
@@ -32,8 +32,9 @@ import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
 import type { Panel } from './controller'
 import { demoSource } from './demo'
-import { panelNode, runReview } from './host-views'
+import { bandNode, panelNode, runReview } from './host-views'
 import { styleOf } from './theme'
+import { ternStyle } from './panel-spans'
 import type { OmpState } from './state'
 import { useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
@@ -85,6 +86,8 @@ export type HostDeps = {
   isUsageLimit: (status: number | undefined, message: string) => Promise<boolean>
   /** The Herdr pane or app terminal omp runs in, from `herdrTarget`, or null outside Herdr. */
   herdrTarget: HerdrTarget | null
+  /** Whether omp runs in Tern, which draws the panel's lines as native text a click reaches. */
+  isTern: boolean
   /** The question history for the sessions saved in `dir`. A host without one saves no history. */
   questionHistory?: (dir: string) => HistoryPlace | null
 }
@@ -119,6 +122,7 @@ const defaultDeps: HostDeps = {
   after: (ms, fn) => void setTimeout(fn, ms).unref(),
   isUsageLimit: isUsageLimitOutcome,
   herdrTarget: herdrTarget(process.env),
+  isTern: process.env.TERM_PROGRAM?.toLowerCase() === 'tern',
   questionHistory: dir => questionHistoryPlace(process.env, dir),
 }
 
@@ -145,7 +149,7 @@ function inboxModel(ctx: ExtensionContext): Model | null {
 }
 
 /** omp's own pi-tui calls, which `host-views.ts` draws with. */
-const tui = { jsx, signal }
+const tui = { jsx, signal, onCleanup }
 
 export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inbox {
   const dir = deps.stateDir(pi)
@@ -390,9 +394,14 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     if (ctx.mode !== 'tui') return
     ctx.ui.setWidget(
       BAND_KEY,
-      (tui, theme) => {
-        const style = styleOf(theme)
-        return bandWidget(ctx, inbox, tui, style, deps.now, decisions.get(ctx))
+      (ui, theme) => {
+        const review = decisions.get(ctx)
+        if (!deps.isTern) return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now, review)
+        return bandNode(
+          tui,
+          () => ui.size().columns,
+          requestRender => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now, review),
+        )
       },
       { placement: 'aboveEditor' },
     )
@@ -416,17 +425,21 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     let panel: Panel | undefined
     try {
       await ctx.ui.custom<null>((ui, theme, _keybindings, done) => {
-        const view = panelNode(tui, requestRender =>
-          createPanel({
-            source,
-            style: styleOf(theme),
-            now: deps.now,
-            openedAt,
-            requestRender,
-            close: () => done(null),
-            timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: handle => ctx.clearTimer(handle as never) },
-            height: () => Math.max(10, ui.size().rows - 4),
-          }),
+        const view = panelNode(
+          tui,
+          deps.isTern,
+          () => ui.size().columns,
+          requestRender =>
+            createPanel({
+              source,
+              style: deps.isTern ? ternStyle : styleOf(theme),
+              now: deps.now,
+              openedAt,
+              requestRender,
+              close: () => done(null),
+              timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: handle => ctx.clearTimer(handle as never) },
+              height: () => Math.max(10, ui.size().rows - 4),
+            }),
         )
         panel = view.panel
         void panel.start()

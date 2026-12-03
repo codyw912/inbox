@@ -22,7 +22,7 @@ import type { StatusPage } from '../../hooks/status-page'
 import type { ShownTab, TabNaming } from '../../hooks/tabs'
 import type { Draw } from './panel-draw'
 import { entriesOf } from './panel-entries'
-import { drawnKeys, withTab } from './panel-keys'
+import { drawnKeys, tabTarget, withTab } from './panel-keys'
 import { linesOf, waitsOf } from './panel-lines'
 import { collapsedIn, fit, spread, visibleLength } from './panel-text'
 import type { PanelScreen, PanelUi, Style } from './panel'
@@ -98,7 +98,7 @@ function tabCell(t: TabCell, name: string, form: TabForm, s: Style): string {
   if (t.isShown) return s.inverse(s.bold(` ${key} ${name}${badge === null ? '' : ` ${badge}`} `))
   const badgeText = badge === null ? '' : ` ${t.tone ? s.tone(t.tone, badge) : badge}`
 
-  return ` ${s.dim(`${key} ${name}`)}${badgeText} `
+  return s.click(tabTarget(t.hotkey), ` ${s.dim(`${key} ${name}`)}${badgeText} `)
 }
 
 /**

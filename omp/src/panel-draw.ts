@@ -10,8 +10,8 @@ import { textMark } from '../../hooks/marks'
 import type { BannerView } from '../../hooks/banners'
 import type { ResultMark } from '../../hooks/rows'
 import { askTreeLines } from './panel-ask-tree'
-import { focusOf } from './panel-keys'
-import { AGENT, INDENT, UNLED_INDENT, isShut } from './panel-lines'
+import { buttonTarget, focusOf, rowTarget } from './panel-keys'
+import { AGENT, INDENT, UNLED_INDENT, isSelectable, isShut } from './panel-lines'
 import type { ButtonFace, Lead, Line } from './panel-lines'
 import { cutTitle, fit, indented, spread, visibleLength, wrapText } from './panel-text'
 import type { PanelScreen, PanelUi, Style, Tone } from './panel'
@@ -71,10 +71,13 @@ function labelMark(b: ButtonFace, room: number, s: Style): string {
 }
 
 function buttonLines(line: Line, ui: PanelUi, indent: number, width: number, s: Style): string[] {
-  return faceLines(line.buttons, focusOf(line, ui), indent, width, s)
+  return faceLines(line.buttons, focusOf(line, ui), indent, width, s, '', i => buttonTarget(line.id, i))
 }
 
-/** Buttons laid out in lines from `indent`, the one at `focused` drawn focused. -1 focuses none. */
+/**
+ * Buttons laid out in lines from `indent`, the one at `focused` drawn focused. -1 focuses none. With `targetOf`, a
+ * click on a button reaches its target.
+ */
 export function faceLines(
   buttons: ButtonFace[],
   focused: number,
@@ -82,8 +85,12 @@ export function faceLines(
   width: number,
   s: Style,
   between = '',
+  targetOf?: (index: number) => string,
 ): string[] {
-  const cells = buttons.map((b, i) => buttonCell(b, i === focused, s, labelMark(b, width - indent, s)))
+  const cells = buttons.map((b, i) => {
+    const cell = buttonCell(b, i === focused, s, labelMark(b, width - indent, s))
+    return targetOf ? s.click(targetOf(i), cell) : cell
+  })
   const sizes = cells.map(visibleLength)
   const firstFollowUp = buttons.findIndex(b => b.isFollowUp)
   const keyCount = firstFollowUp < 0 ? cells.length : firstFollowUp
@@ -130,7 +137,9 @@ export function drawLine(line: Line, isSelected: boolean, d: Draw): string[] {
   const { ui, width, now, style: s } = d
   if (line.isTabButtons) {
     const cursor = isSelected ? s.tone('accent', '❯') : ' '
-    const cells = line.buttons.map((b, i) => buttonCell(b, isSelected && i === focusOf(line, ui), s))
+    const cells = line.buttons.map((b, i) =>
+      s.click(buttonTarget(line.id, i), buttonCell(b, isSelected && i === focusOf(line, ui), s)),
+    )
     const title = line.title ? `${line.title}  ` : ''
     const head = ` ${cursor} `
     const buttons = `${head}${title}${cells.join('')}`
@@ -181,7 +190,8 @@ export function drawLine(line: Line, isSelected: boolean, d: Draw): string[] {
       : isOpen
         ? s.bold(shownTitle)
         : shownTitle
-  const title = tint ? s.tint(tint.tone, tint.share, ownTitle) : ownTitle
+  const tinted = tint ? s.tint(tint.tone, tint.share, ownTitle) : ownTitle
+  const title = isSelectable(line) ? s.click(rowTarget(line.id), tinted) : tinted
   out.push(spread(fit(`${head}${title}${status}${after}`, besideAge), `${age} `, width))
   if (line.settled || isShut(line, ui)) return out
   const indent = (line.lead === null ? UNLED_INDENT : INDENT) + pad

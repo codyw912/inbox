@@ -34,7 +34,7 @@ function defaultFocus(line: Line): number {
 export const focusOf = (line: Line, ui: PanelUi): number =>
   ui.focus?.rowId === line.id ? Math.min(ui.focus.index, line.buttons.length - 1) : defaultFocus(line)
 
-type KeyResult = { ui: PanelUi; press?: PanelPress; close?: true }
+export type KeyResult = { ui: PanelUi; press?: PanelPress; close?: true }
 
 function withSelection(ui: PanelUi, id: string | null): PanelUi {
   return { ...ui, selectedId: id, focus: null, opened: ui.opened === id ? ui.opened : null, openedAt: 0 }
@@ -198,6 +198,37 @@ export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: nu
   const button = key === 'enter' ? selected.buttons[focusOf(selected, base)] : selected.buttons.find(b => b.key === key)
 
   return button ? activate(screen, base, selected, button, now) : { ui: base }
+}
+
+/** What a click on a tab, a row's title or a row's button reaches, as `Style.click` marks it. */
+export const tabTarget = (hotkey: string) => `tab:${hotkey}`
+export const rowTarget = (id: string) => `row:${encodeURIComponent(id)}`
+export const buttonTarget = (id: string, index: number) => `button:${encodeURIComponent(id)}:${index}`
+
+/**
+ * Applies a click on a mark `target`. A tab click shows the tab, as its key does. A click on a fold opens or shuts it.
+ * A click on a row's title selects the row, and on the selected row opens it while it is shut, as Enter does. A click
+ * on a button presses it, as focusing it and pressing Enter does.
+ */
+export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, now: number): KeyResult {
+  const [kind = '', id = '', index] = target.split(':')
+  if (kind === 'tab') return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now)
+  if (ui.isHelpShown || !isRowTab(ui.tab)) return { ui }
+  const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find(l => l.id === decodeURIComponent(id))
+  if (!line || !isSelectable(line)) return { ui }
+  const selected = { ...ui, typing: null }
+  if (kind === 'row') {
+    if (line.fold !== null || line.earlierOf !== null)
+      return handleKey(screen, withSelection(selected, line.id), 'enter', now)
+    return ui.selectedId === line.id && isShut(line, ui)
+      ? handleKey(screen, selected, 'enter', now)
+      : { ui: withSelection(selected, line.id) }
+  }
+  const button = kind === 'button' ? line.buttons[Number(index)] : undefined
+  if (!button || isGuarded(ui.openedAt, now)) return { ui }
+  const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } }
+
+  return activate(screen, focused, line, button, now)
 }
 
 /**

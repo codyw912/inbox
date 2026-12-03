@@ -155,14 +155,14 @@ test('the band is not drawn without a terminal UI', async () => {
 
 test('/inbox full hides the band while the panel shows, draws the session, presses, and brings the band back', async () => {
   createInbox(pi(), deps())
-  const { ctx, widgets, components } = tuiCtx()
+  const { ctx, widgets, components } = tuiCtx(100)
   await record({ kind: 'task', ask: 'Try the CLI by hand' }, ctx)
   const opened = w.commands.get('inbox').handler('full', ctx)
   await until(() => components.length > 0)
   expect(widgets.at(-1)).toMatchObject({ key: 'inbox-band', content: undefined })
   const panel = components[0]
-  await until(() => painted(panel, 80).includes('Try the CLI by hand'))
-  expect(painted(panel, 80)).toContain('Try the CLI by hand')
+  await until(() => painted(panel).includes('Try the CLI by hand'))
+  expect(painted(panel)).toContain('Try the CLI by hand')
   press(panel, 'd')
   await until(() => state().ledger.closed.length > 0)
   expect(state().ledger.closed.map((c: { ask: string }) => c.ask)).toEqual(['Try the CLI by hand'])
@@ -173,12 +173,12 @@ test('/inbox full hides the band while the panel shows, draws the session, press
 
 test('/inbox demo draws the shared demo data and sends nothing', async () => {
   createInbox(pi(), deps())
-  const { ctx, components } = tuiCtx()
+  const { ctx, components } = tuiCtx(100)
   const opened = w.commands.get('inbox').handler('demo', ctx)
   await until(() => components.length > 0)
   await tick()
   const panel = components[0]
-  expect(painted(panel, 100)).toContain('Buttons here send nothing.')
+  expect(painted(panel)).toContain('Buttons here send nothing.')
   press(panel, 'enter')
   await tick()
   expect(w.sent).toEqual([])
@@ -204,7 +204,7 @@ test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal 
     ...deps(),
     herdrTarget: { kind: 'terminal', terminal: 't1', appHome, hc: ['hc'], herdrApp: ['herdr-app'] },
   })
-  const { ctx, components } = tuiCtx()
+  const { ctx, components } = tuiCtx(100)
 
   await w.commands.get('inbox').handler('', ctx)
   expect(w.execCalls.slice(-2)).toEqual([
@@ -217,7 +217,7 @@ test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal 
   split = { code: 1, stdout: '{"error":"unknown mod inbox"}' }
   const opened = w.commands.get('inbox').handler('', ctx)
   await until(() => components.length > 0)
-  await until(() => painted(components[0], 80).includes('Nothing needed'))
+  await until(() => painted(components[0]).includes('Nothing needed'))
   expect(w.notices.at(-1)).toBe('Opened the inbox here, since Herdr did not split the pane: unknown mod inbox.')
   press(components[0], 'escape')
   await opened

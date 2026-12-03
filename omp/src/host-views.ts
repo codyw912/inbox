@@ -1,7 +1,8 @@
 import type { Panel } from './controller'
 import type { DecisionSession, WriteTarget } from './decision-session'
 import { answerView, clean } from './decision-view'
-import { fit } from './panel-text'
+import { clickSpans, fit } from './panel-text'
+import { lineSpans } from './panel-spans'
 
 type Signal<T> = { (): T; set(value: T): void; peek(): T }
 
@@ -9,6 +10,8 @@ type Signal<T> = { (): T; set(value: T): void; peek(): T }
 type Tui<Node> = {
   jsx(kind: string, props: Record<string, unknown>): Node
   signal<T>(value: T): Signal<T>
+  /** Runs `fn` when the node being built is dropped. */
+  onCleanup(fn: () => void): void
 }
 
 /** A key as omp decodes it: `id` names it (`enter`, `shift+tab`, `j`), and `text` is the printable text it types. */
@@ -182,23 +185,99 @@ function writeNode<Node>(tui: Tui<Node>, initial: string, keep: (text: string) =
 }
 
 /**
- * The `/inbox full` panel as a canvas root, which takes the keys with omp's key names, as the panel's `handleKey` reads
- * them. `open` builds the panel with the redraw it calls.
+ * The cells of the column Tern draws the composer's place and its widgets in. Tern 0.9.30 sets it 32px narrower than
+ * the window, and at most 720px, with 7.8125px cells, and a terminal cell is 8px, so it is about 4 cells narrower than
+ * the terminal omp runs in, and at most 92. omp reports only the terminal's size, so the lines are drawn to fit this.
  */
-export function panelNode<Node>(tui: Tui<Node>, open: (redraw: () => void) => Panel) {
+const ternColumns = (columns: number) => Math.max(20, Math.min(columns - 4, 92))
+
+/**
+ * Lines drawn with `ternStyle`, as Tern text nodes of styled spans at `width`. A line with click marks is a row of
+ * nodes, each marked span one a click reaches.
+ */
+function ternLines<Node>(tui: Tui<Node>, lines: string[], width: number): Node[] {
+  const text = (line: string, target: string | null) =>
+    tui.jsx('text', {
+      spans: line ? lineSpans(line) : [{ t: ' ' }],
+      wrap: 'none',
+      shrink: 0,
+      ...(target && { actions: { click: target } }),
+    })
+  return lines.map(line => {
+    const spans = clickSpans(fit(line, width))
+    return spans.some(s => s.target)
+      ? tui.jsx('row', { children: spans.map(s => text(s.text, s.target)) })
+      : text(spans.map(s => s.text).join(''), null)
+  })
+}
+
+/**
+ * The band in Tern: its lines as text nodes, which Tern draws natively. `open` builds the band's rows with the redraw
+ * they call, and they are disposed when omp drops the widget.
+ */
+export function bandNode<Node>(
+  tui: Tui<Node>,
+  columns: () => number,
+  open: (redraw: () => void) => { render(width: number): string[]; dispose(): void },
+) {
+  const { frame, redraw } = frames(tui)
+  const band = open(redraw)
+  tui.onCleanup(() => band.dispose())
+  return tui.jsx('col', {
+    role: 'inbox.band',
+    children: () => {
+      frame()
+      const width = ternColumns(columns())
+      // omp draws the context meter over the line just above the composer, so the band ends with a blank one.
+      return ternLines(tui, [...band.render(width), ''], width)
+    },
+  })
+}
+
+/**
+ * The `/inbox full` panel under a root that takes the keys with omp's key names, as the panel's `handleKey` reads them.
+ * `open` builds the panel with the redraw it calls. A terminal paints its lines as a canvas. In Tern each line is a
+ * text node of styled spans, which Tern draws natively, and a line with marked spans is a row of them, so a click on
+ * a tab, a row's title or a button reaches the panel.
+ */
+export function panelNode<Node>(
+  tui: Tui<Node>,
+  isTern: boolean,
+  columns: () => number,
+  open: (redraw: () => void) => Panel,
+) {
   const { frame, redraw } = frames(tui)
   const panel = open(redraw)
   const input = (key: string, text: string) => {
     panel.handleInput(key, text)
     return true
   }
-  const node = tui.jsx('canvas', {
-    paint: (width: number) => {
-      frame()
-      return panel.render(width).map(line => fit(line, width))
-    },
+  const keys = {
     onKey: (key: Key) => key.kind === 'release' || input(key.id, key.text ?? ''),
     onPaste: (paste: { text: string }) => input('', paste.text),
+  }
+  if (!isTern) {
+    const node = tui.jsx('canvas', {
+      ...keys,
+      paint: (width: number) => {
+        frame()
+        return panel.render(width).map(line => fit(line, width))
+      },
+    })
+    return { node, panel }
+  }
+  const node = tui.jsx('col', {
+    ...keys,
+    role: 'inbox.panel',
+    onAction: (target: string) => {
+      panel.click(target)
+      redraw()
+    },
+    children: () => {
+      frame()
+      const width = ternColumns(columns())
+      return ternLines(tui, panel.render(width), width)
+    },
   })
 
   return { node, panel }

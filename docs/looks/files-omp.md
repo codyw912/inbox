@@ -12,7 +12,8 @@ Part of [the look map](../looks.md#files).
 | `omp/src/host-turns.ts` | omp host. The handlers for omp's session and turn events: a session's start and shutdown, a prompt's arrival, the reply, and the turn's end. |
 | `omp/src/host-activity.ts` | omp host. The handlers for the main agent's activity: subagent frames, tool calls, and bash calls that wait on Herdr delegates. |
 | `omp/src/host-panel.ts` | omp host. The `Inbox` calls the panel makes on the host, and the live source the panel draws from. |
-| `omp/src/host-views.ts` | omp host. Runs composer review, and draws it, the reply field that takes its place while the person writes, and the `/inbox full` panel as pi-tui nodes, with the pi-tui calls `host.ts` passes in. It imports no omp package. |
+| `omp/src/host-views.ts` | omp host. Runs composer review, and draws it, the reply field that takes its place while the person writes, the band in Tern, and the `/inbox full` panel as pi-tui nodes, with the pi-tui calls `host.ts` passes in. In Tern the panel's lines are text nodes a click reaches. It imports no omp package. |
+| `omp/src/panel-spans.ts` | omp host. The panel's style in Tern, which draws tones as Tern's tones and marks the spans a click reaches, and the reader that turns its lines into Tern spans. It imports no omp package. |
 | `omp/src/omp-messages.ts` | omp host. Reads omp's messages and session branch: a message's text, why a turn stopped, the conversation as turns, and the line under a `record` or `close` call. |
 | `omp/src/tool-calls.ts` | omp host. What an omp tool call and its result say: the call's activity line, an `ask` call's questions from either input shape, and how an `ask` dialog ended. It imports no omp package. |
 | `omp/src/ask-form.ts` | omp host. Reads the questions and options of the HTML form omp's `ask` tool takes from 18.18.3 on, following omp's own form parser, which `omp/tests/ask-form.spec.ts` compares it with. It imports no omp package. |
