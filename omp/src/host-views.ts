@@ -1,6 +1,7 @@
 import type { Panel } from './controller'
-import type { DecisionSession, WriteTarget } from './decision-session'
-import { answerView, clean } from './decision-view'
+import type { DecisionSession } from './decision-session'
+import { answersOf, askOf } from './decision-view'
+import type { AskAnswer, AskQuestion } from './decision-view'
 import { clickSpans, fit } from './panel-text'
 import { lineSpans } from './panel-spans'
 
@@ -17,171 +18,46 @@ type Tui<Node> = {
 /** A key as omp decodes it: `id` names it (`enter`, `shift+tab`, `j`), and `text` is the printable text it types. */
 type Key = { id: string; text?: string; kind: 'press' | 'repeat' | 'release' }
 
-/** An edit omp's editor field asks for: `text` replaces `from` to `to`, the caret goes to `cursor`. */
-type TextEdit = { from: number; to: number; text: string; cursor: number; len: number }
-
 /** A counter a node reads while it draws, and the redraw that bumps it. */
 function frames<Node>(tui: Tui<Node>) {
   const frame = tui.signal(0)
   return { frame, redraw: () => frame.set(frame.peek() + 1) }
 }
 
-/** The calls review makes on omp's `ctx.ui`, whose views are the nodes `Node` that `tui` builds. */
-type ReviewUi<Node> = {
-  custom<T>(
-    factory: (ui: { size(): { columns: number } }, theme: unknown, keys: unknown, done: (result: T) => void) => Node,
+/** The calls review makes on omp's `ctx.ui`. */
+type ReviewUi = {
+  askDialog?(
+    questions: AskQuestion[],
     options: { signal: AbortSignal },
-  ): Promise<T>
-  notify(message: string, type: 'warning'): void
+  ): Promise<{ kind: 'submit'; results: AskAnswer[] } | { kind: 'chat' } | undefined>
+  notify(message: string, type: 'info' | 'warning'): void
 }
 
 /**
- * Runs composer review until the person leaves it. Writing a reply swaps review for an editor field in the composer's
- * place, with what it answers shown above it, and review comes back once the field closes.
+ * Review in omp's own ask dialog, the card omp's ask tool shows: the open questions, then the tasks and findings. Once
+ * the person answers the last one, or presses Submit, the card closes, review sends the replies and runs the presses,
+ * and the composer has the keys again. Esc hands the keys to the composer and leaves the card, as the ask tool does.
  */
-export async function runReview<Node>(tui: Tui<Node>, ui: ReviewUi<Node>, review: DecisionSession) {
+export async function runReview(ui: ReviewUi, review: DecisionSession) {
   if (review.open) return
+  const asked = { questions: review.questions, rows: review.rows }
+  const questions = askOf(asked)
+  if (questions.length === 0) return ui.notify('Nothing waits on you. /inbox full shows the closed items.', 'info')
+  if (!ui.askDialog) return ui.notify('This omp cannot show questions here. /inbox full shows them.', 'warning')
   review.open = true
-  review.notice = ''
   review.redraw()
-  const { signal: aborted } = review.lifetime
+  const { signal } = review.lifetime
   try {
-    for (;;) {
-      let stop = () => {}
-      const target = await ui
-        .custom<WriteTarget | null>(
-          (host, _theme, _keys, done) => {
-            const view = reviewNode(
-              tui,
-              review,
-              () => host.size().columns,
-              w => done(w ?? null),
-            )
-            stop = view.stop
-            return view.node
-          },
-          { signal: aborted },
-        )
-        .finally(() => stop())
-      if (!target || aborted.aborted) return
-      const draft = 'question' in target ? review.drafts.get(target.question.id) : undefined
-      const initial = draft?.kind === 'text' ? draft.value : ''
-      review.writing = target
-      review.notice = ''
-      review.redraw()
-      await ui
-        .custom<null>(
-          (_host, _theme, _keys, done) =>
-            writeNode(
-              tui,
-              initial,
-              text => review.keep(target, text, initial),
-              () => done(null),
-            ),
-          { signal: aborted },
-        )
-        .finally(() => {
-          review.writing = null
-          review.redraw()
-        })
-    }
+    const result = await ui.askDialog(questions, { signal })
+    if (result?.kind !== 'submit' || signal.aborted) return
+    const said = await review.answer(answersOf(asked, result.results))
+    if (said) ui.notify(said, 'info')
   } catch (error) {
-    if (!aborted.aborted) ui.notify(error instanceof Error ? error.message : String(error), 'warning')
+    if (!signal.aborted) ui.notify(error instanceof Error ? error.message : String(error), 'warning')
   } finally {
     review.open = false
     review.redraw()
   }
-}
-
-/**
- * The composer review as pi-tui nodes, which omp paints in a terminal and Tern draws natively. The root takes the keys,
- * and a click on a choice or action reaches it as an action. `stop` ends its redraws on the review's changes.
- */
-function reviewNode<Node>(
-  tui: Tui<Node>,
-  review: DecisionSession,
-  columns: () => number,
-  done: (write?: WriteTarget) => void,
-) {
-  const view = answerView(review, done)
-  const { frame, redraw } = frames(tui)
-  const node = tui.jsx('col', {
-    role: 'inbox.questions',
-    onKey: (key: Key) => {
-      if (key.kind !== 'release') view.handleKey(key.id)
-      redraw()
-      return true
-    },
-    onAction: (act: string) => {
-      view.act(act)
-      redraw()
-    },
-    children: () => {
-      frame()
-      return view.lines(columns()).map(line =>
-        tui.jsx('text', {
-          key: line.action,
-          spans: [{ t: ' '.repeat(line.indent ?? 0) + clean(line.text), s: line.tone }],
-          lines: line.lines ?? 1,
-          wrap: line.lines ? 'word' : 'none',
-          truncate: 'end',
-          ...(line.action && { actions: { click: line.action } }),
-        }),
-      )
-    },
-  })
-
-  return { node, stop: review.subscribe(redraw) }
-}
-
-/**
- * omp's editor field in the composer's place, holding the reply the person writes. It takes the keys, so omp edits
- * its text as it edits the prompt, and Tern draws it natively. Esc calls `keep`, which closes it once the reply is
- * kept; Ctrl+G calls `cancel`. Enter starts a new line, so a reply can hold several.
- */
-function writeNode<Node>(tui: Tui<Node>, initial: string, keep: (text: string) => Promise<boolean>, close: () => void) {
-  const text = tui.signal(initial)
-  const cursor = tui.signal(initial.length)
-  const undos: { text: string; cursor: number }[] = []
-  let isKeeping = false
-  const apply = (edit: TextEdit) => {
-    const now = text.peek()
-    if (edit.len !== now.length) return
-    undos.push({ text: now, cursor: cursor.peek() })
-    text.set(now.slice(0, edit.from) + edit.text + now.slice(edit.to))
-    cursor.set(edit.cursor)
-  }
-
-  return tui.jsx('editor', {
-    role: 'inbox.reply',
-    text,
-    cursor,
-    placeholder: 'Write a reply',
-    maxLines: 8,
-    onEdit: apply,
-    onUndo: () => {
-      const last = undos.pop()
-      if (!last) return
-      text.set(last.text)
-      cursor.set(last.cursor)
-    },
-    onKey: (key: Key) => {
-      if (key.kind === 'release') return false
-      if (key.id === 'ctrl+g') close()
-      else if (key.id === 'escape') {
-        if (isKeeping) return true
-        isKeeping = true
-        void keep(text.peek()).then(isKept => {
-          isKeeping = false
-          if (isKept) close()
-        })
-      } else if (key.id === 'enter') {
-        const at = cursor.peek()
-        apply({ from: at, to: at, text: '\n', cursor: at + 1, len: text.peek().length })
-      } else return false
-      return true
-    },
-  })
 }
 
 /**
@@ -213,23 +89,46 @@ function ternLines<Node>(tui: Tui<Node>, lines: string[], width: number): Node[]
 
 /**
  * The band in Tern: its lines as text nodes, which Tern draws natively. `open` builds the band's rows with the redraw
- * they call, and they are disposed when omp drops the widget.
+ * they call, and they are disposed when omp drops the widget. While questions wait, the band leads with them: how
+ * many, the first one, and an Answer button that opens review, as Ctrl+Alt+I does.
  */
 export function bandNode<Node>(
   tui: Tui<Node>,
   columns: () => number,
-  open: (redraw: () => void) => { render(width: number): string[]; dispose(): void },
+  open: (redraw: () => void) => { render(width: number, isSummaryDrawn: boolean): string[]; dispose(): void },
+  review: DecisionSession | undefined,
+  answer: () => void,
 ) {
   const { frame, redraw } = frames(tui)
   const band = open(redraw)
   tui.onCleanup(() => band.dispose())
+  const summary = (r: DecisionSession) => {
+    const n = r.questions.length
+    return tui.jsx('row', {
+      role: 'inbox.band.asks',
+      gap: 'sm',
+      align: 'center',
+      onAction: answer,
+      children: [
+        tui.jsx('text', { spans: [{ t: `${n} question${n === 1 ? '' : 's'}`, s: 'warning' }], shrink: 0 }),
+        tui.jsx('text', {
+          spans: [{ t: r.questions[0]!.ask, s: 'muted' }],
+          wrap: 'none',
+          truncate: 'end',
+          grow: 1,
+        }),
+        tui.jsx('button', { text: 'Answer', keys: ['ctrl', 'alt', 'i'], variant: 'primary', size: 'sm', shrink: 0 }),
+      ],
+    })
+  }
   return tui.jsx('col', {
     role: 'inbox.band',
     children: () => {
       frame()
       const width = ternColumns(columns())
       // omp draws the context meter over the line just above the composer, so the band ends with a blank one.
-      return ternLines(tui, [...band.render(width), ''], width)
+      const lines = ternLines(tui, [...band.render(width, false), ''], width)
+      return review?.questions.length && !review.open ? [summary(review), ...lines] : lines
     },
   })
 }

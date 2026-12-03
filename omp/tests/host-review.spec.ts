@@ -1,135 +1,129 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
+import type { AskAnswer, AskQuestion } from '../src/decision-view'
 import { createInbox } from '../src/host'
 import { call, deps, endWorld, pi, record, settle, startWorld, state, w } from './host-harness'
-import { press, shownText, theme, tuiCtx, typeInto, until } from './tui-harness'
+import { theme, tuiCtx, until } from './tui-harness'
 
 beforeEach(startWorld)
 afterEach(endWorld)
 
-test('questions appear passively and review keeps staged replies across leaving and reopening the composer', async () => {
+/** A terminal session whose ask dialog records what it was asked and answers with `answer`. */
+function askingCtx(answer: (questions: AskQuestion[]) => AskAnswer[] | undefined) {
+  const tui = tuiCtx()
+  const asked: AskQuestion[][] = []
+  tui.ctx.ui.askDialog = async (questions: AskQuestion[]) => {
+    asked.push(questions)
+    const results = answer(questions)
+    return results && { kind: 'submit', results }
+  }
+  return { ...tui, asked }
+}
+
+test("the shortcut opens omp's ask dialog on the questions, and answering them sends one message and says so", async () => {
   createInbox(pi(), deps())
-  const { ctx, widgets, components } = tuiCtx()
+  let isOpenWhileAsked = false
+  const { ctx, widgets, asked } = askingCtx(questions => {
+    isOpenWhileAsked = band.render(80).every((l: string) => !l.includes('Pick a store?'))
+    return [
+      { id: questions[0]!.id, selectedOptions: ['JSON'] },
+      { id: questions[1]!.id, selectedOptions: [], customInput: 'After the deploy' },
+    ]
+  })
   await call('session_start', {}, ctx)
   const band = (widgets[0]!.content as any)({ requestRender() {} }, theme)
-  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
-  await record({ kind: 'question', ask: 'When to refresh?', options: ['Now', 'Later'], rec: 'Now' }, ctx)
-  expect(components).toHaveLength(0)
-  expect(band.render(80)).toHaveLength(1)
-  expect(band.render(80)[0]).toContain('Pick a store?')
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  const review = components[0]
-  expect(band.render(32)).toEqual([])
-  expect(review.props().role).toBe('inbox.questions')
-  // The choices run down the screen, so j and k move between them, and h and l move between questions.
-  press(review, 'j', 'space')
-  expect(shownText(review)).toContain('› 2 ✓ JSON')
-  press(review, 'l')
-  expect(shownText(review)).toContain('When to refresh?')
-  press(review, 'down', 'up', 'space', 'i')
-  // `i` swaps review for an editor field, with its question above it, and Ctrl+G leaves it with nothing kept.
-  await until(() => components.length === 2)
-  expect(components[1].props().role).toBe('inbox.reply')
-  expect(band.render(60).join(' ')).toContain('When to refresh?')
-  press(components[1], 'ctrl+g')
-  await until(() => components.length === 3)
-  const after = components[2]
-  press(after, 'v')
-  expect(shownText(after)).toContain('scroll')
-  press(after, 'v', 'q')
-  await open
-  expect(band.render(32)[0]).toContain('2 staged')
-  expect(w.sent).toHaveLength(0)
-  const reopened = w.commands.get('inbox').handler('', ctx)
-  await until(() => components.length === 4)
-  const again = components[3]
-  press(again, 's')
-  await until(() => shownText(again).includes('Sent 2 replies'))
-  expect(w.sent.map(m => m.text)).toEqual(['Re "Pick a store?": JSON\n\nRe "When to refresh?": Now'])
-  press(again, 'q')
-  await reopened
-  band.dispose()
-  await settle()
-})
-
-test('review lists every choice with its note, and the reason under the recommended one', async () => {
-  createInbox(pi(), deps())
-  const { ctx, components } = tuiCtx()
-  await call('session_start', {}, ctx)
-  const options = ['SQLite', 'JSON', 'Postgres', 'Redis']
   await record(
     {
       kind: 'question',
       ask: 'Pick a store?',
-      options,
-      option_notes: ['One file', 'Plain text', 'A server', 'In memory'],
+      context: 'The cache needs to survive restarts.',
+      options: ['SQLite', 'JSON'],
+      option_notes: ['One file', 'Plain text'],
       rec: 'SQLite',
       why: 'no new service',
     },
     ctx,
   )
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  const shown = shownText(components[0])
-  for (const line of ['1 SQLite ★', 'One file · Recommended: no new service', '4 Redis', 'In memory'])
-    expect(shown).toContain(line)
-  press(components[0], 'q')
-  await open
-})
+  await record({ kind: 'question', ask: 'When to refresh?', options: ['Now', 'Later'], rec: 'Now' }, ctx)
+  expect(band.render(80)[0]).toContain('2 questions · Ctrl+Alt+I · Pick a store?')
 
-test('a written reply over the length limit keeps the editor open with its text, and a shortened one is staged', async () => {
-  createInbox(pi(), deps())
-  const { ctx, widgets, components } = tuiCtx()
-  await call('session_start', {}, ctx)
-  const band = (widgets[0]!.content as any)({ requestRender() {} }, theme)
-  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  press(components[0], 'i')
-  await until(() => components.length === 2)
-  const editor = components[1]
+  await w.commands.get('ctrl+alt+i').handler(ctx)
 
-  typeInto(editor, 'x'.repeat(16_001))
-  press(editor, 'escape')
-  await until(() => band.render(80).join(' ').includes('Reply exceeds 16,000 characters.'))
-  expect(components).toHaveLength(2)
-  expect(String(editor.props().text)).toHaveLength(16_001)
-  typeInto(editor, 'Use JSON files')
-  press(editor, 'escape')
-  await until(() => components.length === 3)
-  expect(shownText(components[2])).toContain('✓ Reply: Use JSON files')
-  press(components[2], 'q')
-  await open
+  expect(asked[0]![0]).toMatchObject({
+    header: 'The cache needs to survive restarts.',
+    question: 'Pick a store?',
+    options: [
+      { label: 'SQLite', description: 'One file · Why: no new service' },
+      { label: 'JSON', description: 'Plain text' },
+    ],
+    recommended: 0,
+  })
+  expect(isOpenWhileAsked).toBe(true)
+  expect(w.sent.map(m => m.text)).toEqual(['Re "Pick a store?": JSON\n\nRe "When to refresh?": After the deploy'])
+  expect(w.notices.at(-1)).toBe('Sent 2 replies together.')
   band.dispose()
+  await settle()
 })
 
-test('review shows the tasks and findings after the questions, presses their actions, and sends a reply to one', async () => {
+test('tasks and findings follow the questions with their actions, and a choice presses one while a typed answer replies', async () => {
   createInbox(pi(), deps())
-  const { ctx, components } = tuiCtx()
+  const { ctx, asked } = askingCtx(questions => [
+    { id: questions[0]!.id, selectedOptions: ['Done'] },
+    { id: questions[1]!.id, selectedOptions: [], customInput: 'Set a one-hour expiry' },
+  ])
   await call('session_start', {}, ctx)
   await record({ kind: 'task', ask: 'Sign in to the registry', steps: ['npm login'] }, ctx)
   await record(
     { kind: 'finding', title: 'The cache never expires', detail: 'Entries live forever.', finding_kind: 'issue' },
     ctx,
   )
-  const open = w.commands.get('ctrl+alt+i').handler(ctx)
-  await until(() => components.length === 1)
-  const review = components[0]
-  await until(() => shownText(review).includes('Sign in to the registry'))
-  expect(shownText(review)).toContain('1/2 · Task')
-  expect(shownText(review)).toContain('› Copy npm login · Done')
-  press(review, 'j', 'enter')
+  await settle()
+
+  await w.commands.get('ctrl+alt+i').handler(ctx)
+
+  expect(asked[0]!.map(q => [q.header, q.question])).toEqual([
+    [undefined, 'Task: Sign in to the registry'],
+    ['Entries live forever.', 'Issue: The cache never expires'],
+  ])
+  expect(asked[0]![0]!.options.map(o => o.label)).toEqual(['Not now', 'Copy npm login', 'Done', 'Explain', 'Dismiss'])
   await until(() => state().ledger.closed.length > 0)
   expect(state().ledger.closed.map((c: { ask: string }) => c.ask)).toEqual(['Sign in to the registry'])
-  await until(() => shownText(review).includes('1/1 · Finding'))
-  expect(shownText(review)).toContain('Entries live forever.')
-  press(review, 'i')
-  await until(() => components.length === 2)
-  typeInto(components[1], 'Set a one-hour expiry')
-  press(components[1], 'escape')
-  await until(() => components.length === 3)
   expect(w.sent.map(m => m.text).join('\n')).toContain('Set a one-hour expiry')
-  press(components[2], 'q')
-  await open
+  expect(w.notices.at(-1)).toBe('✓ Done · ✓ Sent your reply')
+})
+
+test('running through the card with Enter leaves tasks and findings as they are', async () => {
+  createInbox(pi(), deps())
+  const { ctx } = askingCtx(questions =>
+    questions.map(q => ({ id: q.id, selectedOptions: [q.options[q.recommended ?? 0]!.label] })),
+  )
+  await call('session_start', {}, ctx)
+  await record({ kind: 'task', ask: 'Sign in to the registry', steps: ['npm login'] }, ctx)
+  await record(
+    { kind: 'finding', title: 'The cache never expires', detail: 'Entries live forever.', finding_kind: 'issue' },
+    ctx,
+  )
+  await settle()
+  const before = w.notices.length
+
+  await w.commands.get('ctrl+alt+i').handler(ctx)
+  expect(w.notices.slice(before)).toEqual([])
+
+  expect(state().ledger.items.map((i: { ask: string }) => i.ask)).toEqual(['Sign in to the registry'])
+  expect(state().ledger.findings).toHaveLength(1)
+  expect(w.sent).toEqual([])
+})
+
+test('leaving the card without submitting sends nothing, and with nothing waiting no card opens', async () => {
+  createInbox(pi(), deps())
+  const { ctx, asked } = askingCtx(() => undefined)
+  await call('session_start', {}, ctx)
+  await w.commands.get('ctrl+alt+i').handler(ctx)
+  expect(asked).toHaveLength(0)
+  expect(w.notices.at(-1)).toBe('Nothing waits on you. /inbox full shows the closed items.')
+
+  await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
+  await w.commands.get('inbox').handler('', ctx)
+  expect(asked).toHaveLength(1)
+  expect(w.sent).toEqual([])
 })

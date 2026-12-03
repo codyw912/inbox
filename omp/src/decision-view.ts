@@ -1,16 +1,9 @@
 import { rowKeyPlan } from '../../hooks/action-plan'
 import type { RowPress } from '../../hooks/presses'
 import type { RowView } from '../../hooks/rows'
-import type { DecisionSession, Question, WriteTarget } from './decision-session'
-import { wrapText } from './panel-text'
+import type { Answers, DecisionSession, Question } from './decision-session'
 
-/**
- * One line of the composer review. `action` makes it clickable, `lines` lets it wrap to that many rows, and `indent`
- * sets it in by that many cells.
- */
-type Line = { text: string; tone?: 'muted' | 'strong' | 'accent'; action?: string; lines?: number; indent?: number }
-
-export const clean = (text: string) =>
+const clean = (text: string) =>
   text
     .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -19,188 +12,104 @@ export const clean = (text: string) =>
 export function summaryLine(review: DecisionSession, width: number): string {
   const n = review.questions.length
   const count = width < 45 ? `${n} ask${n === 1 ? '' : 's'}` : `${n} question${n === 1 ? '' : 's'}`
-  const staged = review.drafts.size ? ` · ${review.drafts.size} staged` : ''
   const hint = width < 60 ? '/inbox' : 'Ctrl+Alt+I'
-  return `${count}${staged} · ${hint} · ${clean((review.current ?? review.questions[0])?.ask ?? '')}`
+  return `${count} · ${hint} · ${clean(review.questions[0]?.ask ?? '')}`
 }
 
-/** What a written reply goes to, and the keys of the composer while the person writes it. */
-export function writingLines(target: WriteTarget): { title: string; hint: string } {
-  return 'question' in target
-    ? { title: target.question.ask, hint: 'Esc keep · Ctrl+G cancel · Enter new line' }
-    : { title: target.row.title, hint: 'Esc send · Ctrl+G cancel · Enter new line' }
+/** A question as omp's ask dialog takes it. */
+export type AskQuestion = {
+  id: string
+  header?: string
+  question: string
+  options: { label: string; description?: string }[]
+  recommended?: number
 }
 
-const keys = [
-  'j/k or ↓/↑   Move between choices',
-  'h/l or ←/→   Previous / next item',
-  'Space or 1–9   Stage a choice',
-  'Enter   Send the current reply, or press the action',
-  'i   Write a reply · x   Clear',
-  'v   Read the full text',
-  's or Shift+Enter   Send staged replies',
-  'q or Esc   Return to prompt',
-]
+/** An answer as omp's ask dialog gives it back. */
+export type AskAnswer = { id: string; selectedOptions: string[]; customInput?: string; note?: string }
 
-const KIND_NAMES = { question: 'Question', task: 'Task', finding: 'Finding' } as const
+/** What review asked: the questions and rows as they were when it opened, which the answers refer to. */
+type Asked = { questions: Question[]; rows: RowView[] }
 
-/** A row's actions in the order its shared plan lists them, each with the label and press it shows. */
-function rowActions(row: RowView): { label: string; press: RowPress; isOut: boolean }[] {
+const KIND_NAMES = { task: 'Task', issue: 'Issue', opportunity: 'Opportunity' } as const
+
+/** The first choice on a task or finding, which leaves it as it is. */
+const NOT_NOW = 'Not now'
+
+/** A header for the open item: what it says beyond its title, or none. */
+const header = (text: string | null | undefined) => (text ? { header: clean(text) } : {})
+
+/**
+ * A row's actions in the order its shared plan lists them, with the label and press each shows. Reply is left out:
+ * the dialog's own typed answer is the reply.
+ */
+function rowActions(row: RowView): { label: string; press: RowPress }[] {
   const { keys, more } = rowKeyPlan(row, true)
   return [...keys, ...more].flatMap(k =>
     k.slot === 'retry'
-      ? [{ label: k.label, press: k.press, isOut: false }]
-      : k.slot === 'allOptions'
+      ? [{ label: k.label, press: k.press }]
+      : k.slot === 'allOptions' || k.action.isOut || k.action.press.action === 'type'
         ? []
-        : [{ label: k.action.label, press: k.action.press, isOut: k.action.isOut }],
+        : [{ label: k.action.label, press: k.action.press }],
   )
 }
 
 /**
- * The composer review: the lines it shows at a width, what a key does, and what a click on a choice does. `done`
- * leaves review, with what to write a reply to when the person asked to write one.
+ * The open questions, then tasks, then findings, as omp's ask dialog questions. A question's header says why it was
+ * asked, and each choice carries its note, the recommended one also its reason. A task or finding reads as the inbox's
+ * own lines do, as "Task: …", with its detail as the header, and offers its actions as choices. A typed answer replies.
  */
-export function answerView(review: DecisionSession, done: (write?: WriteTarget) => void) {
-  let detail: { id: string; offset: number } | undefined
-  let help = false
-
-  function questionLines(q: Question, width: number): Line[] {
-    const rows: Line[] = [{ text: q.ask, tone: 'strong', lines: 3 }]
-    if (q.context) rows.push({ text: q.context, tone: 'muted', lines: 2 })
-    const draft = review.drafts.get(q.id)
-    q.options.forEach((option, i) => {
-      const staged = draft?.kind === 'choice' && draft.value === option
-      rows.push({
-        text: `${i === review.choice ? '›' : '·'} ${i + 1} ${staged ? '✓ ' : ''}${option}${option === q.rec ? ' ★' : ''}`,
-        tone: i === review.choice ? 'accent' : undefined,
-        action: `stage-${q.revision}-${i}`,
-      })
-      const notes = [q.descriptions?.[option], option === q.rec && q.reason ? `Recommended: ${q.reason}` : null]
-      const note = notes.filter(Boolean).join(' · ')
-      if (note) rows.push({ text: note, tone: 'muted', lines: 2, indent: 4 })
-    })
-    if (draft?.kind === 'text') rows.push({ text: `✓ Reply: ${draft.value}`, tone: 'accent', lines: 2 })
-    rows.push({
-      text:
-        width < 70
-          ? 'Space stage · i write · s send staged · ? keys'
-          : 'j/k pick · Space stage · i write · Enter send · s send staged · ? keys',
-      tone: 'muted',
-    })
-    return rows
-  }
-
-  function rowLines(row: RowView, width: number): Line[] {
-    const rows: Line[] = [{ text: row.title, tone: 'strong', lines: 3 }]
-    for (const text of [row.detail, row.fileName, row.holdsUpLine])
-      if (text) rows.push({ text, tone: 'muted', lines: 3 })
-    rowActions(row).forEach(({ label, isOut }, i) =>
-      rows.push({
-        text: `${i === review.choice ? '›' : '·'} ${label}${isOut ? '…' : ''}`,
-        tone: i === review.choice ? 'accent' : isOut ? 'muted' : undefined,
-        action: `press-${row.id}-${i}`,
+export function askOf({ questions, rows }: Asked): AskQuestion[] {
+  const asks = questions.map(q => {
+    const rec = q.rec ? q.options.indexOf(q.rec) : -1
+    return {
+      id: `q:${q.id}`,
+      ...header(q.context),
+      question: q.ask,
+      options: q.options.map(option => {
+        const notes = [q.descriptions?.[option], option === q.rec && q.reason ? `Why: ${q.reason}` : null]
+        const description = notes.filter(Boolean).join(' · ')
+        return description ? { label: option, description } : { label: option }
       }),
-    )
-    rows.push({
-      text: width < 70 ? 'Enter press · i write · ? keys' : 'j/k pick · Enter press · i write · h/l next · ? keys',
-      tone: 'muted',
-    })
-    return rows
-  }
-
-  function lines(width: number): Line[] {
-    const q = review.current
-    const row = review.currentRow
-    if (help) return [...keys, '?   Close help'].map(text => ({ text }))
-    const shownId = q?.revision ?? row?.id
-    if (detail && detail.id !== shownId) detail = undefined
-    if (detail) {
-      const paragraphs = q
-        ? [
-            q.ask,
-            q.context,
-            ...q.options.flatMap((opt, i) => [`${i + 1}. ${opt}${opt === q.rec ? ' ★' : ''}`, q.descriptions?.[opt]]),
-            q.reason,
-          ]
-        : [row?.title, row?.detail, row?.fileName, row?.holdsUpLine]
-      const full = paragraphs.filter((p): p is string => !!p).flatMap(p => wrapText(clean(p), Math.max(1, width)))
-      const page = 8
-      detail.offset = Math.max(0, Math.min(detail.offset, full.length - page))
-      return [
-        ...full.slice(detail.offset, detail.offset + page).map(text => ({ text })),
-        { text: 'j/k scroll · v back', tone: 'muted' },
-      ]
+      ...(rec >= 0 ? { recommended: rec } : {}),
     }
-    const kind = q ? 'question' : row?.type
-    const rows: Line[] = kind
-      ? [
-          {
-            text: `${review.index + 1}/${review.count} · ${KIND_NAMES[kind]}${review.drafts.size ? ` · ${review.drafts.size} staged` : ''}`,
-            tone: 'muted',
-          },
-          ...(q ? questionLines(q, width) : rowLines(row!, width)),
-        ]
-      : [{ text: 'Nothing waits on you.' }, { text: 'Esc back · /inbox full for all items', tone: 'muted' }]
-    if (review.notice) rows.push({ text: review.notice, tone: 'accent', lines: 2 })
-    return rows
-  }
+  })
+  const actions = rows.map(row => ({
+    id: `r:${row.id}`,
+    ...header(row.detail),
+    question: `${row.type === 'task' ? KIND_NAMES.task : KIND_NAMES[row.finding?.kind ?? 'issue']}: ${row.title}`,
+    // Enter picks the highlighted choice and moves on, so the first one does nothing: running through the card never
+    // hands work to the agent or closes a row by accident.
+    options: [
+      { label: NOT_NOW, description: 'Leave it in the inbox' },
+      ...rowActions(row).map(a => ({ label: a.label })),
+    ],
+  }))
+  return [...asks, ...actions]
+}
 
-  function choose(q: Question, i: number) {
-    if (review.busy || !q.options[i]) return
-    review.choice = i
-    review.stage(q, 'choice', q.options[i]!)
-  }
-
-  function pressRow(row: RowView, i: number) {
-    const action = rowActions(row)[i]
-    if (!action || action.isOut || review.busy) return
-    review.choice = i
-    if (action.press.action === 'type') done({ row })
-    else void review.press(action.press, action.label)
-  }
-
-  /** Applies one key, named as omp names keys: `enter`, `shift+enter`, `escape`, `down`, `j`, `?`. */
-  function handleKey(key: string) {
-    if (review.lifetime.signal.aborted) return
-    const q = review.current
-    const row = review.currentRow
-    if (detail) {
-      if (key === 'j' || key === 'down' || key === 'k' || key === 'up')
-        detail.offset += key === 'j' || key === 'down' ? 1 : -1
-      else if (key === 'v' || key === 'escape') detail = undefined
-      else if (key === 'q') done()
-    } else if (help) {
-      help = false
-    } else if (key === 'escape' || key === 'q' || key === 'ctrl+alt+i') done()
-    else if (key === '?') help = true
-    else if (key === 'l' || key === 'right' || key === 'tab') review.move(1)
-    else if (key === 'h' || key === 'left' || key === 'shift+tab') review.move(-1)
-    else if (key === 'j' || key === 'down') review.pick(1)
-    else if (key === 'k' || key === 'up') review.pick(-1)
-    else if (key === 's' || key === 'shift+enter') void review.send(true)
-    else if (key === 'v' && (q || row)) detail = { id: q?.revision ?? row!.id, offset: 0 }
-    else if (row) {
-      if (key === 'enter' || key === 'space') pressRow(row, review.choice)
-      else if (key === 'i' && rowActions(row).some(a => a.press.action === 'type') && !review.busy) done({ row })
-    } else if (key === 'enter') void review.send(false)
-    else if (q && !review.busy) {
-      if (key === 'space') choose(q, review.choice)
-      else if (/^[1-9]$/.test(key)) choose(q, Number(key) - 1)
-      else if (key === 'x') review.stage(q, 'text', '')
-      else if (key === 'i') done({ question: q })
+/**
+ * The answers as replies and presses. A choice answers a question, a typed answer replies to it, and a note goes with
+ * the choice it is on. On a task or finding a choice presses that action, and a typed answer or a note replies.
+ * Questions left unanswered are left as they are.
+ */
+export function answersOf({ questions, rows }: Asked, answers: AskAnswer[]): Answers {
+  const result: Answers = { replies: [], presses: [] }
+  for (const a of answers) {
+    const option = a.selectedOptions[0]
+    const q = questions.find(x => `q:${x.id}` === a.id)
+    if (q) {
+      const text = a.customInput ?? (a.note && option ? `${option}: ${a.note}` : undefined)
+      if (text?.trim()) result.replies.push({ id: q.id, revision: q.revision, kind: 'text', value: text })
+      else if (option) result.replies.push({ id: q.id, revision: q.revision, kind: 'choice', value: option })
+      continue
     }
+    const row = rows.find(x => `r:${x.id}` === a.id)
+    if (!row) continue
+    const action = rowActions(row).find(x => x.label === option)
+    if (action) result.presses.push(action)
+    const text = a.customInput ?? a.note
+    if (text?.trim()) result.presses.push({ press: { action: 'type', id: row.id, text }, label: 'Sent your reply' })
   }
-
-  /** A click on a choice stages it, and a click on an action presses it, while its item is still the shown one. */
-  function act(action: string) {
-    if (help || detail || review.lifetime.signal.aborted) return
-    const q = review.current
-    const row = review.currentRow
-    const stage = /^stage-([a-f0-9]+)-(\d+)$/.exec(action)
-    if (q && stage?.[1] === q.revision) choose(q, Number(stage[2]))
-    const press = /^press-(.+)-(\d+)$/.exec(action)
-    if (row && press?.[1] === row.id) pressRow(row, Number(press[2]))
-  }
-
-  return { lines, handleKey, act }
+  return result
 }

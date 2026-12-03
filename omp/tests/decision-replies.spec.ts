@@ -1,5 +1,6 @@
 import { DecisionSession } from '../src/decision-session'
 import type { ReviewHost } from '../src/decision-session'
+import { answersOf } from '../src/decision-view'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { readState, updateState } from '../src/state'
@@ -102,25 +103,22 @@ test('a typed follow-up keeps the question open and the original submission cann
   expect((await host.read()).ledger.items).toHaveLength(2)
 })
 
-test('an updated question invalidates its draft and a delayed edit cannot overwrite the next question', async () => {
+test('answers to a question that changed while the card was open are refused, and none of the batch is sent', async () => {
   const { host, initial, calls } = await fixture()
   const review = new DecisionSession(host)
   review.saved(initial)
-  const old = review.current!
-  review.stage(old, 'choice', 'No')
-  review.move(1)
-  review.stage(review.current!, 'choice', 'Yes')
+  const asked = { questions: review.questions, rows: review.rows }
   const changed = await host.update(s => ({ ...s, ledger: { ...s.ledger, items: s.ledger.items.slice(1) } }))
   review.saved(changed)
-  expect(review.stage(old, 'text', 'old edit')).toBe(false)
-  expect(review.drafts.size).toBe(1)
-  await review.send(true)
+  const answers = asked.questions.map(q => ({ id: `q:${q.id}`, selectedOptions: ['Yes'] }))
+
+  expect(await review.answer(answersOf(asked, answers))).toBe(
+    'A question changed. Review your selections and send again.',
+  )
   expect(calls).toEqual([])
-  await review.send(true)
-  expect(calls).toEqual(['Re "Use SQLite?": Yes'])
 })
 
-test('a rejected batch restores its staged replies across optimistic ledger writes and rapid duplicate sends', async () => {
+test('a rejected batch says why, and a second answer while one is sending sends nothing', async () => {
   const { host, initial } = await fixture()
   const reply = Promise.withResolvers<void>()
   let attempts = 0
@@ -138,16 +136,15 @@ test('a rejected batch restores its staged replies across optimistic ledger writ
     },
   })
   review.saved(initial)
-  for (const q of review.questions) {
-    review.stage(q, 'choice', 'Yes')
-    review.move(1)
-  }
-  const sending = review.send(true)
-  await review.send(true)
+  const asked = { questions: review.questions, rows: review.rows }
+  const answers = answersOf(
+    asked,
+    asked.questions.map(q => ({ id: `q:${q.id}`, selectedOptions: ['Yes'] })),
+  )
+  const sending = review.answer(answers)
+  expect(await review.answer(answers)).toBe('')
   reply.resolve()
-  await sending
+  expect(await sending).toBe('agent stopped')
   expect(attempts).toBe(1)
   expect(review.questions.length).toBe(2)
-  expect(review.drafts.size).toBe(2)
-  expect(review.notice).toBe('agent stopped')
 })

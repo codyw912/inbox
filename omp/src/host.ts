@@ -309,7 +309,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   }))
   const answer = async (ctx: ExtensionContext) => {
     const review = decisions.start(ctx)
-    if (review) await runReview(tui, ctx.ui, review)
+    if (review) await runReview(ctx.ui, review)
   }
   pi.registerShortcut('ctrl+alt+i', { description: 'Answer inbox questions from the composer', handler: answer })
   context.saved = decisions.saved
@@ -401,6 +401,8 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
           tui,
           () => ui.size().columns,
           requestRender => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now, review),
+          review,
+          () => void answer(ctx),
         )
       },
       { placement: 'aboveEditor' },

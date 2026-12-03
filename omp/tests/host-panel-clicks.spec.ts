@@ -59,9 +59,11 @@ test('in a terminal, the panel paints rows that carry no click marks', async () 
   await opened
 })
 
-test('in Tern, the band draws its counts and the question line as text nodes', async () => {
+test('in Tern, the band leads with the questions and an Answer button that opens review', async () => {
   createInbox(pi(), { ...deps(), isTern: true })
   const { ctx, widgets } = tuiCtx(100)
+  const asked: unknown[] = []
+  ctx.ui.askDialog = async (questions: unknown[]) => void asked.push(questions)
   await call('session_start', {}, ctx)
   const band: DrawnNode = (widgets[0]!.content as any)(
     { requestRender() {}, size: () => ({ columns: 100, rows: 40 }) },
@@ -70,6 +72,11 @@ test('in Tern, the band draws its counts and the question line as text nodes', a
   await until(() => painted(band).includes('Nothing needed'))
   await record({ kind: 'question', ask: 'Pick a store?', options: ['SQLite', 'JSON'], rec: 'SQLite' }, ctx)
   await until(() => painted(band).includes('Pick a store?'))
-  expect(painted(band)).toContain('1 question · Ctrl+Alt+I · Pick a store?')
+  const [asks] = band.children()
+  expect(asks!.props().role).toBe('inbox.band.asks')
+  expect(asks!.children().map(c => c.props().text ?? spansText(c))).toEqual(['1 question', 'Pick a store?', 'Answer'])
   expect(painted(band)).not.toMatch(/\x1b/)
+  asks!.handlers.onAction?.('click')
+  await until(() => asked.length > 0)
+  expect(asked).toHaveLength(1)
 })

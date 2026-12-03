@@ -1,6 +1,6 @@
 import type { DecisionSession } from './decision-session'
-import { clean, summaryLine, writingLines } from './decision-view'
-import { fit, wrapText } from './panel-text'
+import { summaryLine } from './decision-view'
+import { fit } from './panel-text'
 import { version } from '../package.json'
 
 import type { PrPress } from '../../hooks/pr-press'
@@ -192,17 +192,10 @@ export function bandWidget(
 
   const unsubscribe = review?.subscribe(() => tui.requestRender())
   return {
-    render: (width: number) => {
+    /** The band's lines. Without `isSummaryDrawn`, the line for the open questions is left to the caller. */
+    render: (width: number, isSummaryDrawn = true) => {
       const band = screen ? bandLines(screen, width, now(), style, '/inbox full to open ') : []
-      if (review?.writing) {
-        const { title, hint } = writingLines(review.writing)
-        const notice = review.notice ? [fit(style.tone('accent', review.notice), width)] : []
-        const titleLines = wrapText(clean(title), width)
-          .slice(0, 3)
-          .map(l => style.bold(l))
-        return [...band.slice(1), ...titleLines, fit(style.dim(hint), width), ...notice]
-      }
-      if (review?.open) return band.slice(1)
+      if (review?.open || (review?.questions.length && !isSummaryDrawn)) return band.slice(1)
       if (!review?.questions.length) return band
       return [fit(style.tone('accent', summaryLine(review, width)), width), ...band.slice(1)]
     },

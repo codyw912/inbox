@@ -199,7 +199,6 @@ export const endAgent = (text: string, extra: Record<string, unknown> = {}, ctx:
 export type DrawnNode = {
   handlers: {
     onKey?(key: { id: string; text?: string; kind: 'press'; raw: string }): boolean
-    onEdit?(edit: { type: 'edit'; from: number; to: number; text: string; cursor: number; len: number }): void
     onAction?(act: string): void
   }
   props(): Record<string, unknown>

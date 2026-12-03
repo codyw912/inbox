@@ -1,28 +1,16 @@
 # Answering inbox items in omp
 
-A question appears as a single line above the prompt. Keep typing, switch splits, or press **Ctrl+Alt+I** (**Control+Option+I** on macOS) to answer in place. The transcript stays visible. Leaving review brings back your unfinished prompt. The review is drawn as pi-tui nodes, which Tern draws natively and other terminals paint as rows.
+A question appears as a line above the prompt. Keep typing, or press **Ctrl+Alt+I** (**Control+Option+I** on macOS), or `/inbox`, to answer. In Tern the line also has an **Answer** button.
 
-Review shows the questions first, then the open tasks, then the open findings. A question lists every choice with its note, and the recommended choice carries the reason. A task or finding lists the actions the panel offers for it.
+Answering opens omp's own question card, the one omp's `ask` tool uses, with every open question, then the open tasks and findings. The open item shows why it was asked, each choice with its note, and the recommended choice with its reason. The others fold to one line with their choices. A task or finding offers **Not now** first, then the actions the panel offers for it, so pressing Enter through the card never runs one by accident. A typed answer replies to it.
 
-| Key | Action |
-| --- | --- |
-| `j` / `k` or **↓** / **↑** | Next / previous choice, or action |
-| `l` / `h`, **→** / **←** or **Tab** / **Shift+Tab** | Next / previous item |
-| **Space** | Stage the selected choice, or press the selected action |
-| `1`–`9` | Stage a numbered choice immediately. ★ marks the recommendation, ✓ your selection |
-| `i` | Write a reply in the composer, below the question. **Enter** starts a new line, **Esc** keeps the reply, **Ctrl+G** cancels. A reply to a task or finding is sent when you keep it |
-| `v` | Read the full text. Scroll with `j` / `k` and press `v` to return |
-| `x` | Clear the current staged reply |
-| **Enter** | Send the current staged reply, or press the selected action |
-| `s` or **Shift+Enter** | Send every staged reply together in question order |
-| `q` or **Esc** | Return to the prompt |
-| `?` | Show the key guide |
+The card takes omp's usual keys: **↑** / **↓** to move, **Enter** to pick and go on, **Tab** to switch items, **Other…** to type an answer, and `n` to add a note. Once you answer the last item, or press **Submit**, the card closes and the prompt is back. The replies to questions go to the agent as one message, and the actions run. **Esc** hands the keys back to the prompt and leaves the card, as it does for omp's own questions; sending a message then skips the card.
 
-Use `/inbox` if your terminal reserves the shortcut. Use `s` for a batch if your terminal sends the same keycode for Enter and Shift+Enter. In a configured Herdr app terminal, `/inbox` opens the Herdr panel and the shortcut opens composer review. Use `/inbox full` for Status, Asks, Finds and PR actions, or `/inbox demo` for the sample panel.
+Use `/inbox` if your terminal reserves the shortcut. In a configured Herdr app terminal, `/inbox` opens the Herdr panel and the shortcut opens the card. Use `/inbox full` for Status, Asks, Finds and PR actions, or `/inbox demo` for the sample panel.
 
-In Tern, review, the band and `/inbox full` draw as native text in Tern's own colors. Click a choice or action in review to stage or press it. In `/inbox full`, click a tab to show it, a row's title to select it, a closed group to open it, or a button to press it. The Status page's buttons take keys only.
+In Tern, the band and `/inbox full` draw as native text in Tern's own colors. In `/inbox full`, click a tab to show it, a row's title to select it, a closed group to open it, or a button to press it. The Status page's buttons take keys only.
 
-Choices close the question on submission. A written reply keeps it available for further discussion. A busy agent receives a batch as one follow-up. Staged replies survive leaving and re-entering review in the active session. Switching sessions or restarting omp clears unsent drafts. If the agent revises or closes a question, its old answer is discarded. An action on a task or finding runs at once, as it does in the panel.
+A choice closes the question. A typed answer keeps it open for more discussion. A busy agent receives the replies as one follow-up. If the agent changes a question while the card is open, that batch is not sent and the card says why.
 
 From this checkout, try the bundled extension in either terminal:
 
