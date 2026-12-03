@@ -1,5 +1,3 @@
-import { watch } from 'node:fs'
-import type { FSWatcher } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 
@@ -23,7 +21,7 @@ import { actionId } from '../../hooks/press-labels'
 import type { RowPress } from '../../hooks/presses'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import type { SharedReview } from './decision-session'
-import { privateFiles, privateFolder } from './host-presses'
+import { privateFiles, privateFolder, watchedFolder } from './host-presses'
 import type { SharedInbox } from './host-shared'
 import { publishedSessionsFolder } from '../../hooks/publish-home'
 
@@ -44,9 +42,9 @@ function pressStamp(now: number): { id: string; pressedAt: number } {
 }
 
 /**
- * Follows the shared inbox's session files while `signal` lives: a watcher on their folder, and a read each
- * `OTHERS_POLL_MS` in case it missed a change. Each read reads only the files changed since the last, and passes
- * every session read to `show`.
+ * Follows the shared inbox's session files while `signal` lives: a watcher on their folder, which reads once it starts
+ * and a moment after, and a read each `OTHERS_POLL_MS` in case it missed a change. Each read reads only the files
+ * changed since the last, and passes every session read to `show`.
  */
 function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: HerdrEnvelope[]) => void) {
   const folder = publishedSessionsFolder(home)
@@ -92,19 +90,16 @@ function followEnvelopes(home: string, signal: AbortSignal, show: (envelopes: He
       })
   }
 
-  let watcher: FSWatcher | null = null
-  void privateFolder(home, folder)
-    .then(() => {
-      if (signal.aborted) return
-      watcher = watch(folder, () => wake())
-      watcher.on('error', () => undefined)
-    })
-    .catch(() => undefined)
+  const stopWatch = watchedFolder(
+    folder,
+    () => privateFolder(home, folder),
+    () => undefined,
+  )(wake)
   const timer = setInterval(wake, OTHERS_POLL_MS)
   timer.unref()
   signal.addEventListener('abort', () => {
     clearInterval(timer)
-    watcher?.close()
+    stopWatch()
   })
   wake()
 }

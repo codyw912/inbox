@@ -14584,6 +14584,26 @@ function followPresses(drain, wakes, every, log) {
     stopWakes();
   };
 }
+var WATCH_START_MS = 1000;
+function folderWakes(make, watch, after, log) {
+  return (wake) => {
+    let isStopped = false;
+    let stopWatch = () => {};
+    let stopStart = () => {};
+    make().then(() => {
+      if (isStopped)
+        return;
+      stopWatch = watch(wake);
+      wake();
+      stopStart = after(WATCH_START_MS, wake);
+    }).catch(log);
+    return () => {
+      isStopped = true;
+      stopWatch();
+      stopStart();
+    };
+  };
+}
 var LOOK_OUTCOME = {
   copy: null,
   error: null,
@@ -14784,7 +14804,15 @@ async function startOmpInHerdrApp(target, run, log) {
 }
 var bundledHerdrMod = () => join3(dirname2(fileURLToPath(import.meta.url)), "herdr-mod");
 var message4 = (err) => err instanceof Error ? err.message : String(err);
-var WATCH_START_MS = 1000;
+var watchedFolder = (folder, make, log) => folderWakes(make, (wake) => {
+  const watcher = watch(folder, () => wake());
+  watcher.on("error", log);
+  return () => watcher.close();
+}, (ms, fn) => {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+}, log);
 function ompPresses(target, shared, apply, log) {
   const places = [];
   if (target?.kind === "terminal" && target.appHome)
@@ -14818,26 +14846,7 @@ function ompPresses(target, shared, apply, log) {
       await apply(ctx, file);
       return true;
     }, log);
-    const watchFolder = (wake) => {
-      let isStopped = false;
-      let watcher = null;
-      let started;
-      makeFolder(folder).then(() => {
-        if (isStopped)
-          return;
-        watcher = watch(folder, () => wake());
-        watcher.on("error", (err) => log(`Herdr presses not watched: ${message4(err)}`));
-        wake();
-        started = setTimeout(wake, WATCH_START_MS);
-        started.unref();
-      }).catch((err) => log(`Herdr presses not watched: ${message4(err)}`));
-      return () => {
-        isStopped = true;
-        watcher?.close();
-        clearTimeout(started);
-      };
-    };
-    return followPresses(() => drain(home, id), watchFolder, (ms, fn) => {
+    return followPresses(() => drain(home, id), watchedFolder(folder, () => makeFolder(folder), (err) => log(`Herdr presses not watched: ${message4(err)}`)), (ms, fn) => {
       const timer = setInterval(fn, ms);
       timer.unref();
       return () => clearInterval(timer);
@@ -14927,7 +14936,6 @@ async function sweptShared(shared, now) {
 }
 
 // src/host-others.ts
-import { watch as watch2 } from "fs";
 import { readdir as readdir4, readFile as readFile4, stat as stat6 } from "fs/promises";
 import { randomBytes } from "crypto";
 
@@ -15046,22 +15054,14 @@ function followEnvelopes(home, signal, show) {
       }
     });
   }
-  let watcher = null;
-  privateFolder(home, folder).then(() => {
-    if (signal.aborted)
-      return;
-    watcher = watch2(folder, () => wake());
-    watcher.on("error", () => {
-      return;
-    });
-  }).catch(() => {
+  const stopWatch = watchedFolder(folder, () => privateFolder(home, folder), () => {
     return;
-  });
+  })(wake);
   const timer = setInterval(wake, OTHERS_POLL_MS);
   timer.unref();
   signal.addEventListener("abort", () => {
     clearInterval(timer);
-    watcher?.close();
+    stopWatch();
   });
   wake();
 }

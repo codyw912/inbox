@@ -285,6 +285,45 @@ export function followPresses(
   }
 }
 
+/**
+ * How long after a folder watcher starts it may still report nothing: macOS starts reporting a folder's changes a
+ * moment after the watch call returns, tens of milliseconds when the machine is busy, so a file written then raises no
+ * change.
+ */
+const WATCH_START_MS = 1000
+
+/**
+ * Wakes for the changes to a folder: makes it with `make`, starts `watch` on it, and wakes at once and again
+ * `WATCH_START_MS` later, so a file written before the watcher reports is read then. A failure to make or watch the
+ * folder goes to `log`. Returns how to start it with a wake, which returns how to stop.
+ */
+export function folderWakes(
+  make: () => Promise<unknown>,
+  watch: (wake: () => void) => () => void,
+  after: (ms: number, fn: () => void) => () => void,
+  log: (err: unknown) => void,
+): (wake: () => void) => () => void {
+  return wake => {
+    let isStopped = false
+    let stopWatch = () => {}
+    let stopStart = () => {}
+    void make()
+      .then(() => {
+        if (isStopped) return
+        stopWatch = watch(wake)
+        wake()
+        stopStart = after(WATCH_START_MS, wake)
+      })
+      .catch(log)
+
+    return () => {
+      isStopped = true
+      stopWatch()
+      stopStart()
+    }
+  }
+}
+
 /** What a look or collapse file comes to as a press outcome: nothing to show, copy or wait for. */
 const LOOK_OUTCOME: PressOutcome = {
   copy: null,

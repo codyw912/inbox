@@ -1,5 +1,4 @@
 import { watch } from 'node:fs'
-import type { FSWatcher } from 'node:fs'
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -13,7 +12,7 @@ import type { ModFiles } from '../../hooks/herdr-install'
 import { startInHerdrApp } from '../../hooks/herdr-start'
 import type { SweepFiles } from '../../hooks/herdr-sweep'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
-import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
+import { folderWakes, followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
 import type { PressFiles } from '../../hooks/herdr-app'
 import { isSessionFile } from '../../hooks/session-files'
 import type { PublishHome } from '../../hooks/publish-home'
@@ -151,8 +150,8 @@ export const hasState = (dir: string, id: string): Promise<boolean> =>
 /**
  * Applies with `apply` the presses under `home` for the sessions `owns` says are this process's, of the press folders
  * `idOf` names a session for. The presses folder
- * is made with `makeRoot`, then read at once, again once its watcher starts, on each change, and every `PRESS_POLL_MS`
- * in case the watcher missed a press. Returns how to stop.
+ * is made with `makeRoot`, then read at once, again once its watcher starts and a moment after, on each change, and
+ * every `PRESS_POLL_MS` in case the watcher missed a press. Returns how to stop.
  */
 function followPressesIn(
   home: PublishHome,
@@ -179,27 +178,25 @@ function followPressesIn(
     const drains = await Promise.allSettled(ids.map(id => drain(home, id)))
     for (const d of drains) if (d.status === 'rejected') log(`Herdr presses not read: ${message(d.reason)}`)
   }
-  const watchFolder = (wake: () => void) => {
-    let isStopped = false
-    let watcher: FSWatcher | null = null
-    void makeRoot(root)
-      .then(() => {
-        if (isStopped) return
-        watcher = watch(root, { recursive: true }, () => wake())
-        watcher.on('error', err => log(`Herdr presses not watched: ${message(err)}`))
-        wake()
-      })
-      .catch((err: unknown) => log(`Herdr presses not watched: ${message(err)}`))
-
-    return () => {
-      isStopped = true
-      watcher?.close()
-    }
-  }
+  const notWatched = (err: unknown) => log(`Herdr presses not watched: ${message(err)}`)
+  const watchRoot = folderWakes(
+    () => makeRoot(root),
+    wake => {
+      const watcher = watch(root, { recursive: true }, () => wake())
+      watcher.on('error', notWatched)
+      return () => watcher.close()
+    },
+    (ms, fn) => {
+      const timer = setTimeout(fn, ms)
+      timer.unref()
+      return () => clearTimeout(timer)
+    },
+    notWatched,
+  )
 
   return followPresses(
     drainAll,
-    watchFolder,
+    watchRoot,
     (ms, fn) => {
       const timer = setInterval(fn, ms)
       timer.unref()

@@ -1,5 +1,4 @@
 import { watch } from 'node:fs'
-import type { FSWatcher } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +7,7 @@ import type { Run } from '../../hooks/gh'
 import type { HerdrTarget } from '../../hooks/herdr'
 import { sharedHomeOf } from '../../hooks/all-sessions'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
-import { followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
+import { folderWakes, followPresses, isPublishedHere, pressDrainer, pressFileProblem } from '../../hooks/herdr-app'
 import type { PressFiles, PublishFiles } from '../../hooks/herdr-app'
 import type { HerdrModResult, ModFiles } from '../../hooks/herdr-install'
 import { startInHerdrApp } from '../../hooks/herdr-start'
@@ -132,10 +131,24 @@ export type OmpPresses = {
 }
 
 /**
- * How long after `watch` returns its watcher may still report nothing: macOS starts reporting a folder's changes a
- * moment later, tens of milliseconds when the machine is busy, so a press written then raises no change.
+ * Wakes for the changes to `folder`, which `make` makes first, as `folderWakes` says, with Node's watcher and a timer
+ * that does not keep omp running. A failure to make or watch it goes to `log`.
  */
-const WATCH_START_MS = 1000
+export const watchedFolder = (folder: string, make: () => Promise<unknown>, log: (err: unknown) => void) =>
+  folderWakes(
+    make,
+    wake => {
+      const watcher = watch(folder, () => wake())
+      watcher.on('error', log)
+      return () => watcher.close()
+    },
+    (ms, fn) => {
+      const timer = setTimeout(fn, ms)
+      timer.unref()
+      return () => clearTimeout(timer)
+    },
+    log,
+  )
 
 /**
  * A home whose press folders omp drains, whom a session's file there names while this omp runs it, and how to make a
@@ -150,8 +163,8 @@ type PressPlace = {
 /**
  * Applies the presses written for the session omp shows, with `apply`: in a Herdr app terminal those the Herdr look
  * writes, and with a shared inbox those other sessions write there. Each place's press folder is read at once, again
- * once its watcher starts and `WATCH_START_MS` after, on each change, and every `PRESS_POLL_MS` in case the watcher
- * missed a press. With neither it does nothing.
+ * once its watcher starts and a moment after, on each change, and every `PRESS_POLL_MS` in case the watcher missed a
+ * press. With neither it does nothing.
  */
 export function ompPresses(
   target: HerdrTarget | null,
@@ -197,31 +210,14 @@ export function ompPresses(
       },
       log,
     )
-    const watchFolder = (wake: () => void) => {
-      let isStopped = false
-      let watcher: FSWatcher | null = null
-      let started: ReturnType<typeof setTimeout> | undefined
-      void makeFolder(folder)
-        .then(() => {
-          if (isStopped) return
-          watcher = watch(folder, () => wake())
-          watcher.on('error', err => log(`Herdr presses not watched: ${message(err)}`))
-          wake()
-          started = setTimeout(wake, WATCH_START_MS)
-          started.unref()
-        })
-        .catch((err: unknown) => log(`Herdr presses not watched: ${message(err)}`))
-
-      return () => {
-        isStopped = true
-        watcher?.close()
-        clearTimeout(started)
-      }
-    }
 
     return followPresses(
       () => drain(home, id),
-      watchFolder,
+      watchedFolder(
+        folder,
+        () => makeFolder(folder),
+        err => log(`Herdr presses not watched: ${message(err)}`),
+      ),
       (ms, fn) => {
         const timer = setInterval(fn, ms)
         timer.unref()
