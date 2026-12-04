@@ -3792,8 +3792,8 @@ async function runTerminal(home) {
     const frame = paint(screen, { columns: stdout.columns || 80, rows: stdout.rows || 24 }, bg, top);
     top = frame.top;
     const changed = frame.lines.flatMap((line, n) => line === shown[n] ? [] : [`\x1B[${n + 1};1H${line}\x1B[K`]);
-    if (changed.length > 0 || frame.lines.length !== shown.length)
-      stdout.write(`${changed.join("")}\x1B[${frame.lines.length + 1};1H\x1B[J`);
+    if (changed.length > 0)
+      stdout.write(changed.join(""));
     shown = frame.lines;
   };
   const leave = () => {

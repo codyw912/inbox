@@ -25,8 +25,7 @@ export async function runTerminal(home: string): Promise<void> {
     const frame = paint(screen, { columns: stdout.columns || 80, rows: stdout.rows || 24 }, bg, top)
     top = frame.top
     const changed = frame.lines.flatMap((line, n) => (line === shown[n] ? [] : [`\x1b[${n + 1};1H${line}\x1b[K`]))
-    if (changed.length > 0 || frame.lines.length !== shown.length)
-      stdout.write(`${changed.join('')}\x1b[${frame.lines.length + 1};1H\x1b[J`)
+    if (changed.length > 0) stdout.write(changed.join(''))
     shown = frame.lines
   }
   const leave = () => {
