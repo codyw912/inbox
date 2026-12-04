@@ -22,18 +22,20 @@ const nodes = (n: TernNode): TernNode[] => [n, ...(n.c ?? []).flatMap(nodes)]
 const cardOf = (view: TernNode, rowId: string) => nodes(view).find(n => n.k === 'card' && n.p?.key === rowId)!
 const buttonsOf = (card: TernNode) => nodes(card).filter(n => n.k === 'button')
 
-test("a row's card holds its buttons in plan order, keyed on the selected row, each click naming its row and place", () => {
+test("only the selected row's card opens, its buttons in plan order with their keys; a click on another card's head selects it", () => {
   const h = shown()
-  const card = cardOf(h.view(), 'omp:web/q2')
-  expect(buttonsOf(card).map(b => [b.p?.text, b.p?.keys, b.p?.actions])).toEqual([
-    ['Keep it (recommended)', undefined, { click: pressAct(0, 'omp:web/q2') }],
-    ['Swap it', undefined, { click: pressAct(1, 'omp:web/q2') }],
-    ['Reply', undefined, { click: pressAct(2, 'omp:web/q2') }],
-    ['Explain', undefined, { click: pressAct(3, 'omp:web/q2') }],
-    ['Dismiss', undefined, { click: pressAct(4, 'omp:web/q2') }],
-  ])
+  const web = cardOf(h.view(), 'omp:web/q2')
+  expect([buttonsOf(web), web.p?.actions, web.p?.meta]).toEqual([[], { click: 'select:omp:web/q2' }, '→ Keep it · 1m'])
   const selected = buttonsOf(cardOf(h.view(), 'omp:api/q1'))
   expect(selected.map(b => b.p?.keys)).toEqual([['a'], ['b'], ['t'], ['e'], ['x']])
+  h.send({ ev: 'action', act: 'select:omp:web/q2' })
+  expect(buttonsOf(cardOf(h.view(), 'omp:web/q2')).map(b => [b.p?.text, b.p?.actions])).toEqual([
+    ['Keep it (recommended)', { click: pressAct(0, 'omp:web/q2') }],
+    ['Swap it', { click: pressAct(1, 'omp:web/q2') }],
+    ['Reply', { click: pressAct(2, 'omp:web/q2') }],
+    ['Explain', { click: pressAct(3, 'omp:web/q2') }],
+    ['Dismiss', { click: pressAct(4, 'omp:web/q2') }],
+  ])
   expect(nodes(h.view()).find(n => n.k === 'text' && JSON.stringify(n.p?.spans).includes('web · main'))).toBeDefined()
 })
 
@@ -48,6 +50,7 @@ test('a click presses that row and button at once, and the ended sessions fold a
   expect([fold().p?.collapsed, fold().c]).toEqual([true, []])
   h.send({ ev: 'toggle', id: 'main.fold', collapsed: false })
   expect(fold().p?.collapsed).toBe(false)
+  h.send({ ev: 'action', act: 'select:omp:old/q3' })
   expect(buttonsOf(cardOf(fold(), 'omp:old/q3')).map(b => b.p?.text)).toEqual(['Dismiss', 'Open session'])
   await settled()
 })

@@ -1,11 +1,13 @@
 import { rowKeyPlan } from '../../hooks/action-plan'
 import type { SessionRef } from '../../hooks/all-sessions'
 import { CLIENT_NAMES } from '../../hooks/client-names'
+import type { EarlierLine } from '../../hooks/earlier-answers'
 import { isFailure, rowFeedbackText } from '../../hooks/feedback'
 import { OPEN_SESSION } from '../../hooks/others-presses'
 import type { OthersGroup, OthersRow, OthersTab } from '../../hooks/others-tab'
-import { actionLabel, optionBody, replyHint, waitingCount } from '../../hooks/rows'
+import { actionLabel, replyHint, waitingCount } from '../../hooks/rows'
 import type { ActionEmphasis, RowView } from '../../hooks/rows'
+import { duration } from '../../hooks/text'
 import type { Field } from './field'
 import type { RowAction } from './inbox'
 
@@ -32,18 +34,41 @@ export type Tone = 'muted' | 'good' | 'bad'
 
 export type RowType = RowView['type']
 
+/** An answer as the open row lists it: what picking it does, and for the recommended one the agent's reason. */
+type PaneOption = { label: string; note: string | null; isRec: boolean; reason: string | null }
+
+/** What the selected row shows under its title, each part only when it has one. */
+type RowBody = {
+  /**
+   * Why it was asked: the record's context, else the agent's own words that asked it, which a front end quotes. Until
+   * the person opens it, a front end shows only its first lines.
+   */
+  why: { text: string; isQuoted: boolean; isOpen: boolean } | null
+  /** A task's or finding's detail. */
+  detail: string | null
+  options: PaneOption[]
+  /** The person's answer to a similar question before. */
+  earlier: EarlierLine | null
+  /** "Holds up" and the subjects it holds up. */
+  holdsUp: string | null
+}
+
 export type PaneLine =
-  | { is: 'group'; id: string; label: string; host: string; count: number; isRunning: boolean }
+  | { is: 'group'; id: string; label: string; host: string; about: string | null; count: number; isRunning: boolean }
   | {
       is: 'row'
       id: string
       type: RowType
       title: string
-      /** What the selected row adds under its title: why it was asked, its detail and its options' descriptions. */
-      notes: string[]
+      /** The answer the agent recommends, which a row that is not selected shows after its title. */
+      rec: string | null
+      /** How long it has waited, as "5m". */
+      age: string | null
+      /** The selected row's body; null on every other row, which shows one line. */
+      body: RowBody | null
       status: { text: string; tone: Tone } | null
       isSelected: boolean
-      /** The row's buttons. The terminal app draws only the selected row's; the Tern block draws every row's. */
+      /** The row's buttons, which a front end draws on the selected row only. */
       buttons: PaneButton[]
       /** The picked button's index on the selected row. */
       picked: number
@@ -53,7 +78,10 @@ export type PaneLine =
   | { is: 'fold'; id: string; text: string; isOpen: boolean; isSelected: boolean }
   | { is: 'note'; text: string }
 
-/** What the person changed in the screen: the selection, the picked button, the ended fold, the reply field and which rows show every option. */
+/**
+ * What the person changed in the screen: the selection, the picked button, the ended fold, the reply field, which rows
+ * show every option and which show the whole of why they were asked.
+ */
 export type PaneUi = {
   selected: string | null
   /** The selection's place in the order, which picks the next selection once the selected row leaves. */
@@ -62,9 +90,18 @@ export type PaneUi = {
   isEndedOpen: boolean
   field: Field | null
   optionsShown: string[]
+  whyShown: string[]
 }
 
-export const NEW_UI: PaneUi = { selected: null, at: 0, picked: 0, isEndedOpen: false, field: null, optionsShown: [] }
+export const NEW_UI: PaneUi = {
+  selected: null,
+  at: 0,
+  picked: 0,
+  isEndedOpen: false,
+  field: null,
+  optionsShown: [],
+  whyShown: [],
+}
 
 export type PaneScreen = {
   title: string
@@ -126,15 +163,30 @@ function buttonsOf(r: OthersRow, isAllShown: boolean, agent: string): PaneButton
   return [...planned, ...open]
 }
 
-function notesOf(row: RowView, isAllShown: boolean): string[] {
-  const options = row.optionDescriptions
-    .filter(o => isAllShown || !o.isFolded)
-    .flatMap(o => {
-      const body = optionBody(o) ?? o.reason
-      return body ? [`${o.label}: ${body}`] : []
-    })
+/** The open row's body: why it was asked, its detail, every answer with its note, the earlier answer and Holds up. */
+function bodyOf(row: RowView, isWhyOpen: boolean): RowBody {
+  const item = row.item
+  const isOpen = row.state.is === 'open'
+  // The buttons already name each answer, so the list shows only when an answer has a note or a reason.
+  const hasNotes = !!item?.recReason || Object.keys(item?.optionDescriptions ?? {}).length > 0
+  const options = isOpen && item && row.type === 'question' && hasNotes ? item.options : []
 
-  return [row.contextLine, row.detail, row.holdsUpLine, ...options].filter(n => n !== null)
+  return {
+    why: row.contextLine ? { text: row.contextLine, isQuoted: !item?.context, isOpen: isWhyOpen } : null,
+    detail: row.detail,
+    options: options.map(label => {
+      const isRec = item!.rec === label
+
+      return {
+        label,
+        note: item!.optionDescriptions?.[label] ?? null,
+        isRec,
+        reason: isRec ? (item!.recReason ?? null) : null,
+      }
+    }),
+    earlier: row.earlierLine,
+    holdsUp: row.holdsUpLine,
+  }
 }
 
 function statusOf(row: RowView): { text: string; tone: Tone } | null {
@@ -146,38 +198,48 @@ function statusOf(row: RowView): { text: string; tone: Tone } | null {
   return { text, tone: isFailure(f) ? 'bad' : isGood ? 'good' : 'muted' }
 }
 
-/** The selection after a change of rows: the row still selected, else the one now in its place, else the last. */
-function selectionIn(order: readonly string[], ui: PaneUi): string | null {
+/**
+ * The selection after a change of rows: the row still selected, else the one now in its place, else the last. Before
+ * the person moved it, the first row still waiting, so the pane opens on a question it can show whole.
+ */
+function selectionIn(order: readonly string[], ui: PaneUi, firstWaiting: string | undefined): string | null {
   if (ui.selected !== null && order.includes(ui.selected)) return ui.selected
+  if (ui.selected === null && firstWaiting !== undefined) return firstWaiting
+
   return order[Math.min(ui.at, order.length - 1)] ?? null
 }
 
 /**
- * The screen for the tab: each running session under its label and host, newest wait first, then the ended sessions in
- * one fold that starts folded. Only the selected row shows its notes and buttons.
+ * The screen for the tab at `now`: each running session under its place, host and what it works on, newest wait first,
+ * then the ended sessions in one fold that starts folded. Every row shows one line but the selected one, which opens to
+ * its body and buttons.
  */
-export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef) => string): PaneScreen {
+export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef) => string, now: number): PaneScreen {
   const ended = tab.ended && ui.isEndedOpen ? tab.ended.groups : []
   const rowsOf = (groups: readonly OthersGroup[]) => groups.flatMap(g => g.rows.map(r => r.id))
   const order = [...rowsOf(tab.running), ...(tab.ended ? [ENDED_FOLD] : []), ...rowsOf(ended)]
-  const selected = selectionIn(order, ui)
+  const firstWaiting = tab.running.flatMap(g => g.rows).find(r => r.row.state.is === 'open')?.id
+  const selected = selectionIn(order, ui, firstWaiting)
   let buttons: PaneButton[] = []
   const lines: PaneLine[] = []
   const add = (g: OthersGroup) => {
     const count = g.isRunning ? waitingCount(g.rows.map(r => r.row)) : 0
-    lines.push({ is: 'group', id: g.id, label: g.label, host: CLIENT_NAMES[g.host], count, isRunning: g.isRunning })
+    const host = CLIENT_NAMES[g.host]
+    lines.push({ is: 'group', id: g.id, label: g.place, host, about: g.about, count, isRunning: g.isRunning })
     for (const r of g.rows) {
       const isSelected = r.id === selected
-      const isAllShown = ui.optionsShown.includes(r.id)
-      const rowButtons = buttonsOf(r, isAllShown, agentOf(r))
+      const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r))
       if (isSelected) buttons = rowButtons
+      const { row } = r
       lines.push({
         is: 'row',
         id: r.id,
-        type: r.row.type,
-        title: r.row.title,
-        notes: isSelected ? notesOf(r.row, isAllShown) : [],
-        status: statusOf(r.row),
+        type: row.type,
+        title: row.title,
+        rec: row.state.is === 'open' ? (row.item?.rec ?? null) : null,
+        age: row.at === null ? null : duration(now - row.at),
+        body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
+        status: statusOf(row),
         isSelected,
         buttons: rowButtons,
         picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),

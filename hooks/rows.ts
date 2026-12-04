@@ -153,8 +153,8 @@ export type RowView = {
    */
   holdsUpLine: string | null
   /**
-   * Why the agent asked, on an open question whose record gave a context. A look draws it whole, first under the
-   * title, on the selected row only.
+   * Why the agent asked, on an open ask: its record's context, else the agent's own words that asked it (`Item.said`). A
+   * look draws it whole, first under the title, on the selected row only.
    */
   contextLine: string | null
   /** The person's earlier answer to a similar question, on an open question that has a shown one, drawn after the context. */

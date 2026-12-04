@@ -5,6 +5,22 @@ import { codeBlocks, dash } from './text'
 const NL = '\n'
 const MAX_HELPS = 3
 
+/** Where a model's list of options splits, as "Yes / No". */
+const SLASH_LIST = /\s+\/\s+/
+
+/**
+ * Whether a label is a question written in the label slot rather than the agent's own id for an item ("1", "D3",
+ * "DECISION-12"): ids never hold spaces, and a question here does.
+ */
+function isSentenceLabel(label: string): boolean {
+  return /\s/.test(label.trim())
+}
+
+/** Whether `text` is a bare list of options, as "Start now / Not yet", not a question that names choices with a slash. */
+function isOptionList(text: string): boolean {
+  return SLASH_LIST.test(text) && !/\?\s*$/.test(text)
+}
+
 /** Reads a kind the model wrote or an older version saved; anything but a task is a question. */
 export function readKind(kind: string | null | undefined): Item['kind'] {
   return kind === 'task' || kind === 'do' ? 'task' : 'question'
@@ -193,7 +209,10 @@ export function parseReply(text: string, source: string | null = null): Update |
       if (id && /^f\d+$/.test(id) && target) asks.push({ id, target })
     } else if (key === 'NEW') {
       const fields = value.split('|')
-      const isLabelSkipped = !dash(fields[2]) && /\s/.test((fields[1] ?? '').trim())
+      // The model sometimes leaves out the label, so the question sits in its slot and the options, or nothing, in the
+      // ask's.
+      const second = dash(fields[2])
+      const isLabelSkipped = isSentenceLabel(fields[1] ?? '') && (!second || isOptionList(second))
       const [kind, label, ask, ...rest] = (isLabelSkipped ? [fields[0], '-', ...fields.slice(1)] : fields).map(dash)
       // A sixth field is the design mark only when it reads "design" or "-", so an answer written after a stray "|"
       // in an older five-field line stays an answer.
@@ -205,14 +224,15 @@ export function parseReply(text: string, source: string | null = null): Update |
         newLines.push(undefined)
         continue
       }
-      const options = rest.flatMap(o => o?.split(/\s+\/\s+/) ?? []).filter(Boolean)
+      const options = [...new Set(rest.flatMap(o => o?.split(SLASH_LIST) ?? []).filter(Boolean))]
       const isDesignChoice = isDesignField && last !== null && readKind(kind) === 'question'
       const item = {
         kind: readKind(kind),
         label: label ?? null,
         ask,
         options,
-        rec: recommendedOption(options, rec ?? null),
+        // A rec that lists several options, as one that repeats the options, recommends none.
+        rec: recommendedOption(options, rec && !SLASH_LIST.test(rec) ? rec : null),
         helps: [],
         ...(isDesignChoice ? { isDesignChoice } : {}),
       }
@@ -224,7 +244,7 @@ export function parseReply(text: string, source: string | null = null): Update |
       const [target, options, rec] = value.split('|').map(dash)
       const id = target?.match(/\b(i\d+)\b/)?.[1]
       if (id)
-        updated.push({ id, options: options ? options.split(/\s+\/\s+/).filter(Boolean) : null, rec: rec ?? null })
+        updated.push({ id, options: options ? options.split(SLASH_LIST).filter(Boolean) : null, rec: rec ?? null })
     } else if (key === 'HELP') {
       const [target, kind, ...tail] = value.split('|')
       const { help, name } = helpFields(tail, source)
@@ -255,6 +275,23 @@ function isTakenUp(work: string, reply: string | null): boolean {
   const said = new Set(words(reply ?? ''))
 
   return key.length > 0 && key.filter(w => said.has(w)).length * 2 >= key.length
+}
+
+/**
+ * An item saved before the parser read a question written in the label's place: its question sat in `label` and its
+ * options in `ask`. Returns it with the question as its ask and those options among its options.
+ */
+export function withQuestionFromLabel(item: Item): Item {
+  const { label, ask } = item
+  if (item.from === 'record' || !label || !isSentenceLabel(label) || !isOptionList(ask)) return item
+  const listed = ask.split(SLASH_LIST).map(o => o.trim())
+
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))],
+  }
 }
 
 export function todoAsk(work: string): string {

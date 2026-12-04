@@ -14,6 +14,7 @@ import {
 import { asksAbout, closedRecord, closeFinding, OVERTAKEN_OUTCOMES, reopenAskedFindings } from './ledger-close'
 import { todoAsk, withHelp } from './reply-parse'
 import type { Update } from './reply-parse'
+import { withSaid } from './said'
 
 const MAX_OPEN = 20
 const STALE_AFTER = 12
@@ -54,6 +55,10 @@ const SENT_PRESS_KINDS: Record<Press['action'], PressKind> = {
   done: 'mark',
 }
 
+/**
+ * Applies the update of one exchange, then gives each item asked in its turn the agent's words that asked it, from the
+ * exchange's reply (`hooks/said.ts`).
+ */
 export function applyExchangeUpdate(
   ledger: Ledger,
   update: Update,
@@ -63,14 +68,15 @@ export function applyExchangeUpdate(
 ): Ledger {
   const press = exchange.press
   const talkedAboutId = press && SENT_PRESS_KINDS[press.action] === 'talk' ? press.id : null
-
-  return applyUpdate(
+  const next = applyUpdate(
     ledger,
     { ...update, closed: update.closed.filter(c => c.id !== talkedAboutId) },
     now,
     exchange.turn,
     promptAt,
   )
+
+  return { ...next, items: withSaid(next.items, exchange.reply, exchange.turn) }
 }
 
 /** The CLOSED outcome forms that are not the person's answer: systemText's "done:" and "no longer applies:", and the words closedState reads as overtaken. */

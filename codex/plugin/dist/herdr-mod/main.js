@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-04T01:46:32.960Z. 269193 characters follow.
+// Built at 2026-12-04T14:59:39.885Z. 269824 characters follow.
 
 // src/main.ts
 import { View, div as div8 } from "gpui-kit";
@@ -304,8 +304,27 @@ function clockTime(ms) {
 }
 
 // ../hooks/reply-parse.ts
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text) {
+  return SLASH_LIST.test(text) && !/\?\s*$/.test(text);
+}
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
+}
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask))
+    return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
 }
 
 // ../hooks/ledger-update.ts
@@ -617,7 +636,8 @@ function upgradeClosedFinding(f) {
   const asker = f.how === "update" ? ASKED_AS.exec(f.outcome)?.[1] : undefined;
   return asker && f.askedAs === undefined ? { ...f, askedAs: asker } : f;
 }
-function upgradeItem(item) {
+function upgradeItem(saved) {
+  const item = withQuestionFromLabel(saved);
   return {
     ...item,
     kind: readKind(item.kind),
@@ -3326,7 +3346,7 @@ function inboxView({
       actions,
       optionDescriptions: optionDescriptionsOf(row.item, actions),
       holdsUpLine: held.length > 0 ? `${HOLDS_UP_TEXT} ${held.map((s) => s.name).join(", ")}` : null,
-      contextLine: state.is === "open" ? row.item?.context ?? null : null,
+      contextLine: state.is === "open" ? row.item?.context ?? row.item?.said ?? null : null,
       earlierLine: state.is === "open" ? earlierLineOf(row.item?.earlier, now) : null
     };
   };

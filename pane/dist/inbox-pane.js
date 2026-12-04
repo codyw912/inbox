@@ -310,8 +310,27 @@ function closedAt(c) {
 }
 
 // ../hooks/reply-parse.ts
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text) {
+  return SLASH_LIST.test(text) && !/\?\s*$/.test(text);
+}
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
+}
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask))
+    return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
 }
 
 // ../hooks/ledger-update.ts
@@ -623,7 +642,8 @@ function upgradeClosedFinding(f) {
   const asker = f.how === "update" ? ASKED_AS.exec(f.outcome)?.[1] : undefined;
   return asker && f.askedAs === undefined ? { ...f, askedAs: asker } : f;
 }
-function upgradeItem(item) {
+function upgradeItem(saved) {
+  const item = withQuestionFromLabel(saved);
   return {
     ...item,
     kind: readKind(item.kind),
@@ -1403,14 +1423,6 @@ function optionDescriptionsOf(item, actions) {
     return [{ label: clipLabel(a.press.option, OPTION_LABEL_CHARS), description, reason, isFolded: a.isFolded }];
   });
 }
-function optionBody(o) {
-  if (o.description === null)
-    return null;
-  if (o.reason === null)
-    return o.description;
-  return `${o.description}${/[.!?]$/.test(o.description) ? "" : "."} ${recommendedLine(o.reason)}`;
-}
-var recommendedLine = (reason) => `Recommended: ${reason}`;
 function replyHint(row, agent) {
   return row.replyKind === "answer" ? "Your answer" : `Your reply to ${agent}`;
 }
@@ -2494,6 +2506,9 @@ function earlierLineOf(earlier, now) {
     rest: ` ${agoText(now - earlier.at)}${where} to “${earlier.ask}”`
   };
 }
+function earlierLineText(line) {
+  return `${line.lead}${line.answer}${line.rest}`;
+}
 
 // ../hooks/view.ts
 var HOLDS_UP_TEXT = "Holds up";
@@ -2618,7 +2633,7 @@ function inboxView({
       actions,
       optionDescriptions: optionDescriptionsOf(row.item, actions),
       holdsUpLine: held.length > 0 ? `${HOLDS_UP_TEXT} ${held.map((s) => s.name).join(", ")}` : null,
-      contextLine: state.is === "open" ? row.item?.context ?? null : null,
+      contextLine: state.is === "open" ? row.item?.context ?? row.item?.said ?? null : null,
       earlierLine: state.is === "open" ? earlierLineOf(row.item?.earlier, now) : null
     };
   };
@@ -2986,6 +3001,11 @@ function placeLabel(e) {
   const parts = placeParts(e);
   return parts.length > 0 ? parts.join(" · ") : sessionLabel(e);
 }
+function sessionAbout(e) {
+  const head = e.session.ledger.overview?.head;
+  const parts = [head?.title, head?.description].map((t) => oneLine(t ?? "")).filter(Boolean);
+  return parts.length > 0 ? parts.join(" — ") : null;
+}
 
 // ../hooks/others-tab.ts
 var ENDED_TITLE = "Ended sessions";
@@ -3043,6 +3063,7 @@ function groupOf(e, input) {
     sessionId: e.sessionId,
     label: sessionLabel(e),
     place: placeLabel(e),
+    about: sessionAbout(e),
     isRunning: running,
     at
   };
@@ -3160,7 +3181,15 @@ var EMPTY2 = {
   title: "Nothing waits in your sessions",
   hint: "The open questions, tasks and findings of every running session show here, grouped by session."
 };
-var NEW_UI = { selected: null, at: 0, picked: 0, isEndedOpen: false, field: null, optionsShown: [] };
+var NEW_UI = {
+  selected: null,
+  at: 0,
+  picked: 0,
+  isEndedOpen: false,
+  field: null,
+  optionsShown: [],
+  whyShown: []
+};
 function buttonsOf(r, isAllShown, agent) {
   const { row } = r;
   const { keys, more } = rowKeyPlan(row, isAllShown);
@@ -3196,12 +3225,26 @@ function buttonsOf(r, isAllShown, agent) {
   ] : [];
   return [...planned, ...open];
 }
-function notesOf(row, isAllShown) {
-  const options = row.optionDescriptions.filter((o) => isAllShown || !o.isFolded).flatMap((o) => {
-    const body = optionBody(o) ?? o.reason;
-    return body ? [`${o.label}: ${body}`] : [];
-  });
-  return [row.contextLine, row.detail, row.holdsUpLine, ...options].filter((n) => n !== null);
+function bodyOf(row, isWhyOpen) {
+  const item = row.item;
+  const isOpen = row.state.is === "open";
+  const hasNotes = !!item?.recReason || Object.keys(item?.optionDescriptions ?? {}).length > 0;
+  const options = isOpen && item && row.type === "question" && hasNotes ? item.options : [];
+  return {
+    why: row.contextLine ? { text: row.contextLine, isQuoted: !item?.context, isOpen: isWhyOpen } : null,
+    detail: row.detail,
+    options: options.map((label) => {
+      const isRec = item.rec === label;
+      return {
+        label,
+        note: item.optionDescriptions?.[label] ?? null,
+        isRec,
+        reason: isRec ? item.recReason ?? null : null
+      };
+    }),
+    earlier: row.earlierLine,
+    holdsUp: row.holdsUpLine
+  };
 }
 function statusOf(row) {
   const text = rowFeedbackText(row, "terminal");
@@ -3211,34 +3254,40 @@ function statusOf(row) {
   const isGood = f.is === "done" || f.is === "local" && f.result.state === "done";
   return { text, tone: isFailure(f) ? "bad" : isGood ? "good" : "muted" };
 }
-function selectionIn(order, ui) {
+function selectionIn(order, ui, firstWaiting) {
   if (ui.selected !== null && order.includes(ui.selected))
     return ui.selected;
+  if (ui.selected === null && firstWaiting !== undefined)
+    return firstWaiting;
   return order[Math.min(ui.at, order.length - 1)] ?? null;
 }
-function paneScreen(tab, ui, agentOf) {
+function paneScreen(tab, ui, agentOf, now) {
   const ended = tab.ended && ui.isEndedOpen ? tab.ended.groups : [];
   const rowsOf = (groups) => groups.flatMap((g) => g.rows.map((r) => r.id));
   const order = [...rowsOf(tab.running), ...tab.ended ? [ENDED_FOLD] : [], ...rowsOf(ended)];
-  const selected = selectionIn(order, ui);
+  const firstWaiting = tab.running.flatMap((g) => g.rows).find((r) => r.row.state.is === "open")?.id;
+  const selected = selectionIn(order, ui, firstWaiting);
   let buttons = [];
   const lines = [];
   const add = (g) => {
     const count = g.isRunning ? waitingCount(g.rows.map((r) => r.row)) : 0;
-    lines.push({ is: "group", id: g.id, label: g.label, host: CLIENT_NAMES[g.host], count, isRunning: g.isRunning });
+    const host = CLIENT_NAMES[g.host];
+    lines.push({ is: "group", id: g.id, label: g.place, host, about: g.about, count, isRunning: g.isRunning });
     for (const r of g.rows) {
       const isSelected = r.id === selected;
-      const isAllShown = ui.optionsShown.includes(r.id);
-      const rowButtons = buttonsOf(r, isAllShown, agentOf(r));
+      const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r));
       if (isSelected)
         buttons = rowButtons;
+      const { row } = r;
       lines.push({
         is: "row",
         id: r.id,
-        type: r.row.type,
-        title: r.row.title,
-        notes: isSelected ? notesOf(r.row, isAllShown) : [],
-        status: statusOf(r.row),
+        type: row.type,
+        title: row.title,
+        rec: row.state.is === "open" ? row.item?.rec ?? null : null,
+        age: row.at === null ? null : duration(now - row.at),
+        body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
+        status: statusOf(row),
         isSelected,
         buttons: rowButtons,
         picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),
@@ -3328,6 +3377,9 @@ function paneKey(ui, screen, key) {
     case "right":
     case "l":
       return picked(1);
+    case " ":
+    case "space":
+      return { ui: whyToggled(now, selected), effect: null };
     case "enter": {
       if (selected === ENDED_FOLD)
         return { ui: { ...now, isEndedOpen: !now.isEndedOpen }, effect: null };
@@ -3336,6 +3388,12 @@ function paneKey(ui, screen, key) {
     }
   }
   return { ui: now, effect: null };
+}
+function whyToggled(ui, rowId) {
+  if (rowId === null)
+    return ui;
+  const isShown = ui.whyShown.includes(rowId);
+  return { ...ui, whyShown: isShown ? ui.whyShown.filter((id) => id !== rowId) : [...ui.whyShown, rowId] };
 }
 function buttonPress(ui, screen, rowId, index) {
   const line = screen.lines.find((l) => l.is === "row" && l.id === rowId);
@@ -3352,7 +3410,7 @@ function startPane(home, io, front) {
   let ui = NEW_UI;
   let screen;
   const redraw = () => {
-    screen = paneScreen(inbox.tab(), ui, (ref) => inbox.agentOf(ref));
+    screen = paneScreen(inbox.tab(), ui, (ref) => inbox.agentOf(ref), io.now());
     front.draw(screen);
   };
   const inbox = new PaneInbox(home, io, redraw);
@@ -3378,6 +3436,12 @@ function startPane(home, io, front) {
   return {
     key: (key) => apply(paneKey(ui, screen, key)),
     press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
+    select(rowId) {
+      const at = screen.order.indexOf(rowId);
+      if (at >= 0)
+        apply({ ui: { ...ui, selected: rowId, at, picked: 0, field: screen.field }, effect: null });
+    },
+    toggleWhy: (rowId) => apply({ ui: whyToggled(ui, rowId), effect: null }),
     fold: (isOpen) => apply({ ui: { ...ui, isEndedOpen: isOpen }, effect: null }),
     edit(edit) {
       if (screen.field)
@@ -3491,6 +3555,7 @@ async function copyText(text) {
 // src/tern-view.ts
 var FIELD_ID = "field";
 var FOLD_ID = "fold";
+var SELECT_ACT = "select:";
 var ROW_KIND = { question: "Question", task: "Task", finding: "Finding" };
 var TONE = { muted: "muted", good: "success", bad: "error" };
 var VARIANT = { primary: "primary", normal: "default", quiet: "quiet" };
@@ -3538,18 +3603,58 @@ function field(f) {
   });
   return [editor, node("row", { key: "field-buttons", gap: "sm" }, [send, cancel])];
 }
+var WHY_CHARS = 320;
+var line = (key, ...spans) => node("text", { key, spans });
+function rowBody(l) {
+  const b = l.body;
+  if (!b)
+    return [];
+  const why = b.why;
+  const isClamped = !!why && !why.isOpen && why.text.length > WHY_CHARS;
+  const whyText = why && isClamped ? `${why.text.slice(0, why.text.lastIndexOf(" ", WHY_CHARS))}…` : why?.text;
+  const more = node("button", {
+    key: "more",
+    text: why?.isOpen ? "Less" : "More",
+    size: "sm",
+    variant: "quiet",
+    keys: ["space"],
+    actions: { click: `more:${l.id}` }
+  });
+  const options = b.options.map((o, i) => line(`o${i}`, span(`${o.isRec ? "★" : "•"} ${o.label}`, o.isRec ? "strong" : undefined), ...o.note ? [span(` — ${o.note}`, "muted")] : [], ...o.reason ? [span(` · Recommended: ${o.reason}`, "muted")] : []));
+  return [
+    ...why && whyText ? [line("why", span(why.isQuoted ? `“${whyText}”` : whyText, "muted"))] : [],
+    ...why && (isClamped || why.isOpen) && why.text.length > WHY_CHARS ? [more] : [],
+    ...b.detail ? [line("detail", span(b.detail, "muted"))] : [],
+    ...options.length > 0 ? [node("col", { key: "options", gap: "xs" }, options)] : [],
+    ...b.earlier ? [
+      line("earlier", span(b.earlier.lead, "muted"), span(b.earlier.answer, "strong"), span(b.earlier.rest, "muted"))
+    ] : [],
+    ...b.holdsUp ? [line("holds-up", span(b.holdsUp, "muted"))] : []
+  ];
+}
 function rowCard(l) {
+  const status = l.status ? [node("text", { key: "status", spans: [span(l.status.text, TONE[l.status.tone])] })] : [];
+  const meta = [l.rec ? `→ ${l.rec}` : ROW_KIND[l.type], l.age].filter(Boolean).join(" · ");
+  if (!l.isSelected)
+    return node("card", {
+      key: l.id,
+      head: [span(l.title)],
+      meta,
+      title: "Open",
+      actions: { click: `${SELECT_ACT}${l.id}` }
+    });
   const body = [
-    ...l.notes.map((n, i) => node("text", { key: `n${i}`, spans: [span(n, "muted")] })),
-    ...l.status ? [node("text", { key: "status", spans: [span(l.status.text, TONE[l.status.tone])] })] : [],
-    node("row", { key: "buttons", gap: "sm", wrap: true }, l.buttons.map((b, i) => button(b, i, l.id, l.isSelected, l.isSelected && i === l.picked))),
+    ...rowBody(l),
+    ...status,
+    node("row", { key: "buttons", gap: "sm", wrap: true }, l.buttons.map((b, i) => button(b, i, l.id, true, i === l.picked))),
     ...l.field ? field(l.field) : []
   ];
-  return node("card", { key: l.id, head: [span(l.title)], meta: ROW_KIND[l.type], ...l.isSelected && { tone: "accent" } }, body);
+  return node("card", { key: l.id, head: [span(l.title, "strong")], meta, tone: "accent" }, body);
 }
 function groupHead(l) {
   const count = l.count > 0 ? [span(`  ${l.count} waiting`, "muted")] : [];
-  return node("text", { key: `head:${l.id}`, spans: [span(l.label, "strong"), span(`  ${l.host}`, "muted"), ...count] });
+  const head = line(`head:${l.id}`, span(l.label, "strong"), span(`  ${l.host}`, "muted"), ...count);
+  return l.about ? node("col", { key: `heads:${l.id}`, gap: "xs" }, [head, line(`about:${l.id}`, span(l.about, "muted"))]) : head;
 }
 function linesOf(lines) {
   const out = [];
@@ -3609,6 +3714,10 @@ function ternEvent(pane, screen, ev) {
         pane.key({ name: "enter" });
       else if (ev.act === "cancel")
         pane.key({ name: "escape" });
+      else if (ev.act?.startsWith("more:"))
+        pane.toggleWhy(ev.act.slice("more:".length));
+      else if (ev.act?.startsWith(SELECT_ACT))
+        pane.select(ev.act.slice(SELECT_ACT.length));
       return;
     }
     case "toggle": {
@@ -3892,8 +4001,9 @@ function linesOf2(l, width) {
   switch (l.is) {
     case "group": {
       const count = l.count > 0 ? [[`  ${l.count} waiting`, "count"]] : [];
+      const about = l.about ? wrapped(l.about, width - 2).map((t) => [[t, "muted"]]) : [];
       return {
-        lines: [[], [[l.label, l.isRunning ? "bold" : "muted"], [`  ${l.host}`, "muted"], ...count]],
+        lines: [[], [[l.label, l.isRunning ? "bold" : "muted"], [`  ${l.host}`, "muted"], ...count], ...about],
         isSelected: false
       };
     }
@@ -3918,20 +4028,43 @@ function linesOf2(l, width) {
           [l.status.text, l.status.tone]
         ]
       ] : [];
-      if (!l.isSelected)
-        return { lines: [[lead(false), mark, [l.title, "plain"]], ...status], isSelected: false };
+      if (!l.isSelected) {
+        const age = l.age ?? "";
+        const room = Math.max(1, width - 5 - widthOf(age));
+        const head = clipped([[l.title, "plain"], ...l.rec ? [[`  → ${l.rec}`, "muted"]] : []], room);
+        const gap = " ".repeat(Math.max(1, room + 1 - head.reduce((n, [t]) => n + widthOf(t), 0)));
+        return { lines: [[lead(false), mark, ...head, [gap, "plain"], [age, "muted"]], ...status], isSelected: false };
+      }
       const room = width - INDENT.length;
+      const sub = (text, style, pre = "") => wrapped(text, room - pre.length).map((t) => [lead(true), ["  ", "plain"], [pre, "muted"], [t, style]]);
       const title = wrapped(l.title, room).map((t, n) => n === 0 ? [lead(true), mark, [t, "bold"]] : [lead(true), ["  ", "plain"], [t, "bold"]]);
-      const notes = l.notes.flatMap((n) => wrapped(n, room).map((t) => [lead(true), ["  ", "plain"], [t, "muted"]]));
-      const buttons = buttonLines(l.buttons, l.picked, room).map((b) => [lead(true), ["  ", "plain"], ...b]);
+      const b = l.body;
+      const why = b?.why ? sub(b.why.text, "muted", b.why.isQuoted ? "│ " : "") : [];
+      const isClamped = !!b?.why && !b.why.isOpen && why.length > WHY_LINES;
+      const whyShown = isClamped ? [...why.slice(0, WHY_LINES), ...sub("… Space more", "key", "  ")] : why;
+      const options = (b?.options ?? []).flatMap((o) => [
+        ...sub(`${o.isRec ? "★" : "•"} ${o.label}`, o.isRec ? "bold" : "plain"),
+        ...o.note ? sub(o.note, "muted", "  ") : [],
+        ...o.reason ? sub(`Recommended: ${o.reason}`, "muted", "  ") : []
+      ]);
+      const body = [
+        ...whyShown,
+        ...b?.detail ? sub(b.detail, "muted") : [],
+        ...options,
+        ...b?.earlier ? sub(earlierLineText(b.earlier), "muted") : [],
+        ...b?.holdsUp ? sub(b.holdsUp, "muted") : []
+      ];
+      const buttons = buttonLines(l.buttons, l.picked, room).map((x) => [lead(true), ["  ", "plain"], ...x]);
       const field = l.field ? [[lead(true), ["  ", "plain"], ...fieldLine(l.field, room)]] : [];
       const marked = status.map((s) => [lead(true), ["  ", "plain"], ...s.slice(1)]);
-      return { lines: [...title, ...notes, ...marked, ...buttons, ...field], isSelected: true };
+      return { lines: [...title, ...body, ...marked, ...buttons, ...field], isSelected: true };
     }
   }
 }
-var HELP = "j k move · ← → pick · Enter or a letter press · t reply · q quit";
+var WHY_LINES = 4;
+var HELP = "j k move · ← → pick · Enter or a letter press · t reply · Space more · q quit";
 var FIELD_HELP = "Enter send · Esc cancel · ← → move the caret";
+var CONTROLS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 function paint(screen, size, bg, top) {
   const palette = paletteOf(bg);
   const { columns: width } = size;
@@ -3966,7 +4099,8 @@ function paint(screen, size, bg, top) {
   const shown = body.slice(start, start + height);
   const help = [[screen.field ? FIELD_HELP : HELP, "muted"]];
   const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, () => []), help];
-  const ansi = (line) => clipped(line, width).map(([text, style]) => palette[style] ? `\x1B[${palette[style]}m${text}\x1B[0m` : text).join("");
+  const safe = (line) => line.map(([text, style]) => [text.replace(CONTROLS, "").replace(/\s/g, " "), style]);
+  const ansi = (line) => clipped(safe(line), width).map(([text, style]) => palette[style] ? `\x1B[${palette[style]}m${text}\x1B[0m` : text).join("");
   return { lines: frame.map(ansi), top: start };
 }
 

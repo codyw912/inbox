@@ -3,7 +3,7 @@ import { fieldEdit } from './field'
 import type { PaneKey, TextEdit } from './field'
 import { PaneInbox } from './inbox'
 import type { InboxIo } from './inbox'
-import { buttonPress, paneKey } from './keys'
+import { buttonPress, paneKey, whyToggled } from './keys'
 import type { Effect } from './keys'
 import { NEW_UI, paneScreen } from './screen'
 import type { PaneScreen, PaneUi } from './screen'
@@ -22,11 +22,14 @@ type FrontEnd = { draw: (screen: PaneScreen) => void; quit: () => void }
 
 /**
  * The running pane, which its front end feeds keys, clicks and edits, and asks to draw again, as after a resize. A click
- * presses button `index` of row `rowId`, or opens or shuts the ended fold; an edit changes the open reply field.
+ * presses button `index` of row `rowId`, selects a row, shows the whole of why a row was asked, or opens or shuts the
+ * ended fold; an edit changes the open reply field.
  */
 export type Pane = {
   key: (key: PaneKey) => void
   press: (rowId: string, index: number) => void
+  select: (rowId: string) => void
+  toggleWhy: (rowId: string) => void
   fold: (isOpen: boolean) => void
   edit: (edit: TextEdit) => void
   redraw: () => void
@@ -41,7 +44,7 @@ export function startPane(home: string, io: PaneIo, front: FrontEnd): Pane {
   let ui: PaneUi = NEW_UI
   let screen: PaneScreen
   const redraw = () => {
-    screen = paneScreen(inbox.tab(), ui, ref => inbox.agentOf(ref))
+    screen = paneScreen(inbox.tab(), ui, ref => inbox.agentOf(ref), io.now())
     front.draw(screen)
   }
   const inbox = new PaneInbox(home, io, redraw)
@@ -63,6 +66,11 @@ export function startPane(home: string, io: PaneIo, front: FrontEnd): Pane {
   return {
     key: key => apply(paneKey(ui, screen, key)),
     press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
+    select(rowId) {
+      const at = screen.order.indexOf(rowId)
+      if (at >= 0) apply({ ui: { ...ui, selected: rowId, at, picked: 0, field: screen.field }, effect: null })
+    },
+    toggleWhy: rowId => apply({ ui: whyToggled(ui, rowId), effect: null }),
     fold: isOpen => apply({ ui: { ...ui, isEndedOpen: isOpen }, effect: null }),
     edit(edit) {
       if (screen.field) apply({ ui: { ...ui, field: fieldEdit(screen.field, edit) }, effect: null })

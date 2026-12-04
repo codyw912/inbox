@@ -33,6 +33,7 @@ export const SHARED = [
   'marks',
   'ledger',
   'ask-match',
+  'said',
   'ledger-close',
   'ledger-update',
   'reply-parse',

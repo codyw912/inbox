@@ -52,6 +52,14 @@ export function placeLabel(e: HerdrEnvelope): string {
   return parts.length > 0 ? parts.join(' · ') : sessionLabel(e)
 }
 
+/** What the session works on: its Status head's title and description joined with " — ", or null without either. */
+export function sessionAbout(e: HerdrEnvelope): string | null {
+  const head = e.session.ledger.overview?.head
+  const parts = [head?.title, head?.description].map(t => oneLine(t ?? '')).filter(Boolean)
+
+  return parts.length > 0 ? parts.join(' — ') : null
+}
+
 /**
  * The open questions, tasks and findings of every session in `envelopes` but `thisSession` that a process runs, newest
  * write first, each with its label. A session with nothing open, or whose host ended it, is left out: no agent is

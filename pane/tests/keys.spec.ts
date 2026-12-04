@@ -5,7 +5,7 @@ import type { Field } from '../src/field'
 import { parseKeys } from '../src/input'
 import { ENDED_FOLD } from '../src/screen'
 import { backgroundOfColorFgBg, backgroundOfRgb } from '../src/theme'
-import { THREE_SESSIONS, harness } from './fixtures'
+import { THREE_SESSIONS, envelope, harness, question, settled, textOf } from './fixtures'
 
 let stop = () => undefined as void
 afterEach(() => stop())
@@ -110,4 +110,26 @@ test('the background reads from the OSC 11 answer, else COLORFGBG', () => {
   expect(backgroundOfColorFgBg('0;15')).toBe('light')
   expect(backgroundOfColorFgBg('15;default;0')).toBe('dark')
   expect(backgroundOfColorFgBg(undefined)).toBeNull()
+})
+
+test('Space shows the rest of the why and sends nothing, even on a row whose ninth choice has the key m', async () => {
+  const writes: string[] = []
+  const h = harness('/state', {
+    files: {
+      write: async (_, text) => void writes.push(text),
+      move: async () => undefined,
+      remove: async () => undefined,
+    },
+  })
+  stop = h.pane.stop
+  const options = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
+  const said = Array.from({ length: 40 }, (_, i) => `Line ${i} of what the agent said before it asked.`).join(' ')
+  h.show([envelope('api', [{ ...question('q1', 'Which one?', options), said }], '/w/api')])
+  h.keys('right', 'right', 'right', 'right', 'enter')
+  expect(h.screen().buttons.find(b => b.label === 'Nine')?.hotkey).toBe('m')
+  const clamped = () => textOf(h.screen()).some(l => l.includes('… Space more'))
+  expect(clamped()).toBe(true)
+  h.keys(' ')
+  await settled()
+  expect([clamped(), writes]).toEqual([false, []])
 })

@@ -15,6 +15,8 @@ type Span = { t: string; s?: string }
 const FIELD_ID = 'field'
 /** The ended sessions' section id, which its toggle events carry. */
 export const FOLD_ID = 'fold'
+/** What starts a closed row card's click action, before the row's id: the click selects that row. */
+export const SELECT_ACT = 'select:'
 
 const ROW_KIND: Record<RowType, string> = { question: 'Question', task: 'Task', finding: 'Finding' }
 const TONE: Record<Tone, string> = { muted: 'muted', good: 'success', bad: 'error' }
@@ -71,28 +73,87 @@ function field(f: { text: string; cursor: number; anchor: number; hint: string }
   return [editor, node('row', { key: 'field-buttons', gap: 'sm' }, [send, cancel])]
 }
 
+/** How many characters of why a row was asked show until the person opens the rest. */
+const WHY_CHARS = 320
+
+const line = (key: string, ...spans: Span[]) => node('text', { key, spans })
+
+function rowBody(l: Extract<PaneLine, { is: 'row' }>): TernNode[] {
+  const b = l.body
+  if (!b) return []
+  const why = b.why
+  const isClamped = !!why && !why.isOpen && why.text.length > WHY_CHARS
+  const whyText = why && isClamped ? `${why.text.slice(0, why.text.lastIndexOf(' ', WHY_CHARS))}…` : why?.text
+  const more = node('button', {
+    key: 'more',
+    text: why?.isOpen ? 'Less' : 'More',
+    size: 'sm',
+    variant: 'quiet',
+    keys: ['space'],
+    actions: { click: `more:${l.id}` },
+  })
+  const options = b.options.map((o, i) =>
+    line(
+      `o${i}`,
+      span(`${o.isRec ? '★' : '•'} ${o.label}`, o.isRec ? 'strong' : undefined),
+      ...(o.note ? [span(` — ${o.note}`, 'muted')] : []),
+      ...(o.reason ? [span(` · Recommended: ${o.reason}`, 'muted')] : []),
+    ),
+  )
+
+  return [
+    ...(why && whyText ? [line('why', span(why.isQuoted ? `“${whyText}”` : whyText, 'muted'))] : []),
+    ...(why && (isClamped || why.isOpen) && why.text.length > WHY_CHARS ? [more] : []),
+    ...(b.detail ? [line('detail', span(b.detail, 'muted'))] : []),
+    ...(options.length > 0 ? [node('col', { key: 'options', gap: 'xs' }, options)] : []),
+    ...(b.earlier
+      ? [
+          line(
+            'earlier',
+            span(b.earlier.lead, 'muted'),
+            span(b.earlier.answer, 'strong'),
+            span(b.earlier.rest, 'muted'),
+          ),
+        ]
+      : []),
+    ...(b.holdsUp ? [line('holds-up', span(b.holdsUp, 'muted'))] : []),
+  ]
+}
+
+/** A row's card: one line until it is selected, then its body, buttons and reply field. A click on its head selects it. */
 function rowCard(l: Extract<PaneLine, { is: 'row' }>): TernNode {
+  const status = l.status ? [node('text', { key: 'status', spans: [span(l.status.text, TONE[l.status.tone])] })] : []
+  const meta = [l.rec ? `→ ${l.rec}` : ROW_KIND[l.type], l.age].filter(Boolean).join(' · ')
+  // A collapsible card opens on a click by itself, without telling the block, so the closed card is a plain one whose
+  // click asks the program to select the row, which then sends it open with its body.
+  if (!l.isSelected)
+    return node('card', {
+      key: l.id,
+      head: [span(l.title)],
+      meta,
+      title: 'Open',
+      actions: { click: `${SELECT_ACT}${l.id}` },
+    })
   const body: TernNode[] = [
-    ...l.notes.map((n, i) => node('text', { key: `n${i}`, spans: [span(n, 'muted')] })),
-    ...(l.status ? [node('text', { key: 'status', spans: [span(l.status.text, TONE[l.status.tone])] })] : []),
+    ...rowBody(l),
+    ...status,
     node(
       'row',
       { key: 'buttons', gap: 'sm', wrap: true },
-      l.buttons.map((b, i) => button(b, i, l.id, l.isSelected, l.isSelected && i === l.picked)),
+      l.buttons.map((b, i) => button(b, i, l.id, true, i === l.picked)),
     ),
     ...(l.field ? field(l.field) : []),
   ]
 
-  return node(
-    'card',
-    { key: l.id, head: [span(l.title)], meta: ROW_KIND[l.type], ...(l.isSelected && { tone: 'accent' }) },
-    body,
-  )
+  return node('card', { key: l.id, head: [span(l.title, 'strong')], meta, tone: 'accent' }, body)
 }
 
 function groupHead(l: Extract<PaneLine, { is: 'group' }>): TernNode {
   const count = l.count > 0 ? [span(`  ${l.count} waiting`, 'muted')] : []
-  return node('text', { key: `head:${l.id}`, spans: [span(l.label, 'strong'), span(`  ${l.host}`, 'muted'), ...count] })
+  const head = line(`head:${l.id}`, span(l.label, 'strong'), span(`  ${l.host}`, 'muted'), ...count)
+  return l.about
+    ? node('col', { key: `heads:${l.id}`, gap: 'xs' }, [head, line(`about:${l.id}`, span(l.about, 'muted'))])
+    : head
 }
 
 /** The lines as nodes: each group's head and cards in a column of its own. */

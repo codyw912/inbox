@@ -1,3 +1,4 @@
+import { earlierLineText } from '../../hooks/earlier-answers'
 import { foldGlyph } from '../../hooks/fold-chevron'
 import { DARK_TONES, LIGHT_TONES } from '../../hooks/tones'
 import { selection } from './field'
@@ -143,8 +144,9 @@ function linesOf(l: PaneLine, width: number): { lines: Line[]; isSelected: boole
   switch (l.is) {
     case 'group': {
       const count: Seg[] = l.count > 0 ? [[`  ${l.count} waiting`, 'count']] : []
+      const about = l.about ? wrapped(l.about, width - 2).map((t): Line => [[t, 'muted']]) : []
       return {
-        lines: [[], [[l.label, l.isRunning ? 'bold' : 'muted'], [`  ${l.host}`, 'muted'], ...count]],
+        lines: [[], [[l.label, l.isRunning ? 'bold' : 'muted'], [`  ${l.host}`, 'muted'], ...count], ...about],
         isSelected: false,
       }
     }
@@ -171,23 +173,51 @@ function linesOf(l: PaneLine, width: number): { lines: Line[]; isSelected: boole
             ],
           ]
         : []
-      if (!l.isSelected) return { lines: [[lead(false), mark, [l.title, 'plain']], ...status], isSelected: false }
+      if (!l.isSelected) {
+        const age = l.age ?? ''
+        const room = Math.max(1, width - 5 - widthOf(age))
+        const head = clipped([[l.title, 'plain'], ...(l.rec ? [[`  → ${l.rec}`, 'muted'] as Seg] : [])], room)
+        const gap = ' '.repeat(Math.max(1, room + 1 - head.reduce((n, [t]) => n + widthOf(t), 0)))
+        return { lines: [[lead(false), mark, ...head, [gap, 'plain'], [age, 'muted']], ...status], isSelected: false }
+      }
       const room = width - INDENT.length
+      const sub = (text: string, style: Style, pre = ''): Line[] =>
+        wrapped(text, room - pre.length).map((t): Line => [lead(true), ['  ', 'plain'], [pre, 'muted'], [t, style]])
       const title = wrapped(l.title, room).map((t, n): Line =>
         n === 0 ? [lead(true), mark, [t, 'bold']] : [lead(true), ['  ', 'plain'], [t, 'bold']],
       )
-      const notes = l.notes.flatMap(n => wrapped(n, room).map((t): Line => [lead(true), ['  ', 'plain'], [t, 'muted']]))
-      const buttons = buttonLines(l.buttons, l.picked, room).map((b): Line => [lead(true), ['  ', 'plain'], ...b])
+      const b = l.body
+      const why = b?.why ? sub(b.why.text, 'muted', b.why.isQuoted ? '│ ' : '') : []
+      const isClamped = !!b?.why && !b.why.isOpen && why.length > WHY_LINES
+      const whyShown = isClamped ? [...why.slice(0, WHY_LINES), ...sub('… Space more', 'key', '  ')] : why
+      const options = (b?.options ?? []).flatMap(o => [
+        ...sub(`${o.isRec ? '★' : '•'} ${o.label}`, o.isRec ? 'bold' : 'plain'),
+        ...(o.note ? sub(o.note, 'muted', '  ') : []),
+        ...(o.reason ? sub(`Recommended: ${o.reason}`, 'muted', '  ') : []),
+      ])
+      const body = [
+        ...whyShown,
+        ...(b?.detail ? sub(b.detail, 'muted') : []),
+        ...options,
+        ...(b?.earlier ? sub(earlierLineText(b.earlier), 'muted') : []),
+        ...(b?.holdsUp ? sub(b.holdsUp, 'muted') : []),
+      ]
+      const buttons = buttonLines(l.buttons, l.picked, room).map((x): Line => [lead(true), ['  ', 'plain'], ...x])
       const field = l.field ? [[lead(true), ['  ', 'plain'], ...fieldLine(l.field, room)] as Line] : []
       const marked = status.map((s): Line => [lead(true), ['  ', 'plain'], ...s.slice(1)])
 
-      return { lines: [...title, ...notes, ...marked, ...buttons, ...field], isSelected: true }
+      return { lines: [...title, ...body, ...marked, ...buttons, ...field], isSelected: true }
     }
   }
 }
 
-const HELP = 'j k move · ← → pick · Enter or a letter press · t reply · q quit'
+/** How many lines of why a row was asked show until the person opens the rest. */
+const WHY_LINES = 4
+const HELP = 'j k move · ← → pick · Enter or a letter press · t reply · Space more · q quit'
 const FIELD_HELP = 'Enter send · Esc cancel · ← → move the caret'
+
+/** Escape sequences (CSI, OSC and two-byte ones) and other control bytes, which a terminal would act on. */
+const CONTROLS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g
 
 /**
  * The frame for `screen`: its title and count, the body scrolled from `top` so the selection shows, and the keys at the
@@ -233,8 +263,11 @@ export function paint(
   const shown = body.slice(start, start + height)
   const help: Line = [[screen.field ? FIELD_HELP : HELP, 'muted']]
   const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, (): Line => []), help]
+  // Text comes from other processes' files, so an escape or control byte in it is shown as nothing, never run.
+  const safe = (line: Line): Line =>
+    line.map(([text, style]) => [text.replace(CONTROLS, '').replace(/\s/g, ' '), style])
   const ansi = (line: Line) =>
-    clipped(line, width)
+    clipped(safe(line), width)
       .map(([text, style]) => (palette[style] ? `\x1b[${palette[style]}m${text}\x1b[0m` : text))
       .join('')
 

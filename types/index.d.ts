@@ -183,6 +183,12 @@ export type Item = {
   ask: string
   /** Why the agent asked a question, from its record's `context`. A record of the open question replaces it. */
   context?: string
+  /**
+   * The agent's own words that asked it: the passage of its reply that best matches the ask and options, as plain text,
+   * found when the turn's update applied. Only looks show it, as the context line when the item has no `context`; no
+   * text a model reads holds it. An item saved before the inbox kept it, or one no passage matched, has none.
+   */
+  said?: string
   options: string[]
   /** The option the agent recommended, exactly as `options` has it. */
   rec: string | null

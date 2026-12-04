@@ -605,8 +605,26 @@ function isLapsed(d) {
 }
 
 // ../hooks/reply-parse.ts
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text2) {
+  return SLASH_LIST.test(text2) && !/\?\s*$/.test(text2);
+}
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
+}
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask)) return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
 }
 
 // ../hooks/ledger-update.ts
@@ -920,7 +938,8 @@ function upgradeClosedFinding(f) {
   const asker = f.how === "update" ? ASKED_AS.exec(f.outcome)?.[1] : void 0;
   return asker && f.askedAs === void 0 ? { ...f, askedAs: asker } : f;
 }
-function upgradeItem(item) {
+function upgradeItem(saved) {
+  const item = withQuestionFromLabel(saved);
   return {
     ...item,
     kind: readKind(item.kind),
@@ -4948,7 +4967,7 @@ function inboxView({
       actions,
       optionDescriptions: optionDescriptionsOf(row.item, actions),
       holdsUpLine: held3.length > 0 ? `${HOLDS_UP_TEXT} ${held3.map((s) => s.name).join(", ")}` : null,
-      contextLine: state.is === "open" ? row.item?.context ?? null : null,
+      contextLine: state.is === "open" ? row.item?.context ?? row.item?.said ?? null : null,
       earlierLine: state.is === "open" ? earlierLineOf(row.item?.earlier, now) : null
     };
   };

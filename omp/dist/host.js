@@ -2050,6 +2050,13 @@ function isLapsed(d) {
 var NL4 = `
 `;
 var MAX_HELPS = 3;
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text) {
+  return SLASH_LIST.test(text) && !/\?\s*$/.test(text);
+}
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
 }
@@ -2171,7 +2178,8 @@ function parseReply(text, source = null) {
         asks.push({ id, target });
     } else if (key === "NEW") {
       const fields = value.split("|");
-      const isLabelSkipped = !dash(fields[2]) && /\s/.test((fields[1] ?? "").trim());
+      const second = dash(fields[2]);
+      const isLabelSkipped = isSentenceLabel(fields[1] ?? "") && (!second || isOptionList(second));
       const [kind, label, ask, ...rest] = (isLabelSkipped ? [fields[0], "-", ...fields.slice(1)] : fields).map(dash);
       const last = rest.at(-1);
       const isDesignField = rest.length > 2 && (last === null || /^design$/i.test(last ?? ""));
@@ -2182,14 +2190,14 @@ function parseReply(text, source = null) {
         newLines.push(undefined);
         continue;
       }
-      const options = rest.flatMap((o) => o?.split(/\s+\/\s+/) ?? []).filter(Boolean);
+      const options = [...new Set(rest.flatMap((o) => o?.split(SLASH_LIST) ?? []).filter(Boolean))];
       const isDesignChoice = isDesignField && last !== null && readKind(kind) === "question";
       const item = {
         kind: readKind(kind),
         label: label ?? null,
         ask,
         options,
-        rec: recommendedOption(options, rec ?? null),
+        rec: recommendedOption(options, rec && !SLASH_LIST.test(rec) ? rec : null),
         helps: [],
         ...isDesignChoice ? { isDesignChoice } : {}
       };
@@ -2201,7 +2209,7 @@ function parseReply(text, source = null) {
       const [target, options, rec] = value.split("|").map(dash);
       const id = target?.match(/\b(i\d+)\b/)?.[1];
       if (id)
-        updated.push({ id, options: options ? options.split(/\s+\/\s+/).filter(Boolean) : null, rec: rec ?? null });
+        updated.push({ id, options: options ? options.split(SLASH_LIST).filter(Boolean) : null, rec: rec ?? null });
     } else if (key === "HELP") {
       const [target, kind, ...tail] = value.split("|");
       const { help, name } = helpFields(tail, source);
@@ -2233,6 +2241,18 @@ function isTakenUp(work, reply) {
   const said = new Set(words2(reply ?? ""));
   return key.length > 0 && key.filter((w) => said.has(w)).length * 2 >= key.length;
 }
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask))
+    return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
+}
 function todoAsk(work) {
   return `Ready to start on ${work.replace(/[.?!\s]+$/, "")}?`;
 }
@@ -2244,6 +2264,56 @@ function stepHelp(step) {
     return readHelp("open", value, null, [], null);
   const isSentence = /^[A-Z][a-z]+\s+[a-z]/.test(value) || /[.!?]$/.test(value);
   return value !== "" && !isSentence ? readHelp("terminal", value, null, [], null) : null;
+}
+
+// ../hooks/said.ts
+var SAID_CHARS = 600;
+var LEAD_CHARS = 240;
+var MIN_SHARED = 2;
+var MIN_ASK_SHARE = 0.4;
+var FENCE2 = /```[\s\S]*?(?:```|$)/g;
+var keyStems = (text) => new Set([...keyWords(text)].map(stem));
+function plain(block) {
+  return block.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").split(`
+`).map((line) => line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/^\s*>\s?/, "").replace(/^(\s*)[-*+]\s+/, "$1\u2022 ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(^|[^\p{L}\p{N}*_])[*_]([^*_\n]+?)[*_](?![\p{L}\p{N}])/gu, "$1$2").trimEnd()).join(`
+`).trim();
+}
+function clipped(text) {
+  if (text.length <= SAID_CHARS)
+    return text;
+  const cut = text.slice(0, SAID_CHARS - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2)).trimEnd()}\u2026`;
+}
+function saidOf(reply, item) {
+  const ask = keyStems(item.ask);
+  const wanted = new Set([...ask, ...keyStems(item.options.join(" "))]);
+  const blocks = reply.replace(FENCE2, "").split(/\n\s*\n/).map(plain).filter((b) => b !== "");
+  let best = -1;
+  let bestShared = 0;
+  blocks.forEach((b, n) => {
+    const has = keyStems(b);
+    const shared = [...wanted].filter((w) => has.has(w)).length;
+    const askShare = ask.size === 0 ? 1 : [...ask].filter((w) => has.has(w)).length / ask.size;
+    if (shared >= MIN_SHARED && askShare >= MIN_ASK_SHARE && shared > bestShared) {
+      best = n;
+      bestShared = shared;
+    }
+  });
+  if (best < 0)
+    return null;
+  const lead = blocks[best - 1];
+  const passage = lead && lead.length <= LEAD_CHARS ? `${lead}
+
+${blocks[best]}` : blocks[best];
+  return clipped(passage);
+}
+function withSaid(items, reply, turn) {
+  return items.map((i) => {
+    if (i.turn !== turn || i.said !== undefined || i.context)
+      return i;
+    const said = saidOf(reply, i);
+    return said ? { ...i, said } : i;
+  });
 }
 
 // ../hooks/ledger-update.ts
@@ -2271,7 +2341,8 @@ var SENT_PRESS_KINDS = {
 function applyExchangeUpdate(ledger, update, exchange, now, promptAt) {
   const press = exchange.press;
   const talkedAboutId = press && SENT_PRESS_KINDS[press.action] === "talk" ? press.id : null;
-  return applyUpdate(ledger, { ...update, closed: update.closed.filter((c) => c.id !== talkedAboutId) }, now, exchange.turn, promptAt);
+  const next = applyUpdate(ledger, { ...update, closed: update.closed.filter((c) => c.id !== talkedAboutId) }, now, exchange.turn, promptAt);
+  return { ...next, items: withSaid(next.items, exchange.reply, exchange.turn) };
 }
 var NOT_AN_ANSWER = new RegExp(`^\\s*(?:done\\s*:|(?:${OVERTAKEN_OUTCOMES}|no longer relevant|dealt with)\\b)`, "i");
 function isPersonsAnswer(outcome) {
@@ -2747,7 +2818,8 @@ function upgradeClosedFinding(f) {
   const asker = f.how === "update" ? ASKED_AS.exec(f.outcome)?.[1] : undefined;
   return asker && f.askedAs === undefined ? { ...f, askedAs: asker } : f;
 }
-function upgradeItem(item) {
+function upgradeItem(saved) {
+  const item = withQuestionFromLabel(saved);
   return {
     ...item,
     kind: readKind(item.kind),
@@ -7423,7 +7495,7 @@ function inboxView({
       actions,
       optionDescriptions: optionDescriptionsOf(row.item, actions),
       holdsUpLine: held.length > 0 ? `${HOLDS_UP_TEXT} ${held.map((s) => s.name).join(", ")}` : null,
-      contextLine: state.is === "open" ? row.item?.context ?? null : null,
+      contextLine: state.is === "open" ? row.item?.context ?? row.item?.said ?? null : null,
       earlierLine: state.is === "open" ? earlierLineOf(row.item?.earlier, now) : null
     };
   };

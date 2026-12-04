@@ -46,7 +46,8 @@ function fieldKeyResult(ui: PaneUi, key: PaneKey): KeyResult {
  * What a key does, for both front ends. j and k or the up and down arrows move the selection, and the left and right
  * arrows pick a button on the selected row. h and l pick too, unless a button on that row has the key, since the answer
  * keys include them. A button's own letter presses it, and Enter presses the picked one or opens and shuts the ended
- * fold. Reply's `t` opens the row's field, which then takes every key. q and Ctrl+C quit.
+ * fold. Reply's `t` opens the row's field, which then takes every key. m shows the whole of why the selected row was
+ * asked, or its first lines again. q and Ctrl+C quit.
  */
 export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult {
   if (key.ctrl && key.name === 'c') return { ui, effect: { is: 'quit' } }
@@ -80,6 +81,10 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
     case 'right':
     case 'l':
       return picked(1)
+    // Space, not a letter: an Asks row's ninth choice has the key m, and reading on must never answer.
+    case ' ':
+    case 'space':
+      return { ui: whyToggled(now, selected), effect: null }
     case 'enter': {
       if (selected === ENDED_FOLD) return { ui: { ...now, isEndedOpen: !now.isEndedOpen }, effect: null }
       const b = buttons[now.picked]
@@ -88,6 +93,14 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
   }
 
   return { ui: now, effect: null }
+}
+
+/** `ui` with the whole of why row `rowId` was asked shown, or only its first lines again. */
+export function whyToggled(ui: PaneUi, rowId: string | null): PaneUi {
+  if (rowId === null) return ui
+  const isShown = ui.whyShown.includes(rowId)
+
+  return { ...ui, whyShown: isShown ? ui.whyShown.filter(id => id !== rowId) : [...ui.whyShown, rowId] }
 }
 
 /**

@@ -2,7 +2,7 @@ import type { Closed, ClosedFinding, Finding, Item, Ledger, PrOrder } from '../t
 
 import { recommendedOption } from './ask-match'
 import { EXPIRED } from './ledger-update'
-import { readKind } from './reply-parse'
+import { readKind, withQuestionFromLabel } from './reply-parse'
 import { upgradeStatus } from './status-upgrade'
 
 /** How many saved sessions each host keeps; the newest by save time. */
@@ -92,8 +92,13 @@ function upgradeClosedFinding(f: ClosedFinding): ClosedFinding {
   return asker && f.askedAs === undefined ? { ...f, askedAs: asker } : f
 }
 
-/** Also run on the copy a close record keeps, which reopenItem puts back. */
-function upgradeItem(item: Item): Item {
+/**
+ * Also run on the copy a close record keeps, which reopenItem puts back. An item whose question was saved as its label
+ * gets it back as its ask (`withQuestionFromLabel`).
+ */
+function upgradeItem(saved: Item): Item {
+  const item = withQuestionFromLabel(saved)
+
   return {
     ...item,
     kind: readKind(item.kind),

@@ -493,6 +493,13 @@ function clockTime(ms) {
 // ../hooks/reply-parse.ts
 var NL3 = "\n";
 var MAX_HELPS = 3;
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text2) {
+  return SLASH_LIST.test(text2) && !/\?\s*$/.test(text2);
+}
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
 }
@@ -604,7 +611,8 @@ function parseReply(text2, source = null) {
       if (id && /^f\d+$/.test(id) && target) asks.push({ id, target });
     } else if (key === "NEW") {
       const fields2 = value.split("|");
-      const isLabelSkipped = !dash(fields2[2]) && /\s/.test((fields2[1] ?? "").trim());
+      const second = dash(fields2[2]);
+      const isLabelSkipped = isSentenceLabel(fields2[1] ?? "") && (!second || isOptionList(second));
       const [kind, label, ask, ...rest] = (isLabelSkipped ? [fields2[0], "-", ...fields2.slice(1)] : fields2).map(dash);
       const last = rest.at(-1);
       const isDesignField = rest.length > 2 && (last === null || /^design$/i.test(last ?? ""));
@@ -614,14 +622,15 @@ function parseReply(text2, source = null) {
         newLines.push(void 0);
         continue;
       }
-      const options = rest.flatMap((o) => o?.split(/\s+\/\s+/) ?? []).filter(Boolean);
+      const options = [...new Set(rest.flatMap((o) => o?.split(SLASH_LIST) ?? []).filter(Boolean))];
       const isDesignChoice = isDesignField && last !== null && readKind(kind) === "question";
       const item = {
         kind: readKind(kind),
         label: label ?? null,
         ask,
         options,
-        rec: recommendedOption(options, rec ?? null),
+        // A rec that lists several options, as one that repeats the options, recommends none.
+        rec: recommendedOption(options, rec && !SLASH_LIST.test(rec) ? rec : null),
         helps: [],
         ...isDesignChoice ? { isDesignChoice } : {}
       };
@@ -633,7 +642,7 @@ function parseReply(text2, source = null) {
       const [target, options, rec] = value.split("|").map(dash);
       const id = target?.match(/\b(i\d+)\b/)?.[1];
       if (id)
-        updated.push({ id, options: options ? options.split(/\s+\/\s+/).filter(Boolean) : null, rec: rec ?? null });
+        updated.push({ id, options: options ? options.split(SLASH_LIST).filter(Boolean) : null, rec: rec ?? null });
     } else if (key === "HELP") {
       const [target, kind, ...tail] = value.split("|");
       const { help, name } = helpFields(tail, source);
@@ -661,8 +670,66 @@ function isTakenUp(work, reply) {
   const said = new Set(words2(reply ?? ""));
   return key.length > 0 && key.filter((w) => said.has(w)).length * 2 >= key.length;
 }
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask)) return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
+}
 function todoAsk(work) {
   return `Ready to start on ${work.replace(/[.?!\s]+$/, "")}?`;
+}
+
+// ../hooks/said.ts
+var SAID_CHARS = 600;
+var LEAD_CHARS = 240;
+var MIN_SHARED = 2;
+var MIN_ASK_SHARE = 0.4;
+var FENCE2 = /```[\s\S]*?(?:```|$)/g;
+var keyStems = (text2) => new Set([...keyWords(text2)].map(stem));
+function plain(block) {
+  return block.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").split("\n").map(
+    (line) => line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/^\s*>\s?/, "").replace(/^(\s*)[-*+]\s+/, "$1\u2022 ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(^|[^\p{L}\p{N}*_])[*_]([^*_\n]+?)[*_](?![\p{L}\p{N}])/gu, "$1$2").trimEnd()
+  ).join("\n").trim();
+}
+function clipped(text2) {
+  if (text2.length <= SAID_CHARS) return text2;
+  const cut = text2.slice(0, SAID_CHARS - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2)).trimEnd()}\u2026`;
+}
+function saidOf(reply, item) {
+  const ask = keyStems(item.ask);
+  const wanted = /* @__PURE__ */ new Set([...ask, ...keyStems(item.options.join(" "))]);
+  const blocks = reply.replace(FENCE2, "").split(/\n\s*\n/).map(plain).filter((b) => b !== "");
+  let best = -1;
+  let bestShared = 0;
+  blocks.forEach((b, n) => {
+    const has = keyStems(b);
+    const shared = [...wanted].filter((w) => has.has(w)).length;
+    const askShare = ask.size === 0 ? 1 : [...ask].filter((w) => has.has(w)).length / ask.size;
+    if (shared >= MIN_SHARED && askShare >= MIN_ASK_SHARE && shared > bestShared) {
+      best = n;
+      bestShared = shared;
+    }
+  });
+  if (best < 0) return null;
+  const lead = blocks[best - 1];
+  const passage = lead && lead.length <= LEAD_CHARS ? `${lead}
+
+${blocks[best]}` : blocks[best];
+  return clipped(passage);
+}
+function withSaid(items, reply, turn) {
+  return items.map((i) => {
+    if (i.turn !== turn || i.said !== void 0 || i.context) return i;
+    const said = saidOf(reply, i);
+    return said ? { ...i, said } : i;
+  });
 }
 
 // ../hooks/ledger-update.ts
@@ -689,13 +756,14 @@ var SENT_PRESS_KINDS = {
 function applyExchangeUpdate(ledger, update, exchange, now, promptAt) {
   const press2 = exchange.press;
   const talkedAboutId = press2 && SENT_PRESS_KINDS[press2.action] === "talk" ? press2.id : null;
-  return applyUpdate(
+  const next = applyUpdate(
     ledger,
     { ...update, closed: update.closed.filter((c) => c.id !== talkedAboutId) },
     now,
     exchange.turn,
     promptAt
   );
+  return { ...next, items: withSaid(next.items, exchange.reply, exchange.turn) };
 }
 var NOT_AN_ANSWER = new RegExp(`^\\s*(?:done\\s*:|(?:${OVERTAKEN_OUTCOMES}|no longer relevant|dealt with)\\b)`, "i");
 function isPersonsAnswer(outcome) {
@@ -1104,7 +1172,8 @@ function upgradeClosedFinding(f) {
   const asker = f.how === "update" ? ASKED_AS.exec(f.outcome)?.[1] : void 0;
   return asker && f.askedAs === void 0 ? { ...f, askedAs: asker } : f;
 }
-function upgradeItem(item) {
+function upgradeItem(saved) {
+  const item = withQuestionFromLabel(saved);
   return {
     ...item,
     kind: readKind(item.kind),
@@ -4184,11 +4253,11 @@ function dialogQuestions(raw) {
     if (!text2) return [];
     const options = (Array.isArray(fields2.options) ? fields2.options : []).flatMap((o, i) => {
       const option = typeof o === "string" ? { label: o } : o ?? {};
-      const plain = typeof option.label === "string" ? option.label.trim() : "";
-      const isMarked = i === fields2.recommended && !RECOMMENDED_SUFFIX.test(plain);
-      const label = isMarked ? `${plain} (Recommended)` : plain;
+      const plain2 = typeof option.label === "string" ? option.label.trim() : "";
+      const isMarked = i === fields2.recommended && !RECOMMENDED_SUFFIX.test(plain2);
+      const label = isMarked ? `${plain2} (Recommended)` : plain2;
       const description = typeof option.description === "string" ? option.description.trim() : "";
-      return plain === "" ? [] : [{ label, description }];
+      return plain2 === "" ? [] : [{ label, description }];
     });
     return [
       {
@@ -4201,9 +4270,9 @@ function dialogQuestions(raw) {
 }
 function dialogQuestionText(q) {
   const shown = q.options.slice(0, DIALOG_OPTIONS_SHOWN).map((label) => {
-    const plain = label.replace(RECOMMENDED_SUFFIX, "");
-    const text2 = clip(plain, DIALOG_OPTION_MAX);
-    return plain === label ? text2 : `${text2} (recommended)`;
+    const plain2 = label.replace(RECOMMENDED_SUFFIX, "");
+    const text2 = clip(plain2, DIALOG_OPTION_MAX);
+    return plain2 === label ? text2 : `${text2} (recommended)`;
   });
   const more = q.options.length > shown.length ? ` / and ${q.options.length - shown.length} more` : "";
   const options = shown.length > 0 ? ` (options: ${shown.join(" / ")}${more})` : "";
@@ -5067,7 +5136,7 @@ function inboxView({
       actions,
       optionDescriptions: optionDescriptionsOf(row.item, actions),
       holdsUpLine: held3.length > 0 ? `${HOLDS_UP_TEXT} ${held3.map((s) => s.name).join(", ")}` : null,
-      contextLine: state.is === "open" ? row.item?.context ?? null : null,
+      contextLine: state.is === "open" ? row.item?.context ?? row.item?.said ?? null : null,
       earlierLine: state.is === "open" ? earlierLineOf(row.item?.earlier, now) : null
     };
   };

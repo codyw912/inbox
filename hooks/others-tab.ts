@@ -1,7 +1,7 @@
 import type { LocalResult } from '../types'
 import { isRunning, isSameSession } from './all-sessions'
 import type { SessionRef } from './all-sessions'
-import { placeLabel, sessionLabel } from './all-sessions-view'
+import { placeLabel, sessionAbout, sessionLabel } from './all-sessions-view'
 import type { HerdrEnvelope } from './herdr'
 import { othersFeedback, openSessionEffect } from './others-presses'
 import type { OpenSessionEffect, OthersPress } from './others-presses'
@@ -35,6 +35,8 @@ export type OthersGroup = SessionRef & {
   label: string
   /** As "inbox · tern-inbox", which says where a press went. */
   place: string
+  /** What it works on, from its Status head, as `sessionAbout` writes it, or null. */
+  about: string | null
   isRunning: boolean
   /** When its newest open item arrived, else when its host last wrote it. */
   at: number
@@ -132,6 +134,7 @@ function groupOf(e: HerdrEnvelope, input: OthersInput): { group: OthersGroup; op
     sessionId: e.sessionId,
     label: sessionLabel(e),
     place: placeLabel(e),
+    about: sessionAbout(e),
     isRunning: running,
     at,
   }

@@ -6,7 +6,7 @@ import type { TextEdit } from './field'
 import { followSessions, isAlive, privateFiles } from './files'
 import type { OpenRequest, Opened } from './inbox'
 import type { PaneScreen } from './screen'
-import { FOLD_ID, ternView } from './tern-view'
+import { FOLD_ID, SELECT_ACT, ternView } from './tern-view'
 
 /**
  * The `--tern` mode: the all-sessions inbox behind the plugin's Tern block. It writes JSON lines to stdout: `{view,
@@ -44,6 +44,8 @@ export function ternEvent(pane: Pane, screen: PaneScreen, ev: TernEvent): void {
       if (pressed) pane.press(pressed[2]!, Number(pressed[1]))
       else if (ev.act === 'send') pane.key({ name: 'enter' })
       else if (ev.act === 'cancel') pane.key({ name: 'escape' })
+      else if (ev.act?.startsWith('more:')) pane.toggleWhy(ev.act.slice('more:'.length))
+      else if (ev.act?.startsWith(SELECT_ACT)) pane.select(ev.act.slice(SELECT_ACT.length))
       return
     }
     case 'toggle': {
