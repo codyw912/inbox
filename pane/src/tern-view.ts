@@ -1,4 +1,5 @@
 import type { ActionEmphasis } from '../../hooks/rows'
+import { ENDED_FOLD } from './screen'
 import type { PaneButton, PaneLine, PaneScreen, RowType, Tone } from './screen'
 
 /**
@@ -13,8 +14,8 @@ type Span = { t: string; s?: string }
 
 /** The editor's id: Tern reports its focus and edits as `main.field`. */
 const FIELD_ID = 'field'
-/** The ended sessions' section id, which its toggle events carry. */
-export const FOLD_ID = 'fold'
+/** What starts a fold's click action, before the fold's id: the click opens or shuts it. */
+export const FOLD_ACT = 'fold:'
 /** What starts a closed row card's click action, before the row's id: the click selects that row. */
 export const SELECT_ACT = 'select:'
 
@@ -156,7 +157,29 @@ function groupHead(l: Extract<PaneLine, { is: 'group' }>): TernNode {
     : head
 }
 
-/** The lines as nodes: each group's head and cards in a column of its own. */
+/**
+ * A fold's line: its chevron and text, which a click opens or shuts. It is a plain row, not a collapsible section,
+ * since a section opens on a click by itself without telling the block.
+ */
+function foldLine(l: Extract<PaneLine, { is: 'fold' }>): TernNode {
+  return node(
+    'row',
+    {
+      key: l.id,
+      gap: 'xs',
+      align: 'center',
+      title: l.isOpen ? 'Close' : 'Open',
+      actions: { click: `${FOLD_ACT}${l.id}` },
+      ...(l.isSelected && { tone: 'accent' }),
+    },
+    [node('icon', { name: l.isOpen ? 'chev' : 'chev-r' }), text(span(l.text, l.isSelected ? 'strong' : 'muted'))],
+  )
+}
+
+/**
+ * The lines as nodes: each group's head, its cards and its findings' fold in a column of its own. The ended sessions'
+ * fold starts a new top-level stretch, which their own groups follow.
+ */
 function linesOf(lines: readonly PaneLine[]): TernNode[] {
   const out: TernNode[] = []
   let group: TernNode[] | null = null
@@ -165,15 +188,19 @@ function linesOf(lines: readonly PaneLine[]): TernNode[] {
       group = [groupHead(l)]
       out.push(node('col', { key: l.id, gap: 'sm' }, group))
     } else if (l.is === 'row') (group ?? out).push(rowCard(l))
-    else if (l.is === 'note') out.push(node('text', { key: 'ended-note', spans: [span(l.text, 'muted')] }))
+    else if (l.is === 'fold' && l.id === ENDED_FOLD) {
+      group = null
+      out.push(foldLine(l))
+    } else if (l.is === 'fold') (group ?? out).push(foldLine(l))
+    else out.push(node('text', { key: 'ended-note', spans: [span(l.text, 'muted')] }))
   }
 
   return out
 }
 
 /**
- * The screen as one column: the title and its count, then the running sessions, then the ended ones in a section that
- * folds, or the empty text when nothing waits.
+ * The screen as one column: the title and its count, then the running sessions, each with its findings folded, then
+ * the ended ones under a fold, or the empty text when nothing waits.
  */
 export function ternView(screen: PaneScreen): TernNode {
   const count =
@@ -187,26 +214,6 @@ export function ternView(screen: PaneScreen): TernNode {
         text(span(screen.empty.hint, 'muted')),
       ]),
     ])
-  const at = screen.lines.findIndex(l => l.is === 'fold')
-  const fold = at >= 0 ? screen.lines[at] : undefined
-  const running = linesOf(at >= 0 ? screen.lines.slice(0, at) : screen.lines)
-  const ended =
-    fold?.is === 'fold'
-      ? [
-          node(
-            'section',
-            {
-              key: FOLD_ID,
-              id: FOLD_ID,
-              head: [span(fold.text, 'strong')],
-              collapsible: true,
-              collapsed: !fold.isOpen,
-              ...(fold.isSelected && { tone: 'accent' }),
-            },
-            linesOf(screen.lines.slice(at + 1)),
-          ),
-        ]
-      : []
 
-  return node('col', { gap: 'md' }, [head, ...running, ...ended])
+  return node('col', { gap: 'md' }, [head, ...linesOf(screen.lines)])
 }

@@ -3185,11 +3185,23 @@ var NEW_UI = {
   selected: null,
   at: 0,
   picked: 0,
-  isEndedOpen: false,
+  openFolds: [],
   field: null,
+  drafts: [],
   optionsShown: [],
   whyShown: []
 };
+var findingsFold = (groupId) => `findings:${groupId}`;
+function selectedAt(ui, id, at) {
+  const left = ui.field && ui.field.rowId !== id ? ui.field : null;
+  const drafts = left ? [...ui.drafts.filter((d) => d.rowId !== left.rowId), left] : ui.drafts;
+  const field = ui.field?.rowId === id ? ui.field : drafts.find((d) => d.rowId === id) ?? null;
+  return { ...ui, selected: id, at, picked: 0, field, drafts: drafts.filter((d) => d.rowId !== id) };
+}
+function foldToggled(ui, id) {
+  const isOpen = ui.openFolds.includes(id);
+  return { ...ui, openFolds: isOpen ? ui.openFolds.filter((f) => f !== id) : [...ui.openFolds, id] };
+}
 function buttonsOf(r, isAllShown, agent) {
   const { row } = r;
   const { keys, more } = rowKeyPlan(row, isAllShown);
@@ -3262,44 +3274,63 @@ function selectionIn(order, ui, firstWaiting) {
   return order[Math.min(ui.at, order.length - 1)] ?? null;
 }
 function paneScreen(tab, ui, agentOf, now) {
-  const ended = tab.ended && ui.isEndedOpen ? tab.ended.groups : [];
-  const rowsOf = (groups) => groups.flatMap((g) => g.rows.map((r) => r.id));
-  const order = [...rowsOf(tab.running), ...tab.ended ? [ENDED_FOLD] : [], ...rowsOf(ended)];
-  const firstWaiting = tab.running.flatMap((g) => g.rows).find((r) => r.row.state.is === "open")?.id;
+  const isOpen = (id) => ui.openFolds.includes(id);
+  const isEndedOpen = isOpen(ENDED_FOLD);
+  const ended = tab.ended && isEndedOpen ? tab.ended.groups : [];
+  const split = (g) => ({
+    asks: g.rows.filter((r) => r.row.type !== "finding"),
+    finds: g.rows.filter((r) => r.row.type === "finding")
+  });
+  const orderOf = (groups) => groups.flatMap((g) => {
+    const { asks, finds } = split(g);
+    const fold = findingsFold(g.id);
+    return [...asks.map((r) => r.id), ...finds.length ? [fold] : [], ...isOpen(fold) ? finds.map((r) => r.id) : []];
+  });
+  const order = [...orderOf(tab.running), ...tab.ended ? [ENDED_FOLD] : [], ...orderOf(ended)];
+  const firstWaiting = tab.running.flatMap((g) => split(g).asks).find((r) => r.row.state.is === "open")?.id;
   const selected = selectionIn(order, ui, firstWaiting);
   let buttons = [];
   const lines = [];
+  const addRow = (r) => {
+    const isSelected = r.id === selected;
+    const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r));
+    if (isSelected)
+      buttons = rowButtons;
+    const { row } = r;
+    lines.push({
+      is: "row",
+      id: r.id,
+      type: row.type,
+      title: row.title,
+      rec: row.state.is === "open" ? row.item?.rec ?? null : null,
+      age: row.at === null ? null : duration(now - row.at),
+      body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
+      status: statusOf(row),
+      isSelected,
+      buttons: rowButtons,
+      picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),
+      field: ui.field?.rowId === r.id ? ui.field : null
+    });
+  };
   const add = (g) => {
     const count = g.isRunning ? waitingCount(g.rows.map((r) => r.row)) : 0;
     const host = CLIENT_NAMES[g.host];
     lines.push({ is: "group", id: g.id, label: g.place, host, about: g.about, count, isRunning: g.isRunning });
-    for (const r of g.rows) {
-      const isSelected = r.id === selected;
-      const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r));
-      if (isSelected)
-        buttons = rowButtons;
-      const { row } = r;
-      lines.push({
-        is: "row",
-        id: r.id,
-        type: row.type,
-        title: row.title,
-        rec: row.state.is === "open" ? row.item?.rec ?? null : null,
-        age: row.at === null ? null : duration(now - row.at),
-        body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
-        status: statusOf(row),
-        isSelected,
-        buttons: rowButtons,
-        picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),
-        field: ui.field?.rowId === r.id ? ui.field : null
-      });
-    }
+    const { asks, finds } = split(g);
+    asks.forEach(addRow);
+    if (finds.length === 0)
+      return;
+    const id = findingsFold(g.id);
+    const text = `Findings (${finds.length})`;
+    lines.push({ is: "fold", id, text, isOpen: isOpen(id), isSelected: selected === id });
+    if (isOpen(id))
+      finds.forEach(addRow);
   };
   tab.running.forEach(add);
   if (tab.ended) {
     const text = `${tab.ended.title} (${tab.ended.count})`;
-    lines.push({ is: "fold", id: ENDED_FOLD, text, isOpen: ui.isEndedOpen, isSelected: selected === ENDED_FOLD });
-    if (ui.isEndedOpen)
+    lines.push({ is: "fold", id: ENDED_FOLD, text, isOpen: isEndedOpen, isSelected: selected === ENDED_FOLD });
+    if (isEndedOpen)
       lines.push({ is: "note", text: tab.ended.hint });
     ended.forEach(add);
   }
@@ -3381,8 +3412,8 @@ function paneKey(ui, screen, key) {
     case "space":
       return { ui: whyToggled(now, selected), effect: null };
     case "enter": {
-      if (selected === ENDED_FOLD)
-        return { ui: { ...now, isEndedOpen: !now.isEndedOpen }, effect: null };
+      if (screen.lines.some((l) => l.is === "fold" && l.id === selected))
+        return { ui: foldToggled(now, selected), effect: null };
       const b = buttons[now.picked];
       return selected !== null && b ? pressed2(now, selected, b) : { ui: now, effect: null };
     }
@@ -3439,10 +3470,14 @@ function startPane(home, io, front) {
     select(rowId) {
       const at = screen.order.indexOf(rowId);
       if (at >= 0)
-        apply({ ui: { ...ui, selected: rowId, at, picked: 0, field: screen.field }, effect: null });
+        apply({ ui: selectedAt({ ...ui, field: screen.field }, rowId, at), effect: null });
     },
     toggleWhy: (rowId) => apply({ ui: whyToggled(ui, rowId), effect: null }),
-    fold: (isOpen) => apply({ ui: { ...ui, isEndedOpen: isOpen }, effect: null }),
+    fold(id) {
+      const at = screen.order.indexOf(id);
+      const toggled = foldToggled(ui, id);
+      apply({ ui: at >= 0 ? selectedAt({ ...toggled, field: screen.field }, id, at) : toggled, effect: null });
+    },
     edit(edit) {
       if (screen.field)
         apply({ ui: { ...ui, field: fieldEdit(screen.field, edit) }, effect: null });
@@ -3554,7 +3589,7 @@ async function copyText(text) {
 
 // src/tern-view.ts
 var FIELD_ID = "field";
-var FOLD_ID = "fold";
+var FOLD_ACT = "fold:";
 var SELECT_ACT = "select:";
 var ROW_KIND = { question: "Question", task: "Task", finding: "Finding" };
 var TONE = { muted: "muted", good: "success", bad: "error" };
@@ -3656,6 +3691,16 @@ function groupHead(l) {
   const head = line(`head:${l.id}`, span(l.label, "strong"), span(`  ${l.host}`, "muted"), ...count);
   return l.about ? node("col", { key: `heads:${l.id}`, gap: "xs" }, [head, line(`about:${l.id}`, span(l.about, "muted"))]) : head;
 }
+function foldLine(l) {
+  return node("row", {
+    key: l.id,
+    gap: "xs",
+    align: "center",
+    title: l.isOpen ? "Close" : "Open",
+    actions: { click: `${FOLD_ACT}${l.id}` },
+    ...l.isSelected && { tone: "accent" }
+  }, [node("icon", { name: l.isOpen ? "chev" : "chev-r" }), text2(span(l.text, l.isSelected ? "strong" : "muted"))]);
+}
 function linesOf(lines) {
   const out = [];
   let group = null;
@@ -3665,7 +3710,12 @@ function linesOf(lines) {
       out.push(node("col", { key: l.id, gap: "sm" }, group));
     } else if (l.is === "row")
       (group ?? out).push(rowCard(l));
-    else if (l.is === "note")
+    else if (l.is === "fold" && l.id === ENDED_FOLD) {
+      group = null;
+      out.push(foldLine(l));
+    } else if (l.is === "fold")
+      (group ?? out).push(foldLine(l));
+    else
       out.push(node("text", { key: "ended-note", spans: [span(l.text, "muted")] }));
   }
   return out;
@@ -3681,24 +3731,11 @@ function ternView(screen) {
         text2(span(screen.empty.hint, "muted"))
       ])
     ]);
-  const at = screen.lines.findIndex((l) => l.is === "fold");
-  const fold = at >= 0 ? screen.lines[at] : undefined;
-  const running = linesOf(at >= 0 ? screen.lines.slice(0, at) : screen.lines);
-  const ended = fold?.is === "fold" ? [
-    node("section", {
-      key: FOLD_ID,
-      id: FOLD_ID,
-      head: [span(fold.text, "strong")],
-      collapsible: true,
-      collapsed: !fold.isOpen,
-      ...fold.isSelected && { tone: "accent" }
-    }, linesOf(screen.lines.slice(at + 1)))
-  ] : [];
-  return node("col", { gap: "md" }, [head, ...running, ...ended]);
+  return node("col", { gap: "md" }, [head, ...linesOf(screen.lines)]);
 }
 
 // src/tern.ts
-function ternEvent(pane, screen, ev) {
+function ternEvent(pane, ev) {
   switch (ev.ev) {
     case "key": {
       const { name, text, ctrl, alt, shift, meta } = ev.key;
@@ -3718,13 +3755,8 @@ function ternEvent(pane, screen, ev) {
         pane.toggleWhy(ev.act.slice("more:".length));
       else if (ev.act?.startsWith(SELECT_ACT))
         pane.select(ev.act.slice(SELECT_ACT.length));
-      return;
-    }
-    case "toggle": {
-      if (!ev.id?.endsWith(FOLD_ID))
-        return;
-      const fold = screen.lines.find((l) => l.is === "fold");
-      pane.fold(typeof ev.collapsed === "boolean" ? !ev.collapsed : fold?.is === "fold" && !fold.isOpen);
+      else if (ev.act?.startsWith(FOLD_ACT))
+        pane.fold(ev.act.slice(FOLD_ACT.length));
       return;
     }
     case "edit":
@@ -3774,7 +3806,7 @@ function runTern(home) {
       opening.get(ev.id)?.(ev.how === "failed" ? { error: ev.error ?? "it failed" } : ev.how);
       opening.delete(ev.id);
     } else if (screen)
-      ternEvent(pane, screen, ev);
+      ternEvent(pane, ev);
   });
   lines.on("close", () => {
     pane.stop();

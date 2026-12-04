@@ -5,7 +5,7 @@ import { PaneInbox } from './inbox'
 import type { InboxIo } from './inbox'
 import { buttonPress, paneKey, whyToggled } from './keys'
 import type { Effect } from './keys'
-import { NEW_UI, paneScreen } from './screen'
+import { NEW_UI, foldToggled, paneScreen, selectedAt } from './screen'
 import type { PaneScreen, PaneUi } from './screen'
 
 /** How often the screen is built again on its own, so "Sending…" turns to its wait note and a result fades on time. */
@@ -30,7 +30,7 @@ export type Pane = {
   press: (rowId: string, index: number) => void
   select: (rowId: string) => void
   toggleWhy: (rowId: string) => void
-  fold: (isOpen: boolean) => void
+  fold: (id: string) => void
   edit: (edit: TextEdit) => void
   redraw: () => void
   stop: () => void
@@ -68,10 +68,15 @@ export function startPane(home: string, io: PaneIo, front: FrontEnd): Pane {
     press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
     select(rowId) {
       const at = screen.order.indexOf(rowId)
-      if (at >= 0) apply({ ui: { ...ui, selected: rowId, at, picked: 0, field: screen.field }, effect: null })
+      if (at >= 0) apply({ ui: selectedAt({ ...ui, field: screen.field }, rowId, at), effect: null })
     },
     toggleWhy: rowId => apply({ ui: whyToggled(ui, rowId), effect: null }),
-    fold: isOpen => apply({ ui: { ...ui, isEndedOpen: isOpen }, effect: null }),
+    // A clicked fold becomes the selection, so Enter next opens or shuts it rather than pressing the row selected before.
+    fold(id) {
+      const at = screen.order.indexOf(id)
+      const toggled = foldToggled(ui, id)
+      apply({ ui: at >= 0 ? selectedAt({ ...toggled, field: screen.field }, id, at) : toggled, effect: null })
+    },
     edit(edit) {
       if (screen.field) apply({ ui: { ...ui, field: fieldEdit(screen.field, edit) }, effect: null })
     },

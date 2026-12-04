@@ -79,16 +79,20 @@ export type PaneLine =
   | { is: 'note'; text: string }
 
 /**
- * What the person changed in the screen: the selection, the picked button, the ended fold, the reply field, which rows
- * show every option and which show the whole of why they were asked.
+ * What the person changed in the screen: the selection, the picked button, the open folds (the ended sessions', and
+ * each session's findings), the reply field, which rows show every option and which show the whole of why they were
+ * asked.
  */
 export type PaneUi = {
   selected: string | null
   /** The selection's place in the order, which picks the next selection once the selected row leaves. */
   at: number
   picked: number
-  isEndedOpen: boolean
+  /** The folds the person opened, by id: `ENDED_FOLD` and `findingsFold` ids. Every fold starts shut. */
+  openFolds: string[]
   field: Field | null
+  /** Reply fields the person left by selecting something else, each kept until they come back to its row. */
+  drafts: Field[]
   optionsShown: string[]
   whyShown: string[]
 }
@@ -97,10 +101,33 @@ export const NEW_UI: PaneUi = {
   selected: null,
   at: 0,
   picked: 0,
-  isEndedOpen: false,
+  openFolds: [],
   field: null,
+  drafts: [],
   optionsShown: [],
   whyShown: [],
+}
+
+/** The fold holding a session's findings, which can wait, so its questions and tasks stay on top. */
+const findingsFold = (groupId: string) => `findings:${groupId}`
+
+/** `ui` with the fold `id` opened when it was shut, or shut when it was open. */
+/**
+ * `ui` with `id` selected at `at`. A reply field open on another row is kept as a draft rather than sent or lost, so
+ * Enter never sends text out of sight, and a draft the row had comes back open.
+ */
+export function selectedAt(ui: PaneUi, id: string, at: number): PaneUi {
+  const left = ui.field && ui.field.rowId !== id ? ui.field : null
+  const drafts = left ? [...ui.drafts.filter(d => d.rowId !== left.rowId), left] : ui.drafts
+  const field = ui.field?.rowId === id ? ui.field : (drafts.find(d => d.rowId === id) ?? null)
+
+  return { ...ui, selected: id, at, picked: 0, field, drafts: drafts.filter(d => d.rowId !== id) }
+}
+
+export function foldToggled(ui: PaneUi, id: string): PaneUi {
+  const isOpen = ui.openFolds.includes(id)
+
+  return { ...ui, openFolds: isOpen ? ui.openFolds.filter(f => f !== id) : [...ui.openFolds, id] }
 }
 
 export type PaneScreen = {
@@ -211,47 +238,65 @@ function selectionIn(order: readonly string[], ui: PaneUi, firstWaiting: string 
 
 /**
  * The screen for the tab at `now`: each running session under its place, host and what it works on, newest wait first,
- * then the ended sessions in one fold that starts folded. Every row shows one line but the selected one, which opens to
- * its body and buttons.
+ * its questions and tasks, then its findings in a fold that starts shut; then the ended sessions in one fold that starts
+ * shut. Every row shows one line but the selected one, which opens to its body and buttons.
  */
 export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef) => string, now: number): PaneScreen {
-  const ended = tab.ended && ui.isEndedOpen ? tab.ended.groups : []
-  const rowsOf = (groups: readonly OthersGroup[]) => groups.flatMap(g => g.rows.map(r => r.id))
-  const order = [...rowsOf(tab.running), ...(tab.ended ? [ENDED_FOLD] : []), ...rowsOf(ended)]
-  const firstWaiting = tab.running.flatMap(g => g.rows).find(r => r.row.state.is === 'open')?.id
+  const isOpen = (id: string) => ui.openFolds.includes(id)
+  const isEndedOpen = isOpen(ENDED_FOLD)
+  const ended = tab.ended && isEndedOpen ? tab.ended.groups : []
+  const split = (g: OthersGroup) => ({
+    asks: g.rows.filter(r => r.row.type !== 'finding'),
+    finds: g.rows.filter(r => r.row.type === 'finding'),
+  })
+  const orderOf = (groups: readonly OthersGroup[]) =>
+    groups.flatMap(g => {
+      const { asks, finds } = split(g)
+      const fold = findingsFold(g.id)
+      return [...asks.map(r => r.id), ...(finds.length ? [fold] : []), ...(isOpen(fold) ? finds.map(r => r.id) : [])]
+    })
+  const order = [...orderOf(tab.running), ...(tab.ended ? [ENDED_FOLD] : []), ...orderOf(ended)]
+  const firstWaiting = tab.running.flatMap(g => split(g).asks).find(r => r.row.state.is === 'open')?.id
   const selected = selectionIn(order, ui, firstWaiting)
   let buttons: PaneButton[] = []
   const lines: PaneLine[] = []
+  const addRow = (r: OthersRow) => {
+    const isSelected = r.id === selected
+    const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r))
+    if (isSelected) buttons = rowButtons
+    const { row } = r
+    lines.push({
+      is: 'row',
+      id: r.id,
+      type: row.type,
+      title: row.title,
+      rec: row.state.is === 'open' ? (row.item?.rec ?? null) : null,
+      age: row.at === null ? null : duration(now - row.at),
+      body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
+      status: statusOf(row),
+      isSelected,
+      buttons: rowButtons,
+      picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),
+      field: ui.field?.rowId === r.id ? ui.field : null,
+    })
+  }
   const add = (g: OthersGroup) => {
     const count = g.isRunning ? waitingCount(g.rows.map(r => r.row)) : 0
     const host = CLIENT_NAMES[g.host]
     lines.push({ is: 'group', id: g.id, label: g.place, host, about: g.about, count, isRunning: g.isRunning })
-    for (const r of g.rows) {
-      const isSelected = r.id === selected
-      const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r))
-      if (isSelected) buttons = rowButtons
-      const { row } = r
-      lines.push({
-        is: 'row',
-        id: r.id,
-        type: row.type,
-        title: row.title,
-        rec: row.state.is === 'open' ? (row.item?.rec ?? null) : null,
-        age: row.at === null ? null : duration(now - row.at),
-        body: isSelected ? bodyOf(row, ui.whyShown.includes(r.id)) : null,
-        status: statusOf(row),
-        isSelected,
-        buttons: rowButtons,
-        picked: Math.max(0, Math.min(ui.picked, rowButtons.length - 1)),
-        field: ui.field?.rowId === r.id ? ui.field : null,
-      })
-    }
+    const { asks, finds } = split(g)
+    asks.forEach(addRow)
+    if (finds.length === 0) return
+    const id = findingsFold(g.id)
+    const text = `Findings (${finds.length})`
+    lines.push({ is: 'fold', id, text, isOpen: isOpen(id), isSelected: selected === id })
+    if (isOpen(id)) finds.forEach(addRow)
   }
   tab.running.forEach(add)
   if (tab.ended) {
     const text = `${tab.ended.title} (${tab.ended.count})`
-    lines.push({ is: 'fold', id: ENDED_FOLD, text, isOpen: ui.isEndedOpen, isSelected: selected === ENDED_FOLD })
-    if (ui.isEndedOpen) lines.push({ is: 'note', text: tab.ended.hint })
+    lines.push({ is: 'fold', id: ENDED_FOLD, text, isOpen: isEndedOpen, isSelected: selected === ENDED_FOLD })
+    if (isEndedOpen) lines.push({ is: 'note', text: tab.ended.hint })
     ended.forEach(add)
   }
   const field = ui.field && order.includes(ui.field.rowId) ? ui.field : null

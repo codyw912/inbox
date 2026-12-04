@@ -4,7 +4,7 @@ import { ternEvent } from '../src/tern'
 import type { TernEvent } from '../src/tern'
 import { pressAct, ternView } from '../src/tern-view'
 import type { TernNode } from '../src/tern-view'
-import { THREE_SESSIONS, harness, settled } from './fixtures'
+import { NOW, THREE_SESSIONS, envelope, harness, question, settled } from './fixtures'
 
 let stop = () => undefined as void
 afterEach(() => stop())
@@ -13,7 +13,7 @@ function shown() {
   const h = harness('/state')
   stop = h.pane.stop
   h.show(THREE_SESSIONS())
-  const send = (ev: TernEvent) => ternEvent(h.pane, h.screen(), ev)
+  const send = (ev: TernEvent) => ternEvent(h.pane, ev)
   return { ...h, send, view: () => ternView(h.screen()) }
 }
 
@@ -46,12 +46,11 @@ test('a click presses that row and button at once, and the ended sessions fold a
   const card = cardOf(h.view(), 'omp:web/q2')
   expect(nodes(card).some(n => JSON.stringify(n.p?.spans ?? '').includes('Sending…'))).toBe(true)
   expect(buttonsOf(card)[1]?.p?.disabled).toBe('Sending…')
-  const fold = () => nodes(h.view()).find(n => n.k === 'section')!
-  expect([fold().p?.collapsed, fold().c]).toEqual([true, []])
-  h.send({ ev: 'toggle', id: 'main.fold', collapsed: false })
-  expect(fold().p?.collapsed).toBe(false)
+  const ended = () => cardOf(h.view(), 'omp:old/q3')
+  expect(ended()).toBeUndefined()
+  h.send({ ev: 'action', act: 'fold:ended sessions' })
   h.send({ ev: 'action', act: 'select:omp:old/q3' })
-  expect(buttonsOf(cardOf(fold(), 'omp:old/q3')).map(b => b.p?.text)).toEqual(['Dismiss', 'Open session'])
+  expect(buttonsOf(ended()).map(b => b.p?.text)).toEqual(['Dismiss', 'Open session'])
   await settled()
 })
 
@@ -66,7 +65,7 @@ test('the reply field is an editor whose clicks, keys and selection edit the rep
   })
   stop = h.pane.stop
   h.show(THREE_SESSIONS())
-  const send = (ev: TernEvent) => ternEvent(h.pane, h.screen(), ev)
+  const send = (ev: TernEvent) => ternEvent(h.pane, ev)
   const editor = () => nodes(ternView(h.screen())).find(n => n.k === 'editor')
   send({ ev: 'action', act: pressAct(2, 'omp:api/q1') })
   expect(editor()?.p).toMatchObject({ id: 'field', text: '', ghost: expect.any(String) })
@@ -81,4 +80,46 @@ test('the reply field is an editor whose clicks, keys and selection edit the rep
   send({ ev: 'action', act: 'send' })
   expect(editor()).toBeUndefined()
   expect(sent.join('')).toContain('"text":"Use JSON d now"')
+})
+
+test("a session's findings wait in a fold under its questions, which a click opens", () => {
+  const h = harness('/state')
+  stop = h.pane.stop
+  const e = envelope('api', [question('q1', 'Ship the API today?')], '/w/api')
+  const finding = {
+    id: 'f1',
+    kind: 'issue' as const,
+    title: 'The cache never expires',
+    detail: 'Entries live forever.',
+    path: null,
+    at: NOW - 30_000,
+  }
+  h.show([{ ...e, session: { ...e.session, ledger: { ...e.session.ledger, findings: [finding] } } }])
+  const view = () => ternView(h.screen())
+  const fold = () => nodes(view()).find(n => (n.p?.actions as { click?: string })?.click === 'fold:findings:omp:api')
+  expect(h.screen().selected).toBe('omp:api/q1')
+  expect([cardOf(view(), 'omp:api/f1'), JSON.stringify(fold()?.c)]).toEqual([
+    undefined,
+    expect.stringContaining('Findings (1)'),
+  ])
+  ternEvent(h.pane, { ev: 'action', act: 'fold:findings:omp:api' })
+  expect(cardOf(view(), 'omp:api/f1')).toBeDefined()
+})
+
+test('a click on a fold selects it, so Enter next shuts the fold; the draft left behind comes back with its row', async () => {
+  const writes: string[] = []
+  const h = harness('/state', {
+    files: { write: async (_, t) => void writes.push(t), move: async () => undefined, remove: async () => undefined },
+  })
+  stop = h.pane.stop
+  h.show(THREE_SESSIONS())
+  expect(h.screen().selected).toBe('omp:api/q1')
+  h.keys('t', 'N', 'o')
+  ternEvent(h.pane, { ev: 'action', act: 'fold:ended sessions' })
+  expect([h.screen().selected, h.screen().field]).toEqual(['ended sessions', null])
+  h.keys('enter')
+  await settled()
+  expect([writes, h.screen().lines.some(l => l.is === 'fold' && l.isOpen)]).toEqual([[], false])
+  ternEvent(h.pane, { ev: 'action', act: 'select:omp:api/q1' })
+  expect([h.screen().field?.text, writes]).toEqual(['No', []])
 })

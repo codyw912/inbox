@@ -2,7 +2,7 @@
 
 A program of its own that shows what every running agent session is waiting on: the open questions, tasks and findings of each omp, Claude Code and Codex session, grouped by session. You answer them here, and each answer goes to the session it belongs to.
 
-It reads the shared inbox that every host writes to the state folder: `$XDG_STATE_HOME/inbox`, else `~/.local/state/inbox`. A session shows while its host runs it. A session whose host has ended stays for 7 days in a folded "Ended sessions" list, where you can only dismiss its items or copy the command that resumes it.
+It reads the shared inbox that every host writes to the state folder: `$XDG_STATE_HOME/inbox`, else `~/.local/state/inbox`. A session shows while its host runs it: its questions and tasks first, then its findings in a fold that starts shut, since they can wait. A session whose host has ended stays for 7 days in a folded "Ended sessions" list, where you can only dismiss its items or copy the command that resumes it.
 
 ## Run it
 
@@ -18,10 +18,10 @@ It needs Node 22 or later and nothing else. The bundle is committed, so a checko
 
 | Key | What it does |
 | --- | --- |
-| `j` `k`, `↑` `↓` | Move between items, and to the "Ended sessions" fold |
+| `j` `k`, `↑` `↓` | Move between items, and to the folds: each session's findings, and "Ended sessions" |
 | `←` `→`, `h` `l` | Pick a button on the selected item (`h` and `l` press an answer instead when one has that letter) |
 | A button's letter | Press that button, as `a` for the first answer |
-| `Enter` | Press the picked button, or open or shut the fold |
+| `Enter` | Press the picked button, or open or shut the selected fold |
 | `t` | Reply: opens a field under the item. `Enter` sends it, `Esc` closes it |
 | `o` | Open session on an ended session's item: copies the command that resumes it |
 | `q`, `Ctrl+C` | Quit |

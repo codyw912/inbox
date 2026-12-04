@@ -6,7 +6,7 @@ import type { TextEdit } from './field'
 import { followSessions, isAlive, privateFiles } from './files'
 import type { OpenRequest, Opened } from './inbox'
 import type { PaneScreen } from './screen'
-import { FOLD_ID, SELECT_ACT, ternView } from './tern-view'
+import { FOLD_ACT, SELECT_ACT, ternView } from './tern-view'
 
 /**
  * The `--tern` mode: the all-sessions inbox behind the plugin's Tern block. It writes JSON lines to stdout: `{view,
@@ -21,7 +21,6 @@ type TernKey = { name: string; text?: string; ctrl?: boolean; alt?: boolean; shi
 export type TernEvent =
   | { ev: 'key'; key: TernKey }
   | { ev: 'action'; act?: string }
-  | { ev: 'toggle'; id?: string; collapsed?: boolean }
   | ({ ev: 'edit'; id?: string } & TextEdit)
   | { ev: 'focus'; id?: string }
   | { ev: 'resize' }
@@ -29,10 +28,10 @@ export type TernEvent =
 
 /**
  * Feeds one block event to the pane. Keys go through the one key handler, with Cmd held left to Tern. A click presses
- * its row's button, or sends or cancels the reply field as Enter and Esc do. A toggle of the ended sessions' section
- * opens or shuts the fold, and an editor's edit changes the reply field. Focus and resize change nothing the screen shows.
+ * its row's button, or sends or cancels the reply field as Enter and Esc do. A click on a fold's line
+ * opens or shuts it, and an editor's edit changes the reply field. Focus and resize change nothing the screen shows.
  */
-export function ternEvent(pane: Pane, screen: PaneScreen, ev: TernEvent): void {
+export function ternEvent(pane: Pane, ev: TernEvent): void {
   switch (ev.ev) {
     case 'key': {
       const { name, text, ctrl, alt, shift, meta } = ev.key
@@ -46,12 +45,7 @@ export function ternEvent(pane: Pane, screen: PaneScreen, ev: TernEvent): void {
       else if (ev.act === 'cancel') pane.key({ name: 'escape' })
       else if (ev.act?.startsWith('more:')) pane.toggleWhy(ev.act.slice('more:'.length))
       else if (ev.act?.startsWith(SELECT_ACT)) pane.select(ev.act.slice(SELECT_ACT.length))
-      return
-    }
-    case 'toggle': {
-      if (!ev.id?.endsWith(FOLD_ID)) return
-      const fold = screen.lines.find(l => l.is === 'fold')
-      pane.fold(typeof ev.collapsed === 'boolean' ? !ev.collapsed : fold?.is === 'fold' && !fold.isOpen)
+      else if (ev.act?.startsWith(FOLD_ACT)) pane.fold(ev.act.slice(FOLD_ACT.length))
       return
     }
     case 'edit':
@@ -104,7 +98,7 @@ export function runTern(home: string): void {
     if (ev.ev === 'opened') {
       opening.get(ev.id)?.(ev.how === 'failed' ? { error: ev.error ?? 'it failed' } : ev.how)
       opening.delete(ev.id)
-    } else if (screen) ternEvent(pane, screen, ev)
+    } else if (screen) ternEvent(pane, ev)
   })
   lines.on('close', () => {
     pane.stop()

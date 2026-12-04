@@ -1,7 +1,7 @@
 import { fieldKey } from './field'
 import type { PaneKey } from './field'
 import type { RowAction } from './inbox'
-import { ENDED_FOLD } from './screen'
+import { foldToggled } from './screen'
 import type { PaneButton, PaneScreen, PaneUi } from './screen'
 
 /** What a key asks of the inbox beyond the screen: a press, a reply, Open session, or to quit. */
@@ -86,7 +86,8 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
     case 'space':
       return { ui: whyToggled(now, selected), effect: null }
     case 'enter': {
-      if (selected === ENDED_FOLD) return { ui: { ...now, isEndedOpen: !now.isEndedOpen }, effect: null }
+      if (screen.lines.some(l => l.is === 'fold' && l.id === selected))
+        return { ui: foldToggled(now, selected!), effect: null }
       const b = buttons[now.picked]
       return selected !== null && b ? pressed(now, selected, b) : { ui: now, effect: null }
     }
