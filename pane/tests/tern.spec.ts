@@ -122,4 +122,7 @@ test('a click on a fold selects it, so Enter next shuts the fold; the draft left
   expect([writes, h.screen().lines.some(l => l.is === 'fold' && l.isOpen)]).toEqual([[], false])
   ternEvent(h.pane, { ev: 'action', act: 'select:omp:api/q1' })
   expect([h.screen().field?.text, writes]).toEqual(['No', []])
+  ternEvent(h.pane, { ev: 'action', act: 'fold:ended sessions' })
+  h.keys('up', 'k')
+  expect([h.screen().selected, h.screen().field?.text, writes]).toEqual(['omp:api/q1', 'No', []])
 })

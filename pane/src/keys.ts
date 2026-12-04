@@ -1,7 +1,7 @@
 import { fieldKey } from './field'
 import type { PaneKey } from './field'
 import type { RowAction } from './inbox'
-import { foldToggled } from './screen'
+import { foldToggled, selectedAt } from './screen'
 import type { PaneButton, PaneScreen, PaneUi } from './screen'
 
 /** What a key asks of the inbox beyond the screen: a press, a reply, Open session, or to quit. */
@@ -58,7 +58,8 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
   const { buttons, selected } = screen
   const moved = (step: number): KeyResult => {
     const next = Math.max(0, Math.min(screen.order.length - 1, at + step))
-    return { ui: { ...now, selected: screen.order[next] ?? null, at: next, picked: 0 }, effect: null }
+    const id = screen.order[next]
+    return { ui: id === undefined ? now : selectedAt(now, id, next), effect: null }
   }
   const picked = (step: number): KeyResult => ({
     ui: { ...now, picked: Math.max(0, Math.min(buttons.length - 1, now.picked + step)) },

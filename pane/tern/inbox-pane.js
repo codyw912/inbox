@@ -3384,7 +3384,8 @@ function paneKey(ui, screen, key) {
   const { buttons, selected } = screen;
   const moved = (step) => {
     const next = Math.max(0, Math.min(screen.order.length - 1, at + step));
-    return { ui: { ...now, selected: screen.order[next] ?? null, at: next, picked: 0 }, effect: null };
+    const id = screen.order[next];
+    return { ui: id === undefined ? now : selectedAt(now, id, next), effect: null };
   };
   const picked = (step) => ({
     ui: { ...now, picked: Math.max(0, Math.min(buttons.length - 1, now.picked + step)) },
