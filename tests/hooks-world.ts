@@ -57,8 +57,6 @@ class World {
 
   files: string[] = []
   written: Record<string, string> = {}
-  /** The time `fs.list` gives a written file, by path, where a test changes it; else 1. */
-  writtenAt: Record<string, number> = {}
   isMoveFailing = false
 
   sessionFiles: { pid: number; sessionId: string }[] | undefined
@@ -281,7 +279,6 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
   w.surfaces = []
   w.files = []
   w.written = {}
-  w.writtenAt = {}
   w.isMoveFailing = false
   w.sessionFiles = undefined
   w.endedPids = []
@@ -388,7 +385,7 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
           name: path.slice(e.path.length + 1),
           kind: 'file' as const,
           size: 1,
-          mtimeMs: w.writtenAt[path] ?? 1,
+          mtimeMs: 1,
           isLink: false,
         })),
       }

@@ -21,9 +21,6 @@ Part of [the look map](../looks.md#files).
 | `codex/src/tab-ask-tree.tsx` | Codex adapter. An open row's context, option lines and Holds up line as the `.tree` its ◆ starts. |
 | `codex/src/tab-parts.tsx` | Codex adapter. Parts several views draw: marks, group titles, banners, key buttons, the Undo place, inline text, and a row's feedback. |
 | `codex/src/tab-list.tsx` | Codex adapter. A list's rows: the motion state of each, the row line, its open panel, and settled rows with Undo. |
-| `codex/src/tab-others.tsx` | Codex adapter. The Others tab: each other running session under its label and host, then the ended sessions' fold, closed at first, with its hint. |
-| `codex/src/tab-others-steps.ts` | Codex adapter. The motion state of each Others session's title line, row and fold through the row states, the tab's open row, and its keys. |
-| `codex/src/tab-others-rows.tsx` | Codex adapter. An Others row's buttons in its plan's order, with Open session after them on an ended session's row, and its presses, which the server sends to the row's session. Open session copies its command first. |
 | `codex/src/tab-groups.tsx` | Codex adapter. The Asks and Finds tabs: their groups, empty lines and Closed folds. |
 | `codex/src/tab-prs.tsx` | Codex adapter. The PRs tab: PR blocks, their keys, the order lines, and settled PRs. |
 | `codex/src/tab-pr-steps.ts` | Codex adapter. The motion state of each PR block, PR row, PR group, press line and the tab's own buttons on the PRs tab, through the row states. |
@@ -52,7 +49,6 @@ Part of [the look map](../looks.md#files).
 | `codex/src/background.ts` | Codex host. `makeBackground`, which tracks the work the server starts and does not wait for, such as a PR fetch's state update, so `settled` can wait for it. |
 | `codex/src/server-tools.ts` | Codex host. The tools and tab page the server lists, the tool fields of the last list it gave, and the readers of a call's session, turn and arguments. |
 | `codex/src/server-herdr.ts` | Codex host. `followCodexPresses`: in a Herdr app terminal, the MCP server watches the presses folder and applies the presses for the Codex sessions this terminal publishes. `followSharedCodexPresses` does the same in the shared inbox for every chat whose state this plugin's data folder holds. |
-| `codex/src/server-others.ts` | Codex host. `followOthers`: the server follows the shared inbox's sessions for the tab's Others tab, by a watcher on its sessions folder and a 10 second read of the files that changed, keeps the Others presses in memory until `settleOthers` drops them, and sends each with `sendPress` into the owner-only folders. |
 | `codex/src/shared-drain.ts` | Codex host. `drainSharedOnce`: a hook or update applies the shared inbox's presses for its own chat once, and sends the answers whose settle window passed, when no MCP server that served the chat still runs. |
 | `codex/src/server-host.ts` | Codex host. The bindings `hooks/session-host.ts` runs on for presses, opening, sending a press's message and the session's background PR fetch. Also the tab view each answer carries. |
 | `codex/src/app-steer.ts` | Codex host. Puts a press's message into a turn the ChatGPT app runs, through the app's IPC socket. The only code that speaks that socket. |

@@ -24,13 +24,8 @@ const ANIMATION_MS = 200
 const collapsedAfter = (collapsed: string[], p: { id: string; isCollapsed: boolean }) =>
   p.isCollapsed ? [...collapsed.filter(id => id !== p.id), p.id] : collapsed.filter(id => id !== p.id)
 
-/** Where a panel opens, when not on its first tab: as after a failed Open session, on that row. */
-export type PanelStart = Partial<Pick<PanelUi, 'tab' | 'selectedId' | 'isEndedShown'>>
-
 /** What the panel needs from a session, so the live inbox and the demo can both supply it. */
 export type PanelSource = {
-  /** Where the panel opens, else on its first tab. */
-  opensOn?: PanelStart
   screen(holds: Holds): Promise<PanelScreen>
   press(
     p: RowPress | PrPress,
@@ -45,11 +40,6 @@ export type PanelSource = {
   fetchPrsWhenDue(isTabShown: boolean): void
   /** Asks Herdr about the running delegates, when a check is due. */
   checkDelegatesWhenDue(): void
-  /**
-   * Runs Open session on the Others row `id`. True when it switches omp to that session, which it does once the panel
-   * has closed, so the panel closes for it.
-   */
-  openSession?(id: string): boolean
   /**
    * Tells the session which tab the panel shows, for the inbox model's note on what the person sees, and what the
    * panel holds in place, from when it began showing that tab.
@@ -100,7 +90,7 @@ export type Panel = {
  */
 export function createPanel(deps: PanelDeps): Panel {
   const { source, style, timers } = deps
-  let ui: PanelUi = { ...INITIAL_UI, ...source.opensOn, closedSeen: new Map(), shownSince: deps.openedAt }
+  let ui: PanelUi = { ...INITIAL_UI, closedSeen: new Map(), shownSince: deps.openedAt }
   let screen: PanelScreen | null = null
   let animation: unknown = null
   /** Redraws without reading the session again, since a running mark's frame needs only the clock. */
@@ -179,7 +169,6 @@ export function createPanel(deps: PanelDeps): Panel {
     if (p.action === 'resume') return resume()
     if (p.action === 'herdr-ask') return source.answerHerdr?.(p.isYes).then(() => refresh())
     if (p.action === 'all-options') return
-    if (p.action === 'open-session') return source.openSession?.(p.id) ? deps.close() : refresh()
     if (p.action === 'collapse') {
       if (screen) screen = { ...screen, view: { ...screen.view, collapsed: collapsedAfter(screen.view.collapsed, p) } }
       deps.requestRender()

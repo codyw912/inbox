@@ -1,8 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { openCount, otherSessions } from '../hooks/all-sessions-view'
-import { bandCounts } from '../hooks/band'
-import { emptyTab } from '../hooks/empty-tab'
 import { feedbackText } from '../hooks/feedback'
 import { herdrEnvelope } from '../hooks/herdr'
 import type { EnvelopeSource, HerdrEnvelope } from '../hooks/herdr'
@@ -20,7 +18,6 @@ import { othersTab } from '../hooks/others-tab'
 import type { OthersRow, OthersTab } from '../hooks/others-tab'
 import { emptySession } from '../hooks/session-files'
 import { sessionView } from '../hooks/session-view'
-import { isRowTab, isShownTab, shownTabs, tabBadge } from '../hooks/tabs'
 import { SETTLED_MS } from '../hooks/timing'
 import type { Item, LocalResult, Session } from '../types'
 
@@ -83,44 +80,6 @@ const WORLD = [
     reopen: { kind: 'command', argv: ['claude', '--resume', 'abc'] },
   }),
 ]
-
-describe('the Others tab', () => {
-  test('shows after PRs only where the host has the shared inbox on, as a page tab with its own count', () => {
-    expect(shownTabs().map(t => t.id)).toEqual(['overview', 'needsYou', 'findings', 'prs'])
-    expect(
-      shownTabs(true)
-        .map(t => [t.id, t.label, t.hotkey])
-        .at(-1),
-    ).toEqual(['others', 'Others', '5'])
-    expect(isRowTab('others')).toBe(false)
-    expect(tabBadge('others', { needsYou: 1, findings: 0, prs: 0, others: 3 })).toBe('3')
-    expect(tabBadge('others', { needsYou: 1, findings: 0, prs: 0 })).toBeNull()
-    expect(tabBadge('needsYou', { needsYou: 1, findings: 0, prs: 0, others: 3 })).toBe('1')
-  })
-
-  test('reads every tab saved before it, and an Others save only where the shared inbox is on', () => {
-    for (const saved of ['overview', 'needsYou', 'findings', 'prs']) expect(isShownTab(saved)).toBe(true)
-    expect(isShownTab('others')).toBe(false)
-    expect(isShownTab('others', true)).toBe(true)
-    expect(isShownTab('notes', true)).toBe(false)
-  })
-
-  test('adds its count to the band after the row tabs, only when the host passes one', () => {
-    const view = sessionView(session([question('q1', 'Here?')], '/code/this'), NOW, SETTLE)
-    expect(bandCounts(view).map(c => c.id)).toEqual(['needsYou'])
-    expect(bandCounts(view, 0).map(c => c.id)).toEqual(['needsYou'])
-    expect(bandCounts(view, 2).map(c => [c.label, c.count])).toEqual([
-      ['Asks', 1],
-      ['Others', 2],
-    ])
-  })
-
-  test('says nothing waits in other sessions while it draws no group', () => {
-    const view = sessionView(emptySession(), NOW, SETTLE)
-    expect(emptyTab(view, { tab: 'others', drawn: 0 })?.title).toBe('Nothing waits in other sessions')
-    expect(emptyTab(view, { tab: 'others', drawn: 1 })).toBeNull()
-  })
-})
 
 describe('othersTab', () => {
   test('lists running sessions newest wait first, then ended ones in one fold, leaving out this one and empty ones', () => {

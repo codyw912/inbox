@@ -1,5 +1,5 @@
 // The `/inbox full` panel as plain node descriptions, which `host-views.ts` draws in Tern as Tern's own controls: the
-// tab bar, the notices, the Status page, the rows of Asks, Finds, PRs and Others, Help, and the footer's keys. It
+// tab bar, the notices, the Status page, the rows of Asks, Finds and PRs, Help, and the footer's keys. It
 // imports no omp package, so tests assert it as data. A terminal paints `panel.ts:drawPanel`'s lines instead.
 import type { Tab } from '../../types'
 import { DEMO_NOTICE, bannerOf, tabBarBanners } from '../../hooks/banners'
@@ -63,10 +63,10 @@ export function describePanel(
     findings: view.findings.count,
     prs: view.prs.count,
   }
-  const tabs = shownTabs(screen.others != null).map(t => ({
+  const tabs = shownTabs().map(t => ({
     id: t.id,
     label: t.label,
-    count: tabBadge(t.id, { ...counts, others: screen.others?.count ?? 0 }),
+    count: tabBadge(t.id, counts),
     countTone: isRowTab(t.id) ? TONE_TOKENS[t.id] : null,
     target: tabTarget(t.hotkey),
   }))

@@ -21,7 +21,6 @@ export type Painted = {
     isTruncated?: boolean
     isAbsolute?: boolean
     isClipped?: boolean
-    color?: string
   }
   springs: Set<string>
   transitions: Map<string, number>
@@ -158,7 +157,6 @@ function element(field: StandInField | null = null, flow: Painted['flow'] = 'col
           if (key === 'overflow_hidden') node.style.isClipped = true
           if (key === 'line_height') node.style.line = parseFloat(String(first))
           if (key === 'truncate') node.style.isTruncated = true
-          if (key === 'text_color') node.style.color = String(first)
           if (key === 'absolute') node.style.isAbsolute = true
           if (key === 'spring') node.springs.add(String(first))
           if (key === 'transition') node.transitions.set(String(first), (second as { duration: number }).duration)

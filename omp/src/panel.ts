@@ -9,8 +9,7 @@ import { ago } from '../../hooks/text'
 import { DEMO_NOTICE, bannerOf, stopBanner, tabBarBanners, stopFix, stopText } from '../../hooks/banners'
 import { QUEUED_AFTER_MS, SETTLED_MS, heldReplies, nextFoldAt } from '../../hooks/timing'
 import type { ListInput } from '../../hooks/timing'
-import { shownTabs } from '../../hooks/tabs'
-import type { OthersTab } from '../../hooks/others-tab'
+import { shownTabs, isRowTab } from '../../hooks/tabs'
 import { bandCounts, noCountsText } from '../../hooks/band'
 import { footerError } from '../../hooks/view'
 import { statusSelected } from '../../hooks/status-keys'
@@ -27,7 +26,6 @@ import { drawGoalPart, goalPartId, workRowLines } from './panel-goal'
 import { drawPageRow } from './panel-page'
 import { footer, pageWindow, pageWindowLines, scrolled, tabBar } from './panel-tabs'
 import { collapsedIn, fit, indented, spread } from './panel-text'
-import { isListedTab } from './panel-others'
 
 type ResumePress = { action: 'resume' }
 /** An answer to the question before omp installs the inbox's Herdr mod. */
@@ -38,10 +36,8 @@ type OptionsPress = { action: 'all-options'; id: string }
 type CollapsePress = { action: 'collapse'; id: string; isCollapsed: boolean }
 /** Collapses or expands each of several rows, as one fold-all key does. */
 type CollapseAllPress = { action: 'collapse-all'; changes: { id: string; isCollapsed: boolean }[] }
-/** Open session on an ended session's row in the Others tab, `id` the Others row's. */
-type OpenSessionPress = { action: 'open-session'; id: string }
 export type PanelPress =
-  RowPress | PrPress | ResumePress | OptionsPress | HerdrAskPress | CollapsePress | CollapseAllPress | OpenSessionPress
+  RowPress | PrPress | ResumePress | OptionsPress | HerdrAskPress | CollapsePress | CollapseAllPress
 
 /** What the panel draws: the session's view and the host facts the shared view does not hold. */
 export type PanelScreen = {
@@ -62,10 +58,6 @@ export type PanelScreen = {
   herdrModFailure?: string | null
   /** The question before omp installs the inbox's Herdr mod, while it shows. */
   herdrAsk?: HerdrAsk | null
-  /** The Others tab, where the host has the shared inbox on. Without it, the panel draws no Others tab. */
-  others?: OthersTab | null
-  /** Whether a press or Open session on the Others tab still changes with the clock. */
-  isOthersMoving?: boolean
 }
 
 export type Tone = ToneName | 'key' | 'accent' | 'sep'
@@ -132,8 +124,6 @@ export type PanelUi = {
   newRows: NewRows
   /** When the panel first drew each closed row, which starts its title's tint. */
   closedSeen: ClosedSeen
-  /** Whether the Others tab's ended sessions show. Their fold starts shut. */
-  isEndedShown: boolean
 }
 
 export const INITIAL_UI: PanelUi = {
@@ -158,7 +148,6 @@ export const INITIAL_UI: PanelUi = {
   listInput: null,
   newRows: new Map(),
   closedSeen: new Map(),
-  isEndedShown: false,
 }
 
 export function holdsOf(ui: Pick<PanelUi, 'typing' | 'drafts' | 'discarded' | 'shownSince' | 'listInput'>): Holds {
@@ -187,7 +176,7 @@ export function isAnimating(screen: PanelScreen, ui: PanelUi, now: number): bool
   const placing = { lastTypedMessageAt: null, listInput: ui.listInput, now, settleWindowMs: SETTLED_MS }
   const isFoldComing = nextFoldAt(settled, placing) !== null
 
-  return isFoldComing || isPressMoving || isNoticeShown || screen.isOthersMoving === true
+  return isFoldComing || isPressMoving || isNoticeShown
 }
 
 /** The notice for a press the row cannot show: a failed send, or a press whose row had changed. */
@@ -248,7 +237,7 @@ export function drawPanel(
   const body: string[] = []
   let selectedAt = [0, 0]
   const pageSelected =
-    isListedTab(ui.tab) || ui.typing !== null
+    isRowTab(ui.tab) || ui.typing !== null
       ? null
       : statusSelected(
           screen.view.statusPage,
@@ -314,7 +303,7 @@ export function drawPanel(
   }
   const roomBeside = (foot: string[]) =>
     height === undefined ? Infinity : Math.max(6, height - head.length - foot.length)
-  const isPage = ui.isHelpShown || !isListedTab(ui.tab)
+  const isPage = ui.isHelpShown || !isRowTab(ui.tab)
   const isPageTaller = isPage && body.length > roomBeside(footer(d, false))
   const foot = footer(d, isPageTaller)
   const room = roomBeside(foot)
@@ -359,7 +348,7 @@ export function tallestTabHeight(
   style: Style,
   height?: number,
 ): number {
-  const heights = shownTabs(screen.others != null).map(
+  const heights = shownTabs().map(
     t => drawPanel(screen, t.id === ui.tab ? ui : withTab(ui, t.id, now), width, now, style, height).lines.length,
   )
 

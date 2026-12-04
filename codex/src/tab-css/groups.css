@@ -65,7 +65,3 @@ section + section::before {
   color: var(--muted);
   white-space: pre;
 }
-/* The ended sessions' fold in the Others tab: its hint, then each ended session's title and rows. */
-.others-ended {
-  overflow: clip;
-}

@@ -20,7 +20,6 @@ import {
 import { feedbackOf, markedFeedbackText, isFailure, rowFeedbackText } from '../../hooks/feedback'
 import { groupEmptyText } from '../../hooks/banners'
 import { rowKeyPlan } from '../../hooks/action-plan'
-import type { EmptyTab } from '../../hooks/empty-tab'
 import type { BannerView } from '../../hooks/banners'
 import type { ClosedDelivery, RowView, ResultMark } from '../../hooks/rows'
 import type { Feedback } from '../../hooks/feedback'
@@ -106,8 +105,6 @@ export type Line = {
    * or under them when it does not fit. Their keys work from any row of the tab.
    */
   isTabButtons: boolean
-  /** The Others tab's fold of ended sessions. Enter opens or shuts it. */
-  isOthersFold?: boolean
 }
 
 export type Entry =
@@ -203,7 +200,7 @@ export function prButtons(actions: PrAction[]): Button[] {
   }))
 }
 
-export function lineOfRow(row: RowView, isAllShown: boolean): Line {
+function lineOfRow(row: RowView, isAllShown: boolean): Line {
   const feedbackLabel = rowFeedbackText(row, AGENT)
   const f = row.feedback
   const state = row.state
@@ -337,15 +334,5 @@ export const linesOf = (entries: Entry[]): Line[] => entries.flatMap(e => (e.kin
 export const waitsOf = (lines: Line[]) =>
   lines.map(l => ({ id: l.id, isWaiting: isSelectable(l) && l.isWaiting, isCollapsed: l.isCollapsed === true }))
 export const isSelectable = (line: Line) => line.settled === null && !line.isStatic
-
-/** A tab's empty state from `emptyTab`: its title, its hint, and `under`, the drawn parts its `under` names. */
-export function emptyEntries(empty: EmptyTab, under: Entry[] = []): Entry[] {
-  return [
-    { kind: 'note', text: empty.title, isStrong: true },
-    ...(empty.hint ? [{ kind: 'note' as const, text: empty.hint, isWhole: true }] : []),
-    ...under,
-  ]
-}
-
 /** A folded line the person has not opened: it draws one line and takes only Enter. */
 export const isShut = (line: Line, ui: Pick<PanelUi, 'opened'>) => line.isFolded && ui.opened !== line.id

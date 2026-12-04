@@ -1,5 +1,5 @@
 // The rows of a listed tab as plain node descriptions, which `host-views.ts` draws as Tern's own controls: each row a
-// card, its buttons Tern buttons in the shared plan's order, and each Closed or Others fold a collapsible section.
+// card, its buttons Tern buttons in the shared plan's order, and each Closed fold a collapsible section.
 import type { BannerTone } from '../../hooks/tones'
 import { ago } from '../../hooks/text'
 import { closedTitleClock, newRowIn, steppedTitleTint } from '../../hooks/arrivals'
@@ -67,7 +67,7 @@ export type NativeRow = {
   fold: { isOpen: boolean; count: number | null } | null
 }
 
-/** A Closed fold or the Others tab's ended sessions: shut until the person opens it, with the rows it holds. */
+/** A Closed fold: shut until the person opens it, with the rows it holds. */
 export type NativeFold = {
   kind: 'fold'
   id: string
@@ -241,19 +241,19 @@ function foldOf(line: Line, isOpen: boolean, isSelected: boolean): NativeFold {
 
 /**
  * A listed tab's entries as blocks. The Closed lines and the "Show earlier" line under a group's fold go inside it, up
- * to the next heading or top-level row, and everything after the Others tab's ended fold goes inside that.
+ * to the next heading or top-level row.
  */
 export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
   const { ui } = d
   const selected = resolveSelected(linesOf(entries), ui.selectedId)
   const out: NativeBlock[] = []
-  let fold: { block: NativeFold; isEnded: boolean } | null = null
+  let fold: NativeFold | null = null
   /** Whether the entries are a PR's thread and check groups, under the PR's own line. */
   let isUnderPr = false
   for (const e of entries) {
     const endsFold = e.kind === 'heading' || (e.kind === 'row' && e.line.depth === 0)
-    if (fold && !fold.isEnded && endsFold) fold = null
-    const into = fold ? fold.block.children : out
+    if (fold && endsFold) fold = null
+    const into = fold ? fold.children : out
     if (e.kind === 'row' && e.line.depth === 0) isUnderPr = e.line.isPrHead === true
     else if (e.kind === 'note') isUnderPr = false
     if (e.kind === 'heading') {
@@ -277,11 +277,9 @@ export function blocksOf(entries: Entry[], d: NativeDraw): NativeBlock[] {
     else if (e.kind === 'row') {
       const { line } = e
       const isSelected = line.id === selected?.id
-      if (line.fold !== null || line.isOthersFold) {
-        const isOpen = line.isOthersFold ? ui.isEndedShown : ui.unfolded.includes(line.fold!)
-        const block = foldOf(line, isOpen, isSelected)
-        out.push(block)
-        fold = { block, isEnded: line.isOthersFold === true }
+      if (line.fold !== null) {
+        fold = foldOf(line, ui.unfolded.includes(line.fold), isSelected)
+        out.push(fold)
       } else into.push(rowOf(line, isSelected, d))
     }
   }

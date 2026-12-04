@@ -59,7 +59,6 @@ const statusFoldsOf = (view: SessionView): Pick<TabFolds, 'statusFolds' | 'paren
 function tabFolds(view: SessionView, tab: ShownTab): TabFolds {
   const none: TabFolds = { closed: [], statusFolds: [], parents: [], rows: [] }
   if (tab === 'overview') return { ...none, ...statusFoldsOf(view) }
-  if (tab === 'others') return none
   if (tab === 'prs') return { ...none, rows: prRowWaits(openPrViews(view.prs.drawn), view.lastActions).map(r => r.id) }
   const live = new Set(
     (tab === 'needsYou' ? [...view.needsYou.questions, ...view.needsYou.tasks] : view.findings.rows)

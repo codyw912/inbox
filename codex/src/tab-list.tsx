@@ -21,8 +21,6 @@ import { foldAllHere } from './tab-fold-all'
 import { act, listsOf, pressTitle } from './tab-rows'
 import { stepPrs } from './tab-pr-steps'
 import type { DrawnPrs } from './tab-pr-steps'
-import { stepOthers } from './tab-others-steps'
-import type { DrawnOthers } from './tab-others-steps'
 import { stepStatus } from './tab-status-steps'
 import { bannerMotion, lineMotion, stepLines } from './tab-line-steps'
 import type { BannerLine, TextLine } from './tab-line-steps'
@@ -52,7 +50,6 @@ export function stepLists(v: View): {
   prs: DrawnPrs | null
   status: DrawnStatus | null
   banners: BannerLine[]
-  others: DrawnOthers | null
   changed: Set<string>
 } {
   const now = Date.now()
@@ -97,7 +94,11 @@ export function stepLists(v: View): {
       drawnRows.set(id, { track, openRow })
       kept.add(id)
       drawn.push(x)
-      if (track.hasPanel && 'row' in x) stepPressLine(x.row, lastPressLines, now, changed, kept)
+      if (track.hasPanel && 'row' in x) {
+        const text = statusUnderOf(x.row)
+        const lines = text ? [{ id: x.row.id, text }] : []
+        pressLines.set(x.row.id, stepLines(lines, lastPressLines.get(x.row.id), pressMotion, now, changed, kept))
+      }
     }
     lists[LIST_OF[group]] = drawn
   }
@@ -105,25 +106,8 @@ export function stepLists(v: View): {
     ...g,
     entries: lists.findings.filter(x => ('row' in x ? x.row.kind : x.settled.finding?.kind) === g.kind),
   }))
-  const others = t === 'others' ? stepOthers(v, changed, kept) : null
-  for (const s of others ? [...others.running, ...(others.ended?.sections ?? [])] : [])
-    for (const r of s.rows)
-      if (drawnRows.get(r.id)?.track.hasPanel) stepPressLine(r, lastPressLines, now, changed, kept)
   for (const id of [...drawnRows.keys()]) if (!kept.has(id)) drawnRows.delete(id)
-  return { lists, prs, status, banners, others, changed }
-}
-
-/** Steps the status line an open row draws under its buttons while its press is out. */
-function stepPressLine(
-  row: Row,
-  last: ReadonlyMap<string, TextLine[]>,
-  now: number,
-  changed: Set<string>,
-  kept: Set<string>,
-) {
-  const text = statusUnderOf(row)
-  const lines = text ? [{ id: row.id, text }] : []
-  pressLines.set(row.id, stepLines(lines, last.get(row.id), pressMotion, now, changed, kept))
+  return { lists, prs, status, banners, changed }
 }
 
 export async function undo(r: RowView) {

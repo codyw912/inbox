@@ -25,7 +25,6 @@ import { entriesOf } from './panel-entries'
 import { drawnKeys, tabTarget, withTab } from './panel-keys'
 import { linesOf, waitsOf } from './panel-lines'
 import { collapsedIn, fit, spread, visibleLength } from './panel-text'
-import { isListedTab } from './panel-others'
 import type { PanelScreen, PanelUi, Style } from './panel'
 
 export type SeenRows = RowRecord<Tab>
@@ -113,10 +112,10 @@ export function tabBar(d: Draw): string {
     findings: screen.view.findings.count,
     prs: screen.view.prs.count,
   }
-  const tabs: TabCell[] = shownTabs(screen.others != null).map(t => ({
+  const tabs: TabCell[] = shownTabs().map(t => ({
     ...t,
     tone: isRowTab(t.id) ? t.id : null,
-    badge: tabBadge(t.id, { ...counts, others: screen.others?.count ?? 0 }),
+    badge: tabBadge(t.id, counts),
     isShown: t.id === ui.tab,
   }))
   const lineOf = (naming: TabNaming, form: TabForm) =>
@@ -139,7 +138,7 @@ export function footerHints(screen: PanelScreen, ui: PanelUi, isPageScrolling: b
         ]
       : ui.isHelpShown
         ? [...(isPageScrolling ? ['↑↓ scroll'] : []), 'esc close help']
-        : isListedTab(ui.tab)
+        : isRowTab(ui.tab)
           ? ['←→ pick', '↵ press', '↑↓ move', 'tab switch', '? help']
           : [
               ...statusHints(

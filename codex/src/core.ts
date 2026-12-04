@@ -11,7 +11,6 @@ import { SETTLE_WINDOW_MS } from './settle'
 import type { Heard, SessionState } from './state'
 import { CODEX } from './texts'
 import type { OpenHerdrAsk } from '../../hooks/herdr-ask'
-import type { OthersTab } from '../../hooks/others-tab'
 
 const TAB_OPEN_MS = 15_000
 
@@ -138,8 +137,6 @@ export type TabView = View & {
   hooksTrust?: HooksTrust
   /** The question before the tab installs the inbox's Herdr mod, while no host has answered it. */
   herdrAsk?: OpenHerdrAsk
-  /** The other sessions' open items, while the server has the shared inbox on. The tab draws Others only with it. */
-  others?: OthersTab
   thread: string
   devPage: string
   serverBuild?: string

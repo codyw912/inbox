@@ -9,7 +9,7 @@ import type { LookUi } from './draw'
  */
 export function foldClickOpens(does: Does, ui: LookUi): boolean | null {
   if (does.is === 'collapse') return !does.isCollapsed
-  if (does.is !== 'view' || ui.tab === 'others') return null
+  if (does.is !== 'view') return null
   if ('closedFold' in does.change) return !ui.unfolded.includes(does.change.closedFold)
   if ('toggleFold' in does.change) return !ui.statusUnfolded.includes(does.change.toggleFold)
 

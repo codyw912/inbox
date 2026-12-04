@@ -81,7 +81,7 @@ const privateFolders = new Set<string>()
  * Makes `folder` in the shared inbox at `home`, and sets it and each folder above it up to `<home>/inbox` so only
  * their owner can open them: other users on the machine must not read the sessions there or write presses for them.
  */
-export async function privateFolder(home: string, folder: string): Promise<void> {
+async function privateFolder(home: string, folder: string): Promise<void> {
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const top = `${home}/inbox`
   for (let f = folder; f === top || f.startsWith(`${top}/`); f = dirname(f)) {
@@ -134,7 +134,7 @@ export type OmpPresses = {
  * Wakes for the changes to `folder`, which `make` makes first, as `folderWakes` says, with Node's watcher and a timer
  * that does not keep omp running. A failure to make or watch it goes to `log`.
  */
-export const watchedFolder = (folder: string, make: () => Promise<unknown>, log: (err: unknown) => void) =>
+const watchedFolder = (folder: string, make: () => Promise<unknown>, log: (err: unknown) => void) =>
   folderWakes(
     make,
     wake => {

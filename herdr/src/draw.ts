@@ -48,8 +48,6 @@ import { prRowWaits } from '../../hooks/pr-rows'
 import { openPrViews } from '../../hooks/pr-views'
 import { statusBlocks } from './draw-status'
 import { GOAL_KEYS_ID, goalSubmitLabel } from '../../hooks/status-keys'
-import { othersBlocks, othersWaits } from './draw-others'
-import type { OthersScreen } from './draw-others'
 
 /** The look's name for its texts, which follow the desktop look's words, not the terminal's. */
 const LOOK = 'herdr'
@@ -93,8 +91,6 @@ export type LookScreen = {
   isGhMissing: boolean
   /** Whether the host has a PR fetch running, from the published file. */
   isFetchingPrs: boolean
-  /** The other sessions' rows the Others tab draws, or null where the shared inbox is off, which hides the tab. */
-  others: OthersScreen | null
 }
 
 const toneOfFeedback = (f: Feedback): Tone =>
@@ -355,15 +351,9 @@ const waitsOf = (groups: Group[], collapsed: string[]): RowWait[] =>
     .flatMap(g => g.rows)
     .map(r => ({ id: r.id, isWaiting: isWaitingRow(r), isCollapsed: collapsed.includes(r.id) }))
 
-/**
- * The rows a tab lists, in order, whether each waits on the person, and whether the person collapsed it. The Others tab
- * lists its ended sessions' rows only while their fold is open.
- */
-export function rowWaits(screen: LookScreen, ui: Pick<LookUi, 'tab' | 'statusUnfolded'>): RowWait[] {
-  const { view, shownSince } = screen
-  const { tab } = ui
+/** The rows a tab lists, in order, whether each waits on the person, and whether the person collapsed it. */
+export function rowWaits({ view, shownSince }: LookScreen, tab: ShownTab): RowWait[] {
   if (tab === 'prs') return prRowWaits(openPrViews(view.prs.drawn), view.lastActions, view.collapsed)
-  if (tab === 'others') return othersWaits(screen.others, ui.statusUnfolded)
 
   return tab === 'overview' ? [] : waitsOf(groupsOf(view, tab, shownSince), view.collapsed)
 }
@@ -401,16 +391,11 @@ function rowTabBlocks(screen: LookScreen, ui: LookUi, tab: 'needsYou' | 'finding
 
 export type TabCell = { id: ShownTab; label: string; badge: string | null; isSelected: boolean }
 
-export function tabCells(screen: Pick<LookScreen, 'view' | 'others'>, tab: ShownTab): TabCell[] {
-  const { view, others } = screen
-  const counts = {
-    needsYou: view.needsYou.count,
-    findings: view.findings.count,
-    prs: view.prs.count,
-    others: others?.tab.count ?? 0,
-  }
+export function tabCells(screen: Pick<LookScreen, 'view'>, tab: ShownTab): TabCell[] {
+  const { view } = screen
+  const counts = { needsYou: view.needsYou.count, findings: view.findings.count, prs: view.prs.count }
 
-  return shownTabs(others !== null).map(t => ({
+  return shownTabs().map(t => ({
     id: t.id,
     label: t.label,
     badge: tabBadge(t.id, counts),
@@ -436,10 +421,6 @@ export function tabBlocks(screen: LookScreen, ui: LookUi): Block[] {
     })
   }
   if (ui.tab === 'prs') return prTabBlocks(screen, ui.selected)
-  if (ui.tab === 'others')
-    return screen.others
-      ? othersBlocks(screen.view, screen.others, ui, (row, selected) => rowBlock(row, ui, selected, screen))
-      : []
 
   return rowTabBlocks(screen, ui, ui.tab)
 }

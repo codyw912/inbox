@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { version } from '../package.json'
 
 import type { AssistantMessage, Context, Model } from '@oh-my-pi/pi-ai'
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
+import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 import { jsx, onCleanup, signal } from '@oh-my-pi/pi-tui'
 
 import { TIMED_OUT_CODE, UNSTARTABLE_CODE } from '../../hooks/gh'
@@ -48,7 +48,6 @@ import { herdrLog, ompPresses, startOmpInHerdrApp } from './host-presses'
 import { ompHerdrAsk } from './host-herdr-ask'
 import { sharedInbox, sweptShared } from './host-shared'
 import type { SharedInbox } from './host-shared'
-import { sharedReview } from './host-others'
 import { bandWidget, panelCalls } from './host-panel'
 import type { Inbox } from './host-panel'
 import { sessionCalls } from './host-sessions'
@@ -308,7 +307,6 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   const turns = turnHandlers(context, sessions)
   const decisions = decisionSessions(ctx => ({
     ...sessions.hostFor(ctx),
-    ...sharedReview(deps),
     rows: s => {
       const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS)
       return [...needsYou.tasks, ...findings.rows].filter(r => r.state.is !== 'settled')
@@ -417,7 +415,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     )
   }
 
-  async function openPanelUi(ctx: ExtensionCommandContext, isDemo: boolean): Promise<void> {
+  async function openPanelUi(ctx: ExtensionContext, isDemo: boolean): Promise<void> {
     const openedAt = deps.now()
     const source = isDemo
       ? demoSource({
@@ -457,9 +455,8 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
       })
     } finally {
       panel?.dispose()
-      const again = !isDemo && inbox.closePanel(ctx)
+      if (!isDemo) inbox.closePanel(ctx)
       showBand(ctx)
-      if (await again) await openPanelUi(ctx, false)
     }
   }
 

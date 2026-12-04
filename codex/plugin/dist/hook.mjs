@@ -42,23 +42,18 @@ var TAB_NAMES = [
   { id: "overview", label: "Status", symbol: "\u{1F9ED}" },
   { id: "needsYou", label: "Asks", symbol: "\u{1F64B}" },
   { id: "findings", label: "Finds", symbol: "\u{1F50D}" },
-  { id: "prs", label: "PRs", symbol: "\u{1F500}" },
-  { id: "others", label: "Others", symbol: "\u{1F465}" }
+  { id: "prs", label: "PRs", symbol: "\u{1F500}" }
 ];
 var numbered = (tabs) => tabs.map((t, n) => ({ ...t, hotkey: String(n + 1) }));
-var SHOWN_TABS = numbered(TAB_NAMES.filter((t) => t.id !== "others"));
-var SHOWN_TABS_WITH_OTHERS = numbered(TAB_NAMES);
-function shownTabs(isOthersShown = false) {
-  return isOthersShown ? SHOWN_TABS_WITH_OTHERS : SHOWN_TABS;
-}
+var SHOWN_TABS = numbered(TAB_NAMES);
 function isListedTab(tab) {
   return tab === "needsYou" || tab === "findings";
 }
 function isRowTab(tab) {
-  return tab === "needsYou" || tab === "findings" || tab === "prs";
+  return tab !== "overview";
 }
-function isShownTab(raw, isOthersShown = false) {
-  return shownTabs(isOthersShown).some((t) => t.id === raw);
+function isShownTab(raw) {
+  return TAB_NAMES.some((t) => t.id === raw);
 }
 function screenTabOf(tab) {
   return { label: TAB_NAMES.find((t) => t.id === tab)?.label ?? tab, isPage: !isRowTab(tab) };
@@ -70,10 +65,8 @@ var LISTED_TABS = TAB_NAMES.filter((t) => isListedTab(t.id));
 function isMaybeStale(view, isReadFailed = false) {
   return isReadFailed || view.status.error !== null || view.status.isRetrying;
 }
-function bandCounts(view, others = 0) {
-  const rows = ROW_TABS.map((t) => ({ id: t.id, label: t.label, count: view[t.id].count }));
-  const fromOthers = { id: "others", label: screenTabOf("others").label, count: others };
-  return [...rows, fromOthers].filter((c) => c.count > 0);
+function bandCounts(view) {
+  return ROW_TABS.map((t) => ({ id: t.id, label: t.label, count: view[t.id].count })).filter((c) => c.count > 0);
 }
 
 // ../hooks/status-limits.ts
@@ -8212,12 +8205,10 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
     const view = viewOf(current, now(), holds);
     const trust = isDemo ? null : hooksTrustNow(current, id);
     const herdrAsk = isDemo ? null : await deps.herdrAsk?.view().catch(() => null);
-    const others = isDemo ? void 0 : await deps.others?.tab(id);
     return {
       ...view,
       ...trust ? { hooksTrust: trust } : {},
       ...herdrAsk ? { herdrAsk } : {},
-      ...others ? { others } : {},
       thread: id,
       isFetchingPrs: !isDemo && prFetches.isFetching(id),
       isGhMissing: !isDemo && isGhMissing,

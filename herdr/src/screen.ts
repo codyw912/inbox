@@ -12,7 +12,6 @@ import type { RowWait } from '../../hooks/action-plan'
 import type { LookUi, TabCell } from './draw'
 import type { ReadSession } from './files'
 import type { Followed } from './follow'
-import type { OthersScreen } from './draw-others'
 import { drawOuts } from './out'
 import type { PressQueue } from './press-queue'
 
@@ -75,14 +74,10 @@ function messageOf(followed: Followed, read: ReadSession | null): Screen | null 
   return null
 }
 
-/**
- * What the look holds besides the session: rows held in place, its presses with the notes and lines they left, and the
- * other sessions' rows for the Others tab, or null where the shared inbox is off.
- */
+/** What the look holds besides the session: rows held in place, and its presses with the notes and lines they left. */
 type LookPresses = {
   holds: Holds
   queue: Pick<PressQueue, 'outs' | 'notes' | 'lines'>
-  others: OthersScreen | null
 }
 
 /** What the look draws now for the terminal it follows, with the session it read for it. */
@@ -103,7 +98,6 @@ export function screenOf(
     shownSince: holds.shownSince ?? o.now,
     isGhMissing: read.session.prViews.isGhMissing === true,
     isFetchingPrs: read.isFetchingPrs,
-    others: o.others,
   }
   const rows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows]
   const settled = rows.flatMap(r => (r.state.is === 'settled' ? [r.state] : []))
@@ -124,7 +118,7 @@ export function screenOf(
       ? helpVersionText(read.envelope.version, read.envelope.isNextBuild === true)
       : null,
     blocks: drawOuts(tabBlocks(screen, ui), o.queue.outs, o.queue.lines, o.now),
-    waits: rowWaits(screen, ui),
+    waits: rowWaits(screen, ui.tab),
     foldAt: nextFoldAt(settled, placing),
     undoPlaceEndsAt: nextUndoPlaceEnd(settled, o.now),
     timedChangeAt: timedChangeAt(view.lastActions, o.now),

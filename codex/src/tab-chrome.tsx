@@ -9,7 +9,7 @@ import type { ShownTab } from '../../hooks/tabs'
 import type { Tab } from '../../types'
 import type { TabView as View } from './core'
 import { tabState, selection, drawnRows } from './tab-state'
-import { switchTab, drawnTab, isOthersShown } from './tab-selection'
+import { switchTab, drawnTab } from './tab-selection'
 import { swapPage } from './tab-swap'
 import { read } from './tab-read'
 import { pulseInStep, MarkGlyph, markClassOf, GroupTitle, Banner } from './tab-parts'
@@ -112,13 +112,13 @@ export function Status() {
 
 export function TabBar({ v }: { v: View }) {
   const counts: Record<Tab, number> = { needsYou: v.needsYou.count, findings: v.findings.count, prs: v.prs.count }
-  const badgeOf = (id: ShownTab) => tabBadge(id, { ...counts, others: v.others?.count ?? 0 })
+  const badgeOf = (id: ShownTab) => tabBadge(id, counts)
   const shown = drawnTab()
 
   return (
     <nav>
-      <div class={isOthersShown() ? 'tabs with-others' : 'tabs'}>
-        {shownTabs(isOthersShown()).map(t => (
+      <div class="tabs">
+        {shownTabs().map(t => (
           <button
             type="button"
             class={`tab ${shown === t.id && !tabState.isHelpShown ? 'shown' : ''}`}

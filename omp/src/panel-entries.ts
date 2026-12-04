@@ -1,5 +1,4 @@
 import { checkActions, prBlockActions, threadActions } from '../../hooks/pr-tab'
-import { OPEN_SESSION } from '../../hooks/others-presses'
 import {
   ghNoticeOf,
   prRefreshFailedText,
@@ -30,10 +29,10 @@ import { capitalized } from '../../hooks/press-labels'
 import { cellWidth, clipLabel } from '../../hooks/text'
 import { settledTone, NEEDS_YOU_GROUPS, settledMark, settledLabel, resumeLabel } from '../../hooks/rows'
 import { bannerOf, isResumable, stopFix, stopText } from '../../hooks/banners'
-import { emptyTab } from '../../hooks/empty-tab'
+import { emptyTab, type EmptyTab } from '../../hooks/empty-tab'
 import { FINDING_GROUPS, HELP_COPY, helpKeys, helpVersionText, MARK_LEGEND } from '../../hooks/help'
 import { isDrawnInPlace, runningMark } from '../../hooks/timing'
-import { othersEntries } from './panel-others'
+import { isRowTab } from '../../hooks/tabs'
 import { GOAL_KEYS_ID } from '../../hooks/status-keys'
 import type { SessionView } from '../../hooks/session-view'
 import { goalSection, setGoal } from './panel-goal'
@@ -46,7 +45,6 @@ import {
   HERDR_ASK_ID,
   STOP_ID,
   blankLine,
-  emptyEntries,
   doneAt,
   groupEntries,
   isGroupEmpty,
@@ -118,6 +116,15 @@ function stopEntries(screen: PanelScreen, ui: PanelUi): Entry[] {
         isDetailShown: true,
       },
     },
+  ]
+}
+
+/** A tab's empty state from `emptyTab`: its title, its hint, and `under`, the drawn parts its `under` names. */
+function emptyEntries(empty: EmptyTab, under: Entry[] = []): Entry[] {
+  return [
+    { kind: 'note', text: empty.title, isStrong: true },
+    ...(empty.hint ? [{ kind: 'note' as const, text: empty.hint, isWhole: true }] : []),
+    ...under,
   ]
 }
 
@@ -361,7 +368,7 @@ function pageEntries(view: SessionView, typing: string | null, isUnfolded: (id: 
 
 /** Help in place of the tab's lines: the keys the panel takes, what each mark means, then each tab's symbol. Which inbox build this is sits at the right end of the Keys title. */
 function helpEntries(screen: PanelScreen): Entry[] {
-  const keys = helpKeys('omp', screen.others ? OPEN_SESSION.hotkey : null)
+  const keys = helpKeys('omp')
   const column = Math.max(...keys.map(k => cellWidth(k.keys))) + 2
   const at = PAGE_TEXT_AT
   const textAt = at + column
@@ -381,15 +388,10 @@ function helpEntries(screen: PanelScreen): Entry[] {
 
 export function entriesOf(screen: PanelScreen, ui: PanelUi, tab: ShownTab, now: number): Entry[] {
   if (ui.isHelpShown && tab === ui.tab) return helpEntries(screen)
-  if (tab === 'overview') return pageEntries(screen.view, ui.typing, id => ui.statusUnfolded.includes(id))
+  if (!isRowTab(tab)) return pageEntries(screen.view, ui.typing, id => ui.statusUnfolded.includes(id))
 
   const collapsed = new Set(screen.view.collapsed)
-  const entries =
-    tab === 'others'
-      ? othersEntries(screen, ui)
-      : tab === 'prs'
-        ? prEntries(screen, ui, now)
-        : rowEntries(screen, ui, tab)
+  const entries = tab === 'prs' ? prEntries(screen, ui, now) : rowEntries(screen, ui, tab)
 
   return entries.map(e =>
     e.kind === 'row' && collapsed.has(e.line.id) ? { ...e, line: { ...e.line, isCollapsed: true } } : e,

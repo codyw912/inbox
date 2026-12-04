@@ -1,7 +1,7 @@
 import { isPrPress } from '../../hooks/pr-press'
 import { CLEAR_FINISHED_ID } from '../../hooks/pr-rows'
 import { keptDiscards, isGuarded } from '../../hooks/timing'
-import { shownTabs } from '../../hooks/tabs'
+import { shownTabs, isRowTab } from '../../hooks/tabs'
 import { firstWaiting, latestUndo, rowAfterClose, steppedIndex } from '../../hooks/action-plan'
 import { foldAllOn } from '../../hooks/fold-all'
 import { COLLAPSE_KEY, FOLD_ALL_KEY, UNDO_KEY } from '../../hooks/help'
@@ -13,7 +13,6 @@ import { isSelectable, isShut, linesOf, waitsOf } from './panel-lines'
 import type { Button, Line } from './panel-lines'
 import { collapsedIn } from './panel-text'
 import type { PanelPress, PanelScreen, PanelUi } from './panel'
-import { isListedTab } from './panel-others'
 
 export function resolveSelected(lines: Line[], selectedId: string | null): Line | null {
   const selectable = lines.filter(isSelectable)
@@ -46,7 +45,7 @@ export const withTab = (ui: PanelUi, tab: ShownTab, now: number): PanelUi => ({
   ...withSelection(ui, null),
   tab,
   pageTop: 0,
-  pageReveal: isListedTab(tab) ? null : true,
+  pageReveal: isRowTab(tab) ? null : true,
   shownSince: tab === ui.tab ? ui.shownSince : now,
   isHelpShown: false,
 })
@@ -85,8 +84,8 @@ function activate(screen: PanelScreen, ui: PanelUi, line: Line, button: Button, 
 
     return { ui: { ...ui, focus: null, resuming: { stopAt: stop.at, is: 'sending' } }, press }
   }
-  const isPanelOnly = press.action === 'herdr-ask' || press.action === 'collapse' || press.action === 'collapse-all'
-  if (isPanelOnly || press.action === 'open-session') return { ui: { ...ui, focus: null }, press }
+  if (press.action === 'herdr-ask' || press.action === 'collapse' || press.action === 'collapse-all')
+    return { ui: { ...ui, focus: null }, press }
   if (!isPrPress(press) && press.action === 'type') {
     const draft = ui.drafts[line.id] ?? { text: '', since: now }
 
@@ -126,11 +125,11 @@ function typingKey(ui: PanelUi, id: string, key: string, now: number, text: stri
 export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: number, text?: string): KeyResult {
   const lines = linesOf(entriesOf(screen, ui, ui.tab, now))
   const selected = resolveSelected(lines, ui.selectedId)
-  const isPage = !isListedTab(ui.tab)
+  const isPage = !isRowTab(ui.tab)
   // The Status lists no lines, and its selection is a Status row's id.
   const base: PanelUi = isPage ? ui : { ...ui, selectedId: selected?.id ?? null }
   if (base.typing !== null) return typingKey(base, base.typing, key, now, text)
-  const shown = shownTabs(screen.others != null)
+  const shown = shownTabs()
   const isTabKey = key === 'tab' || key === 'shift+tab' || shown.some(t => t.hotkey === key)
   if (key === '?' || (base.isHelpShown && key === 'escape'))
     return { ui: { ...base, isHelpShown: key === '?' && !base.isHelpShown, pageTop: 0 } }
@@ -188,7 +187,6 @@ export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: nu
   }
   if (selected?.earlierOf && key === 'enter')
     return { ui: { ...base, closedAll: [...base.closedAll, selected.earlierOf] } }
-  if (selected?.isOthersFold && key === 'enter') return { ui: { ...base, isEndedShown: !base.isEndedShown } }
   if (selected && isShut(selected, base))
     return key === 'enter' ? { ui: { ...base, opened: selected.id } } : { ui: base }
   if (!selected || selected.buttons.length === 0 || isGuarded(base.openedAt, now)) return { ui: base }
@@ -221,14 +219,14 @@ export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, no
   if (kind === 'tab') return handleKey(screen, { ...ui, typing: null, isHelpShown: false }, id, now)
   if (kind === CLOSE_TARGET) return { ui, close: true }
   if (ui.isHelpShown || (kind === 'row' && decodeURIComponent(id) === ui.typing)) return { ui }
-  if (!isListedTab(ui.tab)) return pageClick(screen, ui, kind, decodeURIComponent(id), Number(index), now)
+  if (!isRowTab(ui.tab)) return pageClick(screen, ui, kind, decodeURIComponent(id), Number(index), now)
   const line = linesOf(entriesOf(screen, ui, ui.tab, now)).find(l => l.id === decodeURIComponent(id))
   const undo = kind === 'undo' ? line?.settled?.undo : undefined
   if (line && undo) return { ui: withSelection({ ...ui, typing: null }, line.id), press: undo }
   if (!line || !isSelectable(line)) return { ui }
   const selected = { ...ui, typing: null }
   if (kind === 'row') {
-    if (line.fold !== null || line.earlierOf !== null || line.isOthersFold)
+    if (line.fold !== null || line.earlierOf !== null)
       return handleKey(screen, withSelection(selected, line.id), 'enter', now)
     return ui.selectedId === line.id && isShut(line, ui)
       ? handleKey(screen, selected, 'enter', now)

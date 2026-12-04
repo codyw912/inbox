@@ -71,7 +71,7 @@ export async function privateFolder(home: string, folder: string): Promise<void>
 }
 
 /** As `publishFiles`, for the shared inbox under `home`, which only its owner reads: folders 0700 and files 0600. */
-export const sharedFiles = (home: string): PublishFiles => ({
+const sharedFiles = (home: string): PublishFiles => ({
   ...publishFiles,
   write: async (path, text) => {
     await privateFolder(home, dirname(path))

@@ -37,7 +37,6 @@ import type { SessionState } from './state'
 import { CODEX, inboxToolText } from './texts'
 import type { CodexHerdrAsk } from './server-herdr'
 import type { SteerResult, SteerTarget } from './app-steer'
-import type { CodexOthers } from './server-others'
 
 export type ServerDeps = {
   dir: string
@@ -81,15 +80,7 @@ export type ServerDeps = {
   ownerPid?: number
   /** The question before the tab installs the inbox's Herdr mod. Without it, the tab never asks. */
   herdrAsk?: CodexHerdrAsk
-  /** The other sessions in the shared inbox, which the tab's Others tab lists. Without it, the tab has no Others tab. */
-  others?: CodexOthers
 }
-
-/**
- * A press on a row of the Others tab, which the tab sends in `inbox_press`'s `press`: one of the row's buttons, or with
- * no `press` Open session, whose `copyError` says why the tab could not copy its command, or is null once it did.
- */
-export type OthersTabPress = { action: 'others'; row: string; press?: RowPress; copyError?: string | null }
 
 type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: Record<string, unknown> }
 
@@ -185,7 +176,7 @@ export function makeServer(given: ServerDeps): Server {
           return { ...text('Inbox demo'), structuredContent: await served(demoOf(id), id, true, holds) }
         await wakeAfterSettle(id).catch(() => undefined)
         await catchUpOnOpen(id).catch(() => undefined)
-        const sentTab = shownTabOf(args.tab, deps.others !== undefined)
+        const sentTab = shownTabOf(args.tab)
         const s = await updateState(dir, id, s => {
           const shownTab = sentTab ?? s.shownTab
 
@@ -199,23 +190,7 @@ export function makeServer(given: ServerDeps): Server {
       case 'inbox_tab_page':
         return { ...text('Tab page'), structuredContent: { html: stamped(await currentPage()) } }
       case 'inbox_press': {
-        const asked = args.press as {
-          action?: unknown
-          isYes?: unknown
-          id?: unknown
-          isCollapsed?: unknown
-          row?: unknown
-        }
-        if (asked.action === 'others' && typeof asked.row === 'string' && deps.others && args.demo !== true) {
-          const o = asked as OthersTabPress
-          const error = await deps.others.press(
-            id,
-            o.row,
-            o.press ? { press: o.press } : { openSession: typeof o.copyError === 'string' ? o.copyError : null },
-          )
-          const view = await served(await readState(dir, id), id, false, holdsOf(args))
-          return { ...text(error ?? 'Done'), structuredContent: { view, copy: null, error, note: null } }
-        }
+        const asked = args.press as { action?: unknown; isYes?: unknown; id?: unknown; isCollapsed?: unknown }
         if (asked.action === 'herdr-ask' && deps.herdrAsk) {
           const r = await deps.herdrAsk.answer(asked.isYes === true)
           return { ...text(r.failure ?? 'Done'), structuredContent: r }

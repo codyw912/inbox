@@ -3,7 +3,6 @@ import { summaryLine } from './decision-view'
 import { fit } from './panel-text'
 import { version } from '../package.json'
 
-import { isPrPress } from '../../hooks/pr-press'
 import type { PrPress } from '../../hooks/pr-press'
 import { applyHerdrFile } from '../../hooks/herdr-app'
 import type { HerdrFile } from '../../hooks/herdr-press-file'
@@ -18,7 +17,7 @@ import { NO_HOLDS } from '../../hooks/timing'
 import { RESUME_TEXT } from '../../hooks/banners'
 import type { Holds } from '../../hooks/timing'
 import type { ShownTab } from '../../hooks/tabs'
-import type { PanelSource, PanelStart } from './controller'
+import type { PanelSource } from './controller'
 import { bandLines, type PanelScreen, type Style } from './panel'
 import { readState } from './state'
 import { sessionIdOf } from './host-context'
@@ -26,12 +25,6 @@ import { withCollapse } from '../../hooks/collapse'
 import type { HostContext, OmpContext } from './host-context'
 import type { SessionCalls } from './host-sessions'
 import type { OmpHerdrAsk } from './host-herdr-ask'
-import { othersPanel } from './host-others'
-
-/** A command's context, which the panel opens from: it can switch omp to another session, for Open session. */
-type PanelContext = OmpContext & {
-  switchSession(file: string): Promise<{ cancelled: boolean }>
-}
 
 /** What a panel needs from the host. */
 export type Inbox = {
@@ -43,11 +36,7 @@ export type Inbox = {
   openPanel(ctx: OmpContext, openedAt: number): Promise<void>
   /** Records the tab an open panel shows. A new tab saves `holds`, with the showing the panel started. */
   showTab(ctx: OmpContext, tab: ShownTab, holds: Holds): void
-  /**
-   * Marks the panel closed, then runs the switch Open session asked for. True when the switch failed, so the host
-   * opens the panel again, on the row that now says why.
-   */
-  closePanel(ctx: OmpContext): Promise<boolean>
+  closePanel(ctx: OmpContext): void
   /** Notes that the panel has the Status subject rows `ids` on screen now, for the look under way. */
   showRows(ctx: OmpContext, ids: string[]): void
   fetchPrsWhenDue(ctx: OmpContext, isTabShown: boolean): void
@@ -79,11 +68,6 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
     shownRows.delete(id)
     return rows
   }
-  const others = othersPanel(deps, deps.copy)
-  /** The switch Open session asked for, by session id, which runs once that session's panel has closed. */
-  const switches = new Map<string, () => Promise<boolean>>()
-  /** Where the next panel of each session opens, after its switch failed. */
-  const reopenOn = new Map<string, PanelStart>()
 
   const inbox: Inbox = {
     screen: async (ctx, holds = NO_HOLDS) => {
@@ -127,9 +111,6 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
       openPanels.delete(id)
       const shown = takeShownRows(id)
       deps.background(change(id, s => ({ ...lookEndedOn(s, deps.now(), shown), shownSince: null })))
-      const go = switches.get(id)
-      switches.delete(id)
-      return go ? go() : Promise.resolve(false)
     },
     showRows: (ctx, ids) => {
       const id = sessionIdOf(ctx)
@@ -164,70 +145,22 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
     },
   }
 
-  const liveSource = (ctx: PanelContext): PanelSource => {
-    /** Redraws the open panel. */
-    let changed = () => {}
-    const id = sessionIdOf(ctx)
-    /** Where the panel opens: on the row whose switch failed, else where any panel opens. */
-    const opensOn = reopenOn.get(id)
-    reopenOn.delete(id)
+  const liveSource = (ctx: OmpContext): PanelSource => ({
+    screen: holds => inbox.screen(ctx, holds),
+    press: async (p, holds) => {
+      const outcome = await inbox.press(ctx, p, holds)
 
-    return {
-      screen: async holds => {
-        const screen = await inbox.screen(ctx, holds)
-        const tab = others?.tab(sessionIdOf(ctx))
-
-        return tab ? { ...screen, others: tab.others, isOthersMoving: tab.isMoving } : screen
-      },
-      press: async (p, holds) => {
-        const sent = isPrPress(p) ? null : others?.press(sessionIdOf(ctx), p)
-        if (sent) return { error: await sent, note: null, isUnconfirmed: false }
-        const outcome = await inbox.press(ctx, p, holds)
-
-        return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed }
-      },
-      opensOn,
-      openSession: rowId => {
-        const opening = others?.open(id, rowId, () => changed())
-        if (!opening) return false
-        // A failed switch shows on its row, as any Local press's result does, in the panel opened again on it.
-        const failed = (why: string) => {
-          opening.switched(why)
-          reopenOn.set(id, { tab: 'others', selectedId: rowId, isEndedShown: true })
-          return true
-        }
-        switches.set(id, () =>
-          ctx.switchSession(opening.file).then(
-            r => {
-              if (r.cancelled) return failed('omp cancelled the switch')
-              opening.switched(null)
-              return false
-            },
-            (err: unknown) => failed(err instanceof Error ? err.message : String(err)),
-          ),
-        )
-        return true
-      },
-      resume: async () => inbox.resume(ctx),
-      answerHerdr: herdrAsk.answer,
-      collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
-      fetchPrsWhenDue: isTabShown => inbox.fetchPrsWhenDue(ctx, isTabShown),
-      checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
-      shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
-      showedRows: ids => inbox.showRows(ctx, ids),
-      onChange: listener => {
-        changed = listener
-        const following = new AbortController()
-        others?.follow(listener, following.signal)
-        const stop = inbox.onChange(ctx, listener)
-
-        return () => {
-          following.abort()
-          stop()
-        }
-      },
-    }
-  }
+      return { error: outcome.error, note: outcome.note, isUnconfirmed: outcome.isUnconfirmed }
+    },
+    resume: async () => inbox.resume(ctx),
+    answerHerdr: herdrAsk.answer,
+    collapse: (id, isCollapsed) => inbox.collapse(ctx, id, isCollapsed),
+    fetchPrsWhenDue: isTabShown => inbox.fetchPrsWhenDue(ctx, isTabShown),
+    checkDelegatesWhenDue: () => inbox.checkDelegatesWhenDue(ctx),
+    shown: (tab, holds) => inbox.showTab(ctx, tab, holds),
+    showedRows: ids => inbox.showRows(ctx, ids),
+    onChange: listener => inbox.onChange(ctx, listener),
+  })
 
   return { inbox, liveSource }
 }
@@ -259,16 +192,12 @@ export function bandWidget(
 
   const unsubscribe = review?.subscribe(() => tui.requestRender())
   return {
-    /**
-     * The band's lines. Without `isSummaryDrawn`, the line for what waits is left to the caller. This session's
-     * questions take the place of its count line; what waits only in other sessions goes above it.
-     */
+    /** The band's lines. Without `isSummaryDrawn`, the line for the open questions is left to the caller. */
     render: (width: number, isSummaryDrawn = true) => {
       const band = screen ? bandLines(screen, width, now(), style, '/inbox full to open ') : []
-      if (review?.open) return band.slice(1)
-      if (!review?.isWaiting) return band
-      const rest = review.questions.length > 0 ? band.slice(1) : band
-      return isSummaryDrawn ? [fit(style.tone('accent', summaryLine(review, width)), width), ...rest] : rest
+      if (review?.open || (review?.questions.length && !isSummaryDrawn)) return band.slice(1)
+      if (!review?.questions.length) return band
+      return [fit(style.tone('accent', summaryLine(review, width)), width), ...band.slice(1)]
     },
     dispose() {
       stop()

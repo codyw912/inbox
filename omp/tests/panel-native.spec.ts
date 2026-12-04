@@ -1,7 +1,5 @@
 import { expect, test } from 'bun:test'
 
-import { CLIENT_NAMES } from '../../hooks/client-names'
-import type { OthersTab } from '../../hooks/others-tab'
 import { INITIAL_UI } from '../src/panel'
 import type { PanelScreen, PanelUi } from '../src/panel'
 import { handleClick, handleKey } from '../src/panel-keys'
@@ -20,51 +18,14 @@ const flat = (blocks: NativeBlock[]): NativeBlock[] =>
 const rowsOf = (blocks: NativeBlock[]) => flat(blocks).filter((b): b is NativeRow => b.kind === 'row')
 const headingsOf = (blocks: NativeBlock[]) => flat(blocks).flatMap(b => (b.kind === 'heading' ? [textOf(b)] : []))
 
-/** The demo with another running session asking the demo's first question, and an ended one asking it too. */
-function withOthers(): PanelScreen {
-  const screen = screenOf()
-  const question = firstQuestion(screen)
-  const group = (sessionId: string, isRunning: boolean) => {
-    const id = `omp:${sessionId}/${question.id}`
-    return {
-      host: 'omp' as const,
-      sessionId,
-      id: `omp:${sessionId}`,
-      label: `inbox · ${sessionId}`,
-      place: `inbox · ${sessionId}`,
-      isRunning,
-      at: NOW,
-      rows: [
-        {
-          host: 'omp' as const,
-          sessionId,
-          id,
-          itemId: question.id,
-          isRunning,
-          row: { ...question, id },
-          openSession: null,
-        },
-      ],
-    }
-  }
-  const others: OthersTab = {
-    running: [group('s1', true)],
-    ended: { title: 'Ended sessions', hint: 'Only Dismiss is sent.', count: 1, groups: [group('s3', false)] },
-    count: 1,
-  }
-
-  return { ...screen, others }
-}
-
 test('the tabs carry their counts and click targets, and Close closes the panel as Esc does', () => {
-  const screen = withOthers()
+  const screen = screenOf()
   const view = describe(screen, INITIAL_UI)
   expect(view.tabs.map(t => [t.label, t.count, t.target])).toEqual([
     ['Status', null, 'tab:1'],
     ['Asks', String(screen.view.needsYou.count), 'tab:2'],
     ['Finds', String(screen.view.findings.count), 'tab:3'],
     ['PRs', String(screen.view.prs.count), 'tab:4'],
-    ['Others', '1', 'tab:5'],
   ])
   expect(view.active).toBe('needsYou')
   expect(view.banners).toEqual([])
@@ -114,19 +75,6 @@ test("Finds draws each finding group under its kind's heading, its rows unled", 
   expect(heading.kind === 'heading' && heading.head[0]?.s).toBeTruthy()
   const finding = screen.view.findings.rows.find(r => r.state.is === 'open')!
   expect(rowsOf(body).find(r => r.id === finding.id)!.head[0]!.t).not.toContain('◆')
-})
-
-test("Others heads each session's rows with its label and host, and folds the ended sessions", () => {
-  const screen = withOthers()
-  const shut = describe(screen, { ...INITIAL_UI, tab: 'others' }).body
-  expect(shut.map(b => b.kind)).toEqual(['heading', 'row', 'fold'])
-  const [heading] = shut
-  expect(heading?.kind === 'heading' && [textOf(heading), heading.aside]).toEqual(['inbox · s1', CLIENT_NAMES.omp])
-  const fold = shut[2] as NativeFold
-  const opened = describe(screen, handleClick(screen, { ...INITIAL_UI, tab: 'others' }, fold.target, NOW).ui).body
-  const open = opened[2] as NativeFold
-  expect(open.isOpen).toBe(true)
-  expect(open.children.map(b => b.kind)).toEqual(['note', 'heading', 'row'])
 })
 
 test('a click on a native button reaches the press its key does', () => {

@@ -107,7 +107,7 @@ test('answers to a question that changed while the card was open are refused, an
   const { host, initial, calls } = await fixture()
   const review = new DecisionSession(host)
   review.saved(initial)
-  const asked = { questions: review.questions, rows: review.rows, others: [] }
+  const asked = { questions: review.questions, rows: review.rows }
   const changed = await host.update(s => ({ ...s, ledger: { ...s.ledger, items: s.ledger.items.slice(1) } }))
   review.saved(changed)
   const answers = asked.questions.map(q => ({ id: `q:${q.id}`, selectedOptions: ['Yes'] }))
@@ -136,7 +136,7 @@ test('a rejected batch says why, and a second answer while one is sending sends 
     },
   })
   review.saved(initial)
-  const asked = { questions: review.questions, rows: review.rows, others: [] }
+  const asked = { questions: review.questions, rows: review.rows }
   const answers = answersOf(
     asked,
     asked.questions.map(q => ({ id: `q:${q.id}`, selectedOptions: ['Yes'] })),

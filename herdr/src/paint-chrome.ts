@@ -5,7 +5,6 @@ import type { BannerView } from '../../hooks/banners'
 import type { BannerTone } from '../../hooks/tones'
 import { HELP_COPY } from '../../hooks/help'
 import { BANNER_PAD_Y_PT } from '../../hooks/layout'
-import { isRowTab } from '../../hooks/tabs'
 import type { Button, Tone } from './blocks'
 import type { TabCell } from './draw'
 import type { Message } from './screen'
@@ -88,7 +87,7 @@ export function tabsEl(tabs: TabCell[], isHelpShown: boolean, p: Paint): Element
               div()
                 .ml(SMALL_GAP)
                 .font_normal()
-                .text_color(colorOf(t, isRowTab(tab.id) ? tab.id : null))
+                .text_color(colorOf(t, tab.id === 'overview' ? null : tab.id))
                 .child(tab.badge ?? ''),
             ),
           )

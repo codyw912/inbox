@@ -13,11 +13,7 @@ const EMPTY_TITLES = {
   findings: 'No findings yet',
   prs: 'No PRs',
   prsFetching: 'Checking for PRs…',
-  others: 'Nothing waits in other sessions',
 } as const
-
-/** The hint under an empty Others tab. */
-const OTHERS_EMPTY_HINT = "Your other sessions' questions, tasks and findings show up here, under each session's name."
 
 export type EmptyText = { title: string; hint: string | null }
 
@@ -56,8 +52,6 @@ type EmptyTabLook =
       isGhMissing: boolean
     }
   | { tab: 'overview'; isGoalFieldOpen: boolean }
-  /** More than 0 while the look draws a session's group, the ended sessions' fold included. */
-  | { tab: 'others'; drawn: number }
 
 /** The empty Status tab's text. Its title is the tab's name. */
 export const EMPTY_STATUS_TEXT: { title: string; hint: string } = {
@@ -75,8 +69,6 @@ export function prsEmptyHint(place: string): string {
  * drawer, in place of the tab's list.
  */
 export function emptyTab(view: SessionView, look: EmptyTabLook): EmptyTab | null {
-  if (look.tab === 'others')
-    return look.drawn > 0 ? null : { title: EMPTY_TITLES.others, hint: OTHERS_EMPTY_HINT, under: null }
   if (look.tab === 'overview') {
     const page = view.statusPage
     if (!page.isEmpty) return null

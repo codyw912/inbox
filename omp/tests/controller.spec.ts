@@ -67,11 +67,9 @@ const live = (timers: { fn: () => void; ms: number; stopped: boolean }[], ms: nu
 test('in Tern, the Status page reports as shown only the subjects in its first screenful, and none while its height is unknown', async () => {
   const shownAt = async (height: number | undefined) => {
     const shown = new Set<string>()
-    const { panel } = open(
-      { opensOn: { tab: 'overview' }, showedRows: ids => ids.forEach(id => shown.add(id)) },
-      height,
-    )
+    const { panel } = open({ showedRows: ids => ids.forEach(id => shown.add(id)) }, height)
     await panel.start()
+    panel.handleInput('1')
     panel.describe(80)
     panel.dispose()
 

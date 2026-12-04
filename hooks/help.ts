@@ -149,18 +149,12 @@ const PR_TAB_HELP_KEYS: HelpKey[] = [
 
 /**
  * The keys a look's Help lists. Help is one page whatever tab it opened over, and switching tabs closes it. Desktop
- * takes no keys, so its Help lists marks only. Each look binds these keys in its own adapter. A look that draws the
- * Others tab passes `openSessionKey`, `hooks/others-presses.ts:OPEN_SESSION`'s hotkey, which adds that tab's key and
- * Open session's. Help cannot import it, since `hooks/others-presses.ts` imports `hooks/timing.ts`, which imports Help.
+ * takes no keys, so its Help lists marks only. Each look binds these keys in its own adapter.
  */
-export function helpKeys(look: Look, openSessionKey: string | null = null): HelpKey[] {
-  const tabKeys = shownTabs(openSessionKey !== null)
+export function helpKeys(look: Look): HelpKey[] {
+  const tabKeys = shownTabs()
     .map(t => t.hotkey)
     .join(' ')
-  const tabOwnKeys = [
-    ...PR_TAB_HELP_KEYS,
-    ...(openSessionKey ? [{ keys: openSessionKey, does: "On Others, open the selected row's ended session" }] : []),
-  ]
   const switchTabs = { keys: tabKeys, does: 'Switch tabs' }
   const undoKey = { keys: UNDO_KEY, does: 'Undo the last close' }
   const collapseKey = { keys: COLLAPSE_KEY, does: 'Collapse or expand the selected row' }
@@ -175,7 +169,7 @@ export function helpKeys(look: Look, openSessionKey: string | null = null): Help
         collapseKey,
         foldAllKey,
         undoKey,
-        ...tabOwnKeys,
+        ...PR_TAB_HELP_KEYS,
         { keys: 'ctrl+x tab', does: 'Move focus to the line above the prompt, then the pane, then the prompt' },
       ]
     case 'codex':
@@ -185,7 +179,7 @@ export function helpKeys(look: Look, openSessionKey: string | null = null): Help
         collapseKey,
         foldAllKey,
         undoKey,
-        ...tabOwnKeys,
+        ...PR_TAB_HELP_KEYS,
         { keys: '?', does: 'Open or close help' },
         { keys: 'esc', does: 'Close help, or leave a reply field' },
       ]
@@ -199,7 +193,7 @@ export function helpKeys(look: Look, openSessionKey: string | null = null): Help
         collapseKey,
         foldAllKey,
         undoKey,
-        ...tabOwnKeys,
+        ...PR_TAB_HELP_KEYS,
         { keys: '?', does: 'Open or close help' },
         { keys: 'esc', does: 'Close help, then the panel' },
       ]
@@ -210,7 +204,7 @@ export function helpKeys(look: Look, openSessionKey: string | null = null): Help
         collapseKey,
         foldAllKey,
         undoKey,
-        ...tabOwnKeys,
+        ...PR_TAB_HELP_KEYS,
         { keys: 'esc', does: "Move focus back to the agent's terminal" },
       ]
   }
