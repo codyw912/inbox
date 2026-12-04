@@ -5,7 +5,7 @@ import { API, isFunction, nameOf, propertyOf, ts } from './ts.mjs'
 
 const OWNER = 'hooks/empty-tab.ts'
 const TITLES_HOME = 'hooks/banners.ts'
-const LOOK_DIRS = ['hooks', 'codex/src', 'omp/src', 'herdr/src']
+const LOOK_DIRS = ['hooks', 'codex/src', 'omp/src', 'herdr/src', 'pane/src']
 /** The empty texts, each with the source files besides the owner that may import it. Tests sit outside these folders. */
 const OWNED_TEXTS = { EMPTY_TITLES: [], EMPTY_STATUS_TEXT: [], prsEmptyHint: [] }
 const SHARED_TEXTS = {

@@ -122,13 +122,18 @@ export function checkImports(root, errors) {
   const herdrFiles = existsSync(join(root, 'herdr'))
     ? [...sourceFiles(root, 'herdr/src'), ...sourceFiles(root, 'herdr/tests')]
     : []
+  const paneFiles = existsSync(join(root, 'pane'))
+    ? [...sourceFiles(root, 'pane/src'), ...sourceFiles(root, 'pane/tests')]
+    : []
   const omp = `${join(realpathSync(root), 'omp')}${sep}`
+  const herdr = `${join(realpathSync(root), 'herdr')}${sep}`
   const files = [
     ...sharedFiles,
     ...sourceFiles(root, 'codex/src'),
     ...sourceFiles(root, 'codex/tests'),
     ...ompFiles,
     ...herdrFiles,
+    ...paneFiles,
   ]
   const api = new API({ cwd: root })
   try {
@@ -149,7 +154,9 @@ export function checkImports(root, errors) {
           ? 'omp'
           : herdrFiles.includes(path)
             ? 'herdr'
-            : 'codex'
+            : paneFiles.includes(path)
+              ? 'pane'
+              : 'codex'
     const queue = files.map(path => ({ path, mode: modeOf(path) }))
     const visited = new Set()
     while (queue.length) {
@@ -199,6 +206,15 @@ export function checkImports(root, errors) {
           if (HERDR_DRAWING_MODULES.includes(from) && !isHerdrPaintFile(relative))
             errors.push(
               `${relative} imports '${from}'. Only herdr/src/main.ts and herdr/src/paint-*.ts draw with the Herdr app's modules.`,
+            )
+        } else if (mode === 'pane') {
+          if (target?.startsWith(hooks) && !sharedTargets.has(target))
+            errors.push(
+              `${relative} imports '${from}', which is not a shared module. The all-sessions pane can only use shared modules.`,
+            )
+          if (target?.startsWith(codex) || target?.startsWith(omp) || target?.startsWith(herdr))
+            errors.push(
+              `${relative} imports '${from}'. The all-sessions pane does not import from codex/, omp/ or herdr/.`,
             )
         } else if (target?.startsWith(hooks) && !sharedTargets.has(target)) {
           errors.push(

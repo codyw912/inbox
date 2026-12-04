@@ -10,8 +10,8 @@
 # scripts/build-types.mjs, that the inbox tools' input types match their
 # schemas, with scripts/build-tool-inputs.mjs, its types with tsc, and its tests with
 # `claude plugin test`. Then the Codex plugin in codex/, the omp extension in
-# omp/ and the Herdr look in herdr/. Exits 1 on any failure, and when a check
-# cannot run.
+# omp/, the Herdr look in herdr/ and the all-sessions pane in pane/. Exits 1 on
+# any failure, and when a check cannot run.
 #
 # Needs npx, bun, the claude CLI and the Herdr app, whose type files the
 # Herdr look's types check against.
@@ -129,6 +129,19 @@ else
     check "herdr mod" npm --prefix "$DIR/herdr" run --silent check
     check "herdr types" npm --prefix "$DIR/herdr" run --silent types
     check "herdr tests" bun test --cwd "$DIR/herdr" tests
+fi
+
+# The all-sessions pane in pane/: its committed bundle matches its sources, its types and its tests.
+if ! command -v bun >/dev/null 2>&1; then
+    echo "  x pane: not checked. Install Bun: https://bun.sh"
+    status=1
+elif [ ! -d "$DIR/pane/node_modules" ]; then
+    echo "  x pane: not checked. Install its tools once: bun install --cwd $DIR/pane --frozen-lockfile --ignore-scripts"
+    status=1
+else
+    check "pane bundle" npm --prefix "$DIR/pane" run --silent check
+    check "pane types" npm --prefix "$DIR/pane" run --silent types
+    check "pane tests" bun test --cwd "$DIR/pane" tests
 fi
 
 exit "$status"

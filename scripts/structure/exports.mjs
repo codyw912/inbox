@@ -6,7 +6,7 @@ import { localTarget } from './imports.mjs'
 import { API, nameOf, ts } from './ts.mjs'
 
 /** Committed build output, and types/parts, which scripts/build-types.mjs joins into types/index.d.ts instead of importing. */
-const SKIPPED_DIRS = ['codex/plugin/dist', 'herdr/mod', 'omp/dist', 'types/parts']
+const SKIPPED_DIRS = ['codex/plugin/dist', 'herdr/mod', 'omp/dist', 'pane/dist', 'types/parts']
 
 /**
  * Exports whose consumer is outside the repo's imports: a host or a tool loads the file, or a script reads it as text.
@@ -25,18 +25,11 @@ const ENTRY_POINTS = {
   'videos/remotion.config.ts': { names: '*', why: 'Remotion loads it by name.' },
   'videos/src/videos.ts': { names: ['TIMELINES'], why: 'videos/record/drive.py imports it from the built bundle.' },
   // Drawn by the all-sessions pane (pane/)
-  'hooks/all-sessions.ts': { names: ['isSharedFile', 'envelopeIn'], why: 'Drawn by the all-sessions pane (pane/).' },
   'hooks/all-sessions-view.ts': {
     names: ['SessionGroup', 'whyNotOpen'],
     why: 'Drawn by the all-sessions pane (pane/).',
   },
-  'hooks/client-names.ts': { names: ['CLIENT_NAMES'], why: 'Drawn by the all-sessions pane (pane/).' },
-  'hooks/others-open.ts': { names: ['openSessionElsewhere'], why: 'Drawn by the all-sessions pane (pane/).' },
-  'hooks/others-presses.ts': {
-    names: ['pressedAction', 'OPEN_SESSION'],
-    why: 'Drawn by the all-sessions pane (pane/).',
-  },
-  'hooks/others-tab.ts': { names: ['OthersGroup'], why: 'Drawn by the all-sessions pane (pane/).' },
+  'hooks/others-presses.ts': { names: ['pressedAction'], why: 'Drawn by the all-sessions pane (pane/).' },
 }
 
 /** The source files Git tracks or would track, so untracked files .gitignore covers, such as recorded takes, are left out. */

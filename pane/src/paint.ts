@@ -1,0 +1,235 @@
+import { foldGlyph } from '../../hooks/fold-chevron'
+import { DARK_TONES, LIGHT_TONES } from '../../hooks/tones'
+import type { Field } from './field'
+import type { PaneButton, PaneLine, PaneScreen, RowType, Tone } from './screen'
+import type { Background } from './theme'
+
+/**
+ * The terminal app's drawing: the plain-data screen as lines of ANSI text for a terminal `columns` wide and `rows`
+ * high. A known background draws in the inbox's own tones from `hooks/tones.ts`, an unknown one in the terminal's own
+ * ANSI colors.
+ */
+
+type Style = Tone | 'bold' | 'key' | 'count' | 'picked' | RowType | 'plain'
+type Palette = Record<Style, string>
+/** A piece of a line in one style. */
+type Seg = [text: string, style: Style]
+type Line = Seg[]
+
+const rgb = (hex: string) => `38;2;${[1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16)).join(';')}`
+
+function paletteOf(bg: Background | null): Palette {
+  const plain = { plain: '', bold: '1', muted: '2', picked: '7' }
+  if (bg === null)
+    return { ...plain, good: '32', bad: '31', key: '36', count: '33', question: '33', task: '35', finding: '34' }
+  const t = bg === 'dark' ? DARK_TONES : LIGHT_TONES
+
+  return {
+    ...plain,
+    good: rgb(t.success),
+    bad: rgb(t.error),
+    key: rgb(t.key),
+    count: rgb(t.needsYou),
+    question: rgb(t.needsYou),
+    task: rgb(t.tasks),
+    finding: rgb(t.findings),
+  }
+}
+
+const WIDE =
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u
+const ZERO_WIDTH = /[\p{M}\u200b-\u200f\ufe0f]/u
+
+/** How many cells a character takes. */
+const cells = (char: string) => (ZERO_WIDTH.test(char) ? 0 : WIDE.test(char) ? 2 : 1)
+const widthOf = (text: string) => [...text].reduce((n, c) => n + cells(c), 0)
+
+/** `line` cut to `width` cells, with an ellipsis where it was cut. */
+function clipped(line: Line, width: number): Line {
+  const total = line.reduce((n, [text]) => n + widthOf(text), 0)
+  if (total <= width) return line
+  const out: Line = []
+  let room = width - 1
+  for (const [text, style] of line) {
+    let kept = ''
+    for (const c of text) {
+      if (cells(c) > room) break
+      kept += c
+      room -= cells(c)
+    }
+    out.push([kept, style])
+    if (kept.length < text.length) break
+  }
+
+  return [...out, ['…', 'muted']]
+}
+
+/** `text` in lines of at most `width` cells, broken at spaces where it can be. */
+function wrapped(text: string, width: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+    const joined = line ? `${line} ${word}` : word
+    if (widthOf(joined) <= width) line = joined
+    else {
+      if (line) lines.push(line)
+      line = word
+      while (widthOf(line) > width) {
+        const cut = [...line].slice(0, width).join('')
+        lines.push(cut)
+        line = line.slice(cut.length)
+      }
+    }
+  }
+
+  return line || lines.length === 0 ? [...lines, line] : lines
+}
+
+const INDENT = '    '
+
+/** A button as `[a] Yes`, the picked one drawn inverted, one whose press is out dimmed. */
+function buttonSegs(b: PaneButton, isPicked: boolean): Line {
+  const style: Style = isPicked ? 'picked' : b.isOut ? 'muted' : b.emphasis === 'primary' ? 'bold' : 'plain'
+  const key: Seg[] = b.hotkey ? [[`[${b.hotkey}] `, isPicked ? 'picked' : 'key']] : []
+
+  return [...key, [b.label, style]]
+}
+
+/** The buttons, filling each line before the next. */
+function buttonLines(buttons: readonly PaneButton[], picked: number, width: number): Line[] {
+  const lines: Line[] = []
+  let line: Line = []
+  let used = 0
+  buttons.forEach((b, n) => {
+    const segs = buttonSegs(b, n === picked)
+    const size = segs.reduce((sum, [text]) => sum + widthOf(text), 0)
+    if (used > 0 && used + 2 + size > width) {
+      lines.push(line)
+      line = []
+      used = 0
+    }
+    line = [...line, ...(used > 0 ? [['  ', 'plain'] as Seg] : []), ...segs]
+    used += (used > 0 ? 2 : 0) + size
+  })
+
+  return line.length > 0 ? [...lines, line] : lines
+}
+
+/** The reply field as `› text`, its caret an inverted cell, its hint after the caret while it is empty. */
+function fieldLine(f: Field, width: number): Line {
+  const text = f.text.replace(/\n/g, ' ')
+  const room = Math.max(1, width - 2)
+  const start = Math.max(0, f.cursor - room + 1)
+  const before = text.slice(start, f.cursor)
+  const caret = text[f.cursor] ?? ' '
+  const after = text.slice(f.cursor + 1)
+  const hint: Seg[] = text === '' ? [[f.hint, 'muted']] : []
+
+  return [['› ', 'key'], [before, 'plain'], [caret, 'picked'], [after, 'plain'], ...hint]
+}
+
+const ROW_MARK: Record<RowType, string> = { question: '?', task: '□', finding: '◆' }
+
+/** The body's lines for one screen line, and whether they are the selection's. */
+function linesOf(l: PaneLine, width: number): { lines: Line[]; isSelected: boolean } {
+  const lead = (isSelected: boolean): Seg => [isSelected ? '▌ ' : '  ', 'key']
+  switch (l.is) {
+    case 'group': {
+      const count: Seg[] = l.count > 0 ? [[`  ${l.count} waiting`, 'count']] : []
+      return {
+        lines: [[], [[l.label, l.isRunning ? 'bold' : 'muted'], [`  ${l.host}`, 'muted'], ...count]],
+        isSelected: false,
+      }
+    }
+    case 'note':
+      return {
+        lines: wrapped(l.text, width - 2).map(t => [
+          ['  ', 'plain'],
+          [t, 'muted'],
+        ]),
+        isSelected: false,
+      }
+    case 'fold':
+      return {
+        lines: [[], [lead(l.isSelected), [`${foldGlyph(l.isOpen)} ${l.text}`, 'bold']]],
+        isSelected: l.isSelected,
+      }
+    case 'row': {
+      const mark: Seg = [`${ROW_MARK[l.type]} `, l.type]
+      const status: Line[] = l.status
+        ? [
+            [
+              [INDENT, 'plain'],
+              [l.status.text, l.status.tone],
+            ],
+          ]
+        : []
+      if (!l.isSelected) return { lines: [[lead(false), mark, [l.title, 'plain']], ...status], isSelected: false }
+      const room = width - INDENT.length
+      const title = wrapped(l.title, room).map((t, n): Line =>
+        n === 0 ? [lead(true), mark, [t, 'bold']] : [lead(true), ['  ', 'plain'], [t, 'bold']],
+      )
+      const notes = l.notes.flatMap(n => wrapped(n, room).map((t): Line => [lead(true), ['  ', 'plain'], [t, 'muted']]))
+      const buttons = buttonLines(l.buttons, l.picked, room).map((b): Line => [lead(true), ['  ', 'plain'], ...b])
+      const field = l.field ? [[lead(true), ['  ', 'plain'], ...fieldLine(l.field, room)] as Line] : []
+      const marked = status.map((s): Line => [lead(true), ['  ', 'plain'], ...s.slice(1)])
+
+      return { lines: [...title, ...notes, ...marked, ...buttons, ...field], isSelected: true }
+    }
+  }
+}
+
+const HELP = 'j k move · ← → pick · Enter or a letter press · t reply · q quit'
+const FIELD_HELP = 'Enter send · Esc cancel · ← → move the caret'
+
+/**
+ * The frame for `screen`: its title and count, the body scrolled from `top` so the selection shows, and the keys at the
+ * bottom. Returns the lines and the body's top line, which the next frame scrolls from.
+ */
+export function paint(
+  screen: PaneScreen,
+  size: { columns: number; rows: number },
+  bg: Background | null,
+  top: number,
+): { lines: string[]; top: number } {
+  const palette = paletteOf(bg)
+  const { columns: width } = size
+  const height = Math.max(1, size.rows - 3)
+  const count: Seg[] = screen.count > 0 ? [[`  ${screen.count} waiting`, 'count']] : []
+  const head: Line[] = [[[screen.title, 'bold'], ...count], [['─'.repeat(width), 'muted']]]
+  const body: Line[] = []
+  let selection: [number, number] | null = null
+  if (screen.empty)
+    body.push(
+      [],
+      [
+        ['  ', 'plain'],
+        [screen.empty.title, 'bold'],
+      ],
+      ...wrapped(screen.empty.hint, width - 2).map((t): Line => [
+        ['  ', 'plain'],
+        [t, 'muted'],
+      ]),
+    )
+  for (const l of screen.lines) {
+    const { lines, isSelected } = linesOf(l, width)
+    const first = body.length === 0 && lines[0]?.length === 0 ? lines.slice(1) : lines
+    if (isSelected) selection = [body.length + (first[0]?.length === 0 ? 1 : 0), body.length + first.length - 1]
+    body.push(...first)
+  }
+  let start = Math.max(0, Math.min(top, body.length - height))
+  if (selection) {
+    const [from, to] = selection
+    if (to >= start + height) start = to - height + 1
+    if (from < start) start = from
+  }
+  const shown = body.slice(start, start + height)
+  const help: Line = [[screen.field ? FIELD_HELP : HELP, 'muted']]
+  const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, (): Line => []), help]
+  const ansi = (line: Line) =>
+    clipped(line, width)
+      .map(([text, style]) => (palette[style] ? `\x1b[${palette[style]}m${text}\x1b[0m` : text))
+      .join('')
+
+  return { lines: frame.map(ansi), top: start }
+}
