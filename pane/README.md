@@ -30,6 +30,21 @@ An item reads "Sending…" as soon as you press, then the session's own result, 
 
 The colors follow your terminal's background: the program asks the terminal for it, and falls back to `COLORFGBG`, then to the terminal's own colors.
 
+## In Tern
+
+The plugin in `pane/tern/` shows the same inbox as a Tern block. Install it once from a checkout:
+
+```sh
+tern plugin install pane/tern
+```
+
+Then run **Inbox: all sessions** from the palette: the block opens in a split on the right. Its buttons press with a click or with the same keys as above. Reply opens a text field under the item: click in it to place the caret, Shift with an arrow selects, and Enter or Send sends.
+
+- The block runs `pane/tern/inbox-pane.js` on Node 22 or later, found on your login shell's PATH. When Node is elsewhere, run **Inbox: set the Node path** and enter where it is. When Node is missing, the block says so.
+- While anything waits on you, the block's tab and Tern's inbox show it as waiting on a question.
+- Open session focuses the session's agent pane when Tern runs one for it: one whose command names the session, else the only agent running in its folder. Otherwise it copies the command that resumes the session.
+- A selection made by dragging the mouse shows, but typing doesn't replace it: Tern reports only where a click puts the caret. Select with Shift and an arrow to replace text.
+
 ## Build and check
 
 ```sh

@@ -6,7 +6,7 @@ import type { RowView } from './rows'
 import { sessionView } from './session-view'
 
 /** Another running session's open items, as the shared inbox shows them. */
-export type SessionGroup = SessionRef & {
+type SessionGroup = SessionRef & {
   /** Where it runs and what it is for, as "inbox · tern-inbox · Inbox plugin". */
   label: string
   /** Where it runs, as "inbox · tern-inbox", which says where an answer went. */
@@ -75,26 +75,6 @@ export function otherSessions(
 
       return [{ host: e.host, sessionId: e.sessionId, label: sessionLabel(e), place: placeLabel(e), questions, rows }]
     })
-}
-
-/**
- * Why an answer to item `itemId` of `session` can no longer be sent, from the shared inbox's sessions as just read:
- * that session ended, or the item is no longer open there, as `otherSessions` shows it. Null while it waits there.
- */
-export function whyNotOpen(
-  envelopes: readonly HerdrEnvelope[],
-  session: SessionRef,
-  itemId: string,
-  isAlive: (pid: number) => boolean,
-  now: number,
-  settleWindowMs: number,
-): string | null {
-  const e = envelopes.find(x => isSameSession(x, session))
-  if (!e || !isRunning(e, isAlive)) return 'that session ended'
-  const [g] = otherSessions([e], null, isAlive, now, settleWindowMs)
-  const isOpen = g !== undefined && (g.questions.some(i => i.id === itemId) || g.rows.some(r => r.id === itemId))
-
-  return isOpen ? null : 'that item is no longer open there'
 }
 
 /** How many open items the groups hold, which the band counts as waiting in other sessions. */

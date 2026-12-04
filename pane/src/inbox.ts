@@ -20,11 +20,20 @@ export type InboxIo = {
   /** The calls `hooks/all-sessions.ts:sendPress` writes a press with. */
   files: Pick<PublishFiles, 'write' | 'move' | 'remove'>
   isAlive: (pid: number) => boolean
-  /** Copies text to the clipboard. Resolves with null once it did, else with why it could not. */
-  copy: (text: string) => Promise<string | null>
+  /**
+   * Opens an ended session elsewhere: copies the command that resumes it, or, where the front end can reach the
+   * session's own pane, focuses that pane instead.
+   */
+  open: (request: OpenRequest) => Promise<Opened>
   now: () => number
   random: () => number
 }
+
+/** Open session's request: the command that resumes the session, and the session, by which a front end finds its pane. */
+export type OpenRequest = { command: string; folder: string | null; sessionId: string; file: string | null }
+
+/** How Open session went: the command copied or the session's pane focused, else why neither. */
+export type Opened = 'copied' | 'focused' | { error: string }
 
 /** A button's press on another session's row, as `pressOthers` takes it. */
 export type RowAction = { press: RowPress; label: string; kind: PressKind }
@@ -125,20 +134,25 @@ export class PaneInbox {
 
   /**
    * Open session on an ended session's row: copies the command that resumes it, as `openSessionElsewhere` gives it,
-   * since this program cannot switch a host to another session. The row reads the copy's result. False for a row with no
-   * Open session.
+   * since this program cannot switch a host to another session, or focuses the session's pane where the front end finds
+   * one. The row reads the result. False for a row with no Open session.
    */
   open(rowId: string): boolean {
     const row = this.rows.get(rowId)
     const e = row?.openSession ? this.envelopeOf(row) : undefined
     const effect = e ? openSessionElsewhere(e) : null
-    if (effect?.is !== 'copy') return false
+    if (!e || effect?.is !== 'copy') return false
     this.opened[rowId] = openSessionResult(effect, this.io.now())
+    const file = e.reopen?.kind === 'omp-session' ? e.reopen.file : null
     this.io
-      .copy(effect.text)
-      .catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
-      .then(error => {
-        this.opened[rowId] = openSessionResult(effect, this.io.now(), error)
+      .open({ command: effect.text, folder: e.projectFolder ?? null, sessionId: e.sessionId, file })
+      .catch((err: unknown): Opened => ({ error: err instanceof Error ? err.message : String(err) }))
+      .then(how => {
+        const now = this.io.now()
+        this.opened[rowId] =
+          how === 'focused'
+            ? openSessionResult({ is: 'switch', file: file ?? '' }, now, null)
+            : openSessionResult(effect, now, how === 'copied' ? null : how.error)
         this.changed()
       })
 

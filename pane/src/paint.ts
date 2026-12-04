@@ -1,5 +1,6 @@
 import { foldGlyph } from '../../hooks/fold-chevron'
 import { DARK_TONES, LIGHT_TONES } from '../../hooks/tones'
+import { selection } from './field'
 import type { Field } from './field'
 import type { PaneButton, PaneLine, PaneScreen, RowType, Tone } from './screen'
 import type { Background } from './theme'
@@ -115,17 +116,23 @@ function buttonLines(buttons: readonly PaneButton[], picked: number, width: numb
   return line.length > 0 ? [...lines, line] : lines
 }
 
-/** The reply field as `› text`, its caret an inverted cell, its hint after the caret while it is empty. */
+/** The reply field as `› text`, its caret or selection inverted, its hint after the caret while it is empty. */
 function fieldLine(f: Field, width: number): Line {
   const text = f.text.replace(/\n/g, ' ')
   const room = Math.max(1, width - 2)
   const start = Math.max(0, f.cursor - room + 1)
-  const before = text.slice(start, f.cursor)
-  const caret = text[f.cursor] ?? ' '
-  const after = text.slice(f.cursor + 1)
+  const [from, to] = selection(f)
+  const lit = from < to ? text.slice(Math.max(from, start), to) : (text[f.cursor] ?? ' ')
+  const end = from < to ? to : f.cursor + 1
   const hint: Seg[] = text === '' ? [[f.hint, 'muted']] : []
 
-  return [['› ', 'key'], [before, 'plain'], [caret, 'picked'], [after, 'plain'], ...hint]
+  return [
+    ['› ', 'key'],
+    [text.slice(start, Math.max(from, start)), 'plain'],
+    [lit, 'picked'],
+    [text.slice(end), 'plain'],
+    ...hint,
+  ]
 }
 
 const ROW_MARK: Record<RowType, string> = { question: '?', task: '□', finding: '◆' }

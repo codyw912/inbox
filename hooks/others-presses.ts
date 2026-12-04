@@ -55,20 +55,6 @@ export type OthersPress = SessionRef & {
 type PressedRow = SessionRef & { id: string; itemId: string; isRunning: boolean; row: RowView }
 
 /**
- * The button of an Others row that `p` presses, as every look sends it: an answer by its option and a step by its
- * number, since each option and step is its own button, and a reply whatever its text.
- */
-export function pressedAction<A extends { press: RowPress }>(actions: readonly A[], p: RowPress): A | undefined {
-  return actions.find(({ press: a }) => {
-    if (a.action !== p.action) return false
-    if (a.action === 'answer' && p.action === 'answer') return a.option === p.option
-    if (a.action === 'step' && p.action === 'step') return a.step === p.step
-
-    return true
-  })
-}
-
-/**
  * The press of `action` on an Others row: the file to send to the row's session, and the presses pending with it. Null
  * while the same button's press is still out there, which the press ignores. `pressId` sorts by `now`, as the Herdr
  * look's press ids do, since a host applies its folder's presses oldest first.

@@ -1,8 +1,9 @@
-// Bundles src/main.ts and the shared modules it imports into dist/inbox-pane.js, the program `node` runs in a terminal.
-// The bundle is committed, since a person runs it from a checkout with no build.
+// Bundles src/main.ts and the shared modules it imports into dist/inbox-pane.js, the program `node` runs in a terminal,
+// and into tern/inbox-pane.js, the copy the Tern plugin runs, since `tern plugin install` copies only tern/. Both are
+// committed, since a person runs them from a checkout with no build.
 //
-//   bun build.ts          writes dist/inbox-pane.js
-//   bun build.ts --check  exits 1 when it does not match the sources
+//   bun build.ts          writes dist/inbox-pane.js and tern/inbox-pane.js
+//   bun build.ts --check  exits 1 when they do not match the sources
 //
 // Bun's bundler writes different output for the same sources in different Bun versions, so the build runs the Bun
 // that package.json pins as a platform package in devDependencies, whichever Bun started it.
@@ -11,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const outputs = [join(here, 'dist', 'inbox-pane.js')]
+const outputs = [join(here, 'dist', 'inbox-pane.js'), join(here, 'tern', 'inbox-pane.js')]
 const isCheck = process.argv[2] === '--check'
 
 const { devDependencies } = (await Bun.file(join(here, 'package.json')).json()) as {

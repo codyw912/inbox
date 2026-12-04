@@ -1,0 +1,12 @@
+schema = 1
+id = "inbox"
+name = "Inbox"
+version = "0.1.0"
+description = "Every agent session's open questions, tasks and findings in one block, answered where you see them."
+host = "host.luau"
+window = "window.luau"
+
+[[blocks]]
+id = "inbox"
+title = "Inbox · all sessions"
+palette = false

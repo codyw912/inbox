@@ -22,7 +22,7 @@ function pressed(ui: PaneUi, rowId: string, b: PaneButton): KeyResult {
     case 'open':
       return { ui, effect: { is: 'open', rowId } }
     case 'reply':
-      return { ui: { ...ui, field: { rowId, text: '', cursor: 0, hint: does.hint } }, effect: null }
+      return { ui: { ...ui, field: { rowId, text: '', cursor: 0, anchor: 0, hint: does.hint } }, effect: null }
     case 'all-options':
       return { ui: { ...ui, optionsShown: [...ui.optionsShown, rowId] }, effect: null }
   }
@@ -88,4 +88,17 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
   }
 
   return { ui: now, effect: null }
+}
+
+/**
+ * Pressing button `index` of row `rowId` by a click, which selects the row and picks the button first, as its letter
+ * would. Nothing changes for a row or button the screen no longer has.
+ */
+export function buttonPress(ui: PaneUi, screen: PaneScreen, rowId: string, index: number): KeyResult {
+  const line = screen.lines.find(l => l.is === 'row' && l.id === rowId)
+  const b = line?.is === 'row' ? line.buttons[index] : undefined
+  if (!b) return { ui, effect: null }
+  const at = screen.order.indexOf(rowId)
+
+  return pressed({ ...ui, selected: rowId, at, picked: index, field: screen.field }, rowId, b)
 }

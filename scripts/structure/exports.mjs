@@ -24,12 +24,6 @@ const ENTRY_POINTS = {
   'types/index.d.ts': { names: '*', why: 'scripts/build-types.mjs builds it from types/parts for the mod.' },
   'videos/remotion.config.ts': { names: '*', why: 'Remotion loads it by name.' },
   'videos/src/videos.ts': { names: ['TIMELINES'], why: 'videos/record/drive.py imports it from the built bundle.' },
-  // Drawn by the all-sessions pane (pane/)
-  'hooks/all-sessions-view.ts': {
-    names: ['SessionGroup', 'whyNotOpen'],
-    why: 'Drawn by the all-sessions pane (pane/).',
-  },
-  'hooks/others-presses.ts': { names: ['pressedAction'], why: 'Drawn by the all-sessions pane (pane/).' },
 }
 
 /** The source files Git tracks or would track, so untracked files .gitignore covers, such as recorded takes, are left out. */

@@ -39,7 +39,7 @@ export async function runTerminal(home: string): Promise<void> {
     {
       files: privateFiles(home),
       isAlive,
-      copy: copyText,
+      open: ({ command }) => copyText(command).then(error => (error === null ? ('copied' as const) : { error })),
       now: Date.now,
       random: Math.random,
       follow: show => followSessions(home, show),

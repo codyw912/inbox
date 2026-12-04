@@ -86,9 +86,9 @@ export function harness(home: string, io: Partial<PaneIo> = {}) {
     {
       files: { write: async () => undefined, move: async () => undefined, remove: async () => undefined },
       isAlive: pid => pid === LIVE_PID,
-      copy: async text => {
-        copied.push(text)
-        return null
+      open: async ({ command }) => {
+        copied.push(command)
+        return 'copied'
       },
       now: () => clock.now,
       random: () => 0.5,

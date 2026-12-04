@@ -10,7 +10,7 @@ The person chose "Across sessions, every host", and is most interested in omp: i
 
 ## Change of direction: a pane of its own
 
-Status: building.
+Status: built. The terminal app and the Tern block run on the same program in `pane/`; the Tern block was checked in headless Tern only.
 
 Answering another session's items from inside an omp session read as odd to the person: "Global inbox needs to be a persistent pane that's sort of outside of the main omp session." They chose a Tern pane plus a terminal app, starting with Tern; other terminals, such as Rex, may come later.
 

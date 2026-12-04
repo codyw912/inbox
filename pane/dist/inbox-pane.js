@@ -2059,6 +2059,93 @@ async function sendPress(files, home, ref, file) {
   }
 }
 
+// src/tern.ts
+import { createInterface } from "node:readline";
+
+// src/field.ts
+var clamp = (n, text) => Math.max(0, Math.min(text.length, n));
+function wordStart(text, at) {
+  let n = at;
+  while (n > 0 && /\s/.test(text[n - 1]))
+    n--;
+  while (n > 0 && !/\s/.test(text[n - 1]))
+    n--;
+  return n;
+}
+function wordEnd(text, at) {
+  let n = at;
+  while (n < text.length && /\s/.test(text[n]))
+    n++;
+  while (n < text.length && !/\s/.test(text[n]))
+    n++;
+  return n;
+}
+var selection = (f) => [Math.min(f.anchor, f.cursor), Math.max(f.anchor, f.cursor)];
+var at = (f, cursor, isSelecting = false) => {
+  const to = clamp(cursor, f.text);
+  return { ...f, cursor: to, anchor: isSelecting ? f.anchor : to };
+};
+var replaced = (f, from, to, text) => {
+  const cursor = from + text.length;
+  return { ...f, text: f.text.slice(0, from) + text + f.text.slice(to), cursor, anchor: cursor };
+};
+function fieldKey(f, key) {
+  const { text, cursor } = f;
+  const isWord = key.alt === true || key.ctrl === true;
+  const isSelecting = key.shift === true;
+  const [from, to] = selection(f);
+  const hasSelection = from < to;
+  switch (key.name) {
+    case "left":
+      if (hasSelection && !isSelecting && !isWord)
+        return at(f, from);
+      return at(f, isWord ? wordStart(text, cursor) : cursor - 1, isSelecting);
+    case "right":
+      if (hasSelection && !isSelecting && !isWord)
+        return at(f, to);
+      return at(f, isWord ? wordEnd(text, cursor) : cursor + 1, isSelecting);
+    case "home":
+      return at(f, 0, isSelecting);
+    case "end":
+      return at(f, text.length, isSelecting);
+    case "backspace":
+      if (hasSelection)
+        return replaced(f, from, to, "");
+      if (key.alt)
+        return replaced(f, wordStart(text, cursor), cursor, "");
+      return cursor > 0 ? replaced(f, cursor - 1, cursor, "") : f;
+    case "delete":
+      if (hasSelection)
+        return replaced(f, from, to, "");
+      return cursor < text.length ? replaced(f, cursor, cursor + 1, "") : f;
+  }
+  if (key.ctrl) {
+    if (key.name === "a")
+      return at(f, 0);
+    if (key.name === "e")
+      return at(f, text.length);
+    if (key.name === "w")
+      return replaced(f, wordStart(text, cursor), cursor, "");
+    if (key.name === "u")
+      return replaced(f, 0, cursor, "");
+    if (key.name === "k")
+      return replaced(f, cursor, text.length, "");
+    return null;
+  }
+  if (key.text !== undefined && key.text !== "" && !key.alt)
+    return replaced(f, from, to, key.text);
+  return null;
+}
+function fieldEdit(f, edit) {
+  if (edit.len !== f.text.length)
+    return f;
+  const from = clamp(edit.from, f.text);
+  const to = Math.max(from, clamp(edit.to, f.text));
+  const text = f.text.slice(0, from) + (edit.text ?? "") + f.text.slice(to);
+  const cursor = clamp(edit.cursor, text);
+  return { ...f, text, cursor, anchor: cursor };
+}
+
 // ../hooks/others-presses.ts
 var OTHERS_PRESS_WAIT_MS = 60000;
 var SENDING_TEXT = "Sending…";
@@ -3046,76 +3133,17 @@ class PaneInbox {
     const row = this.rows.get(rowId);
     const e = row?.openSession ? this.envelopeOf(row) : undefined;
     const effect = e ? openSessionElsewhere(e) : null;
-    if (effect?.is !== "copy")
+    if (!e || effect?.is !== "copy")
       return false;
     this.opened[rowId] = openSessionResult(effect, this.io.now());
-    this.io.copy(effect.text).catch((err) => err instanceof Error ? err.message : String(err)).then((error) => {
-      this.opened[rowId] = openSessionResult(effect, this.io.now(), error);
+    const file = e.reopen?.kind === "omp-session" ? e.reopen.file : null;
+    this.io.open({ command: effect.text, folder: e.projectFolder ?? null, sessionId: e.sessionId, file }).catch((err) => ({ error: err instanceof Error ? err.message : String(err) })).then((how) => {
+      const now = this.io.now();
+      this.opened[rowId] = how === "focused" ? openSessionResult({ is: "switch", file: file ?? "" }, now, null) : openSessionResult(effect, now, how === "copied" ? null : how.error);
       this.changed();
     });
     return true;
   }
-}
-
-// src/field.ts
-var clamp = (n, text) => Math.max(0, Math.min(text.length, n));
-function wordStart(text, at) {
-  let n = at;
-  while (n > 0 && /\s/.test(text[n - 1]))
-    n--;
-  while (n > 0 && !/\s/.test(text[n - 1]))
-    n--;
-  return n;
-}
-function wordEnd(text, at) {
-  let n = at;
-  while (n < text.length && /\s/.test(text[n]))
-    n++;
-  while (n < text.length && !/\s/.test(text[n]))
-    n++;
-  return n;
-}
-var at = (f, cursor) => ({ ...f, cursor: clamp(cursor, f.text) });
-var replaced = (f, from, to, text) => ({
-  ...f,
-  text: f.text.slice(0, from) + text + f.text.slice(to),
-  cursor: from + text.length
-});
-function fieldKey(f, key) {
-  const { text, cursor } = f;
-  const isWord = key.alt === true || key.ctrl === true;
-  switch (key.name) {
-    case "left":
-      return at(f, isWord ? wordStart(text, cursor) : cursor - 1);
-    case "right":
-      return at(f, isWord ? wordEnd(text, cursor) : cursor + 1);
-    case "home":
-      return at(f, 0);
-    case "end":
-      return at(f, text.length);
-    case "backspace":
-      if (key.alt)
-        return replaced(f, wordStart(text, cursor), cursor, "");
-      return cursor > 0 ? replaced(f, cursor - 1, cursor, "") : f;
-    case "delete":
-      return cursor < text.length ? { ...f, text: text.slice(0, cursor) + text.slice(cursor + 1) } : f;
-  }
-  if (key.ctrl) {
-    if (key.name === "a")
-      return at(f, 0);
-    if (key.name === "e")
-      return at(f, text.length);
-    if (key.name === "w")
-      return replaced(f, wordStart(text, cursor), cursor, "");
-    if (key.name === "u")
-      return replaced(f, 0, cursor, "");
-    if (key.name === "k")
-      return { ...f, text: text.slice(0, cursor) };
-    return null;
-  }
-  if (key.text !== undefined && key.text !== "" && !key.alt)
-    return replaced(f, cursor, cursor, key.text);
-  return null;
 }
 
 // ../hooks/client-names.ts
@@ -3201,7 +3229,7 @@ function paneScreen(tab, ui, agentOf) {
     for (const r of g.rows) {
       const isSelected = r.id === selected;
       const isAllShown = ui.optionsShown.includes(r.id);
-      const rowButtons = isSelected ? buttonsOf(r, isAllShown, agentOf(r)) : [];
+      const rowButtons = buttonsOf(r, isAllShown, agentOf(r));
       if (isSelected)
         buttons = rowButtons;
       lines.push({
@@ -3249,7 +3277,7 @@ function pressed2(ui, rowId, b) {
     case "open":
       return { ui, effect: { is: "open", rowId } };
     case "reply":
-      return { ui: { ...ui, field: { rowId, text: "", cursor: 0, hint: does.hint } }, effect: null };
+      return { ui: { ...ui, field: { rowId, text: "", cursor: 0, anchor: 0, hint: does.hint } }, effect: null };
     case "all-options":
       return { ui: { ...ui, optionsShown: [...ui.optionsShown, rowId] }, effect: null };
   }
@@ -3309,6 +3337,14 @@ function paneKey(ui, screen, key) {
   }
   return { ui: now, effect: null };
 }
+function buttonPress(ui, screen, rowId, index) {
+  const line = screen.lines.find((l) => l.is === "row" && l.id === rowId);
+  const b = line?.is === "row" ? line.buttons[index] : undefined;
+  if (!b)
+    return { ui, effect: null };
+  const at = screen.order.indexOf(rowId);
+  return pressed2({ ...ui, selected: rowId, at, picked: index, field: screen.field }, rowId, b);
+}
 
 // src/app.ts
 var TICK_MS = 1000;
@@ -3330,16 +3366,22 @@ function startPane(home, io, front) {
     else
       front.quit();
   };
+  const apply = (result) => {
+    ui = result.ui;
+    if (result.effect)
+      run(result.effect);
+    redraw();
+  };
   redraw();
   const stopFollowing = io.follow((envelopes) => inbox.read(envelopes));
   const tick = setInterval(redraw, TICK_MS);
   return {
-    key(key) {
-      const result = paneKey(ui, screen, key);
-      ui = result.ui;
-      if (result.effect)
-        run(result.effect);
-      redraw();
+    key: (key) => apply(paneKey(ui, screen, key)),
+    press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
+    fold: (isOpen) => apply({ ui: { ...ui, isEndedOpen: isOpen }, effect: null }),
+    edit(edit) {
+      if (screen.field)
+        apply({ ui: { ...ui, field: fieldEdit(screen.field, edit) }, effect: null });
     },
     redraw,
     stop() {
@@ -3444,6 +3486,191 @@ async function copyText(text) {
       return null;
   }
   return `no clipboard tool ran (tried ${tools.map((t) => t[0]).join(", ")})`;
+}
+
+// src/tern-view.ts
+var FIELD_ID = "field";
+var FOLD_ID = "fold";
+var ROW_KIND = { question: "Question", task: "Task", finding: "Finding" };
+var TONE = { muted: "muted", good: "success", bad: "error" };
+var VARIANT = { primary: "primary", normal: "default", quiet: "quiet" };
+var span = (t, s) => s ? { t, s } : { t };
+var text2 = (...spans) => ({ k: "text", p: { spans } });
+var node = (k, p, c) => c ? { k, p, c } : { k, p };
+var pressAct = (index, rowId) => `press:${index}:${rowId}`;
+function button(b, index, rowId, isSelected, isPicked) {
+  return node("button", {
+    key: `b${index}`,
+    text: b.label,
+    size: "sm",
+    variant: VARIANT[b.emphasis],
+    ...isSelected && b.hotkey && { keys: [b.hotkey] },
+    ...isPicked && { on: true },
+    ...b.isOut && { disabled: "Sending…" },
+    actions: { click: pressAct(index, rowId) }
+  });
+}
+function field(f) {
+  const editor = node("editor", {
+    key: FIELD_ID,
+    id: FIELD_ID,
+    text: f.text,
+    cursor: f.cursor,
+    anchor: f.anchor,
+    maxLines: 6,
+    ...f.text === "" && { ghost: f.hint }
+  });
+  const send = node("button", {
+    key: "send",
+    text: "Send",
+    size: "sm",
+    variant: "primary",
+    keys: ["Enter"],
+    actions: { click: "send" }
+  });
+  const cancel = node("button", {
+    key: "cancel",
+    text: "Cancel",
+    size: "sm",
+    variant: "quiet",
+    keys: ["Esc"],
+    actions: { click: "cancel" }
+  });
+  return [editor, node("row", { key: "field-buttons", gap: "sm" }, [send, cancel])];
+}
+function rowCard(l) {
+  const body = [
+    ...l.notes.map((n, i) => node("text", { key: `n${i}`, spans: [span(n, "muted")] })),
+    ...l.status ? [node("text", { key: "status", spans: [span(l.status.text, TONE[l.status.tone])] })] : [],
+    node("row", { key: "buttons", gap: "sm", wrap: true }, l.buttons.map((b, i) => button(b, i, l.id, l.isSelected, l.isSelected && i === l.picked))),
+    ...l.field ? field(l.field) : []
+  ];
+  return node("card", { key: l.id, head: [span(l.title)], meta: ROW_KIND[l.type], ...l.isSelected && { tone: "accent" } }, body);
+}
+function groupHead(l) {
+  const count = l.count > 0 ? [span(`  ${l.count} waiting`, "muted")] : [];
+  return node("text", { key: `head:${l.id}`, spans: [span(l.label, "strong"), span(`  ${l.host}`, "muted"), ...count] });
+}
+function linesOf(lines) {
+  const out = [];
+  let group = null;
+  for (const l of lines) {
+    if (l.is === "group") {
+      group = [groupHead(l)];
+      out.push(node("col", { key: l.id, gap: "sm" }, group));
+    } else if (l.is === "row")
+      (group ?? out).push(rowCard(l));
+    else if (l.is === "note")
+      out.push(node("text", { key: "ended-note", spans: [span(l.text, "muted")] }));
+  }
+  return out;
+}
+function ternView(screen) {
+  const count = screen.count > 0 ? [node("badge", { key: "count", text: `${screen.count} waiting`, tone: "accent" })] : [];
+  const head = node("row", { key: "title", gap: "md" }, [text2(span(screen.title, "strong")), ...count]);
+  if (screen.empty)
+    return node("col", { gap: "md" }, [
+      head,
+      node("col", { key: "empty", gap: "xs" }, [
+        text2(span(screen.empty.title, "strong")),
+        text2(span(screen.empty.hint, "muted"))
+      ])
+    ]);
+  const at = screen.lines.findIndex((l) => l.is === "fold");
+  const fold = at >= 0 ? screen.lines[at] : undefined;
+  const running = linesOf(at >= 0 ? screen.lines.slice(0, at) : screen.lines);
+  const ended = fold?.is === "fold" ? [
+    node("section", {
+      key: FOLD_ID,
+      id: FOLD_ID,
+      head: [span(fold.text, "strong")],
+      collapsible: true,
+      collapsed: !fold.isOpen,
+      ...fold.isSelected && { tone: "accent" }
+    }, linesOf(screen.lines.slice(at + 1)))
+  ] : [];
+  return node("col", { gap: "md" }, [head, ...running, ...ended]);
+}
+
+// src/tern.ts
+function ternEvent(pane, screen, ev) {
+  switch (ev.ev) {
+    case "key": {
+      const { name, text, ctrl, alt, shift, meta } = ev.key;
+      if (!meta)
+        pane.key({ name, ...text !== undefined && { text }, ctrl, alt, shift });
+      return;
+    }
+    case "action": {
+      const pressed = /^press:(\d+):(.+)$/.exec(ev.act ?? "");
+      if (pressed)
+        pane.press(pressed[2], Number(pressed[1]));
+      else if (ev.act === "send")
+        pane.key({ name: "enter" });
+      else if (ev.act === "cancel")
+        pane.key({ name: "escape" });
+      return;
+    }
+    case "toggle": {
+      if (!ev.id?.endsWith(FOLD_ID))
+        return;
+      const fold = screen.lines.find((l) => l.is === "fold");
+      pane.fold(typeof ev.collapsed === "boolean" ? !ev.collapsed : fold?.is === "fold" && !fold.isOpen);
+      return;
+    }
+    case "edit":
+      pane.edit(ev);
+      return;
+    case "resize":
+      pane.redraw();
+  }
+}
+function runTern(home) {
+  const write = (message) => process.stdout.write(`${JSON.stringify(message)}
+`);
+  const opening = new Map;
+  let opens = 0;
+  let shown = "";
+  let screen = null;
+  const open = (request) => new Promise((resolve) => {
+    const id = String(++opens);
+    opening.set(id, resolve);
+    write({ open: { id, ...request } });
+  });
+  const draw = (s) => {
+    screen = s;
+    const line = JSON.stringify({ view: ternView(s), waiting: s.count });
+    if (line !== shown)
+      process.stdout.write(`${line}
+`);
+    shown = line;
+  };
+  const pane = startPane(home, {
+    files: privateFiles(home),
+    isAlive,
+    open,
+    now: Date.now,
+    random: Math.random,
+    follow: (show) => followSessions(home, show)
+  }, { draw, quit: () => write({ quit: true }) });
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (ev.ev === "opened") {
+      opening.get(ev.id)?.(ev.how === "failed" ? { error: ev.error ?? "it failed" } : ev.how);
+      opening.delete(ev.id);
+    } else if (screen)
+      ternEvent(pane, screen, ev);
+  });
+  lines.on("close", () => {
+    pane.stop();
+    process.exit(0);
+  });
 }
 
 // src/input.ts
@@ -3647,14 +3874,20 @@ function fieldLine(f, width) {
   const text = f.text.replace(/\n/g, " ");
   const room = Math.max(1, width - 2);
   const start = Math.max(0, f.cursor - room + 1);
-  const before = text.slice(start, f.cursor);
-  const caret = text[f.cursor] ?? " ";
-  const after = text.slice(f.cursor + 1);
+  const [from, to] = selection(f);
+  const lit = from < to ? text.slice(Math.max(from, start), to) : text[f.cursor] ?? " ";
+  const end = from < to ? to : f.cursor + 1;
   const hint = text === "" ? [[f.hint, "muted"]] : [];
-  return [["› ", "key"], [before, "plain"], [caret, "picked"], [after, "plain"], ...hint];
+  return [
+    ["› ", "key"],
+    [text.slice(start, Math.max(from, start)), "plain"],
+    [lit, "picked"],
+    [text.slice(end), "plain"],
+    ...hint
+  ];
 }
 var ROW_MARK = { question: "?", task: "□", finding: "◆" };
-function linesOf(l, width) {
+function linesOf2(l, width) {
   const lead = (isSelected) => [isSelected ? "▌ " : "  ", "key"];
   switch (l.is) {
     case "group": {
@@ -3716,7 +3949,7 @@ function paint(screen, size, bg, top) {
       [t, "muted"]
     ]));
   for (const l of screen.lines) {
-    const { lines, isSelected } = linesOf(l, width);
+    const { lines, isSelected } = linesOf2(l, width);
     const first = body.length === 0 && lines[0]?.length === 0 ? lines.slice(1) : lines;
     if (isSelected)
       selection = [body.length + (first[0]?.length === 0 ? 1 : 0), body.length + first.length - 1];
@@ -3805,7 +4038,7 @@ async function runTerminal(home) {
   const pane = startPane(home, {
     files: privateFiles(home),
     isAlive,
-    copy: copyText,
+    open: ({ command }) => copyText(command).then((error) => error === null ? "copied" : { error }),
     now: Date.now,
     random: Math.random,
     follow: (show) => followSessions(home, show)
@@ -3824,19 +4057,23 @@ async function runTerminal(home) {
 }
 
 // src/main.ts
-var USAGE = "Usage: node pane/dist/inbox-pane.js";
+var USAGE = "Usage: node pane/dist/inbox-pane.js [--tern]";
 var home = sharedHome(process.env);
 var args = process.argv.slice(2);
-if (args.length > 0) {
-  console.error(`inbox-pane: unknown argument ${args[0]}. ${USAGE}`);
+var isTern = args[0] === "--tern";
+var unknown = args.find((a) => a !== "--tern") ?? (args.length > 1 ? args[1] : undefined);
+if (unknown !== undefined) {
+  console.error(`inbox-pane: unknown argument ${unknown}. ${USAGE}`);
   process.exit(2);
 }
 if (home === null) {
   console.error("inbox-pane: no state folder. Set HOME, or XDG_STATE_HOME to an absolute path.");
   process.exit(1);
 }
-if (!process.stdin.isTTY || !process.stdout.isTTY) {
-  console.error(`inbox-pane: runs in a terminal. ${USAGE}`);
+if (isTern)
+  runTern(home);
+else if (!process.stdin.isTTY || !process.stdout.isTTY) {
+  console.error(`inbox-pane: runs in a terminal, or behind the Tern plugin with --tern. ${USAGE}`);
   process.exit(1);
-}
-await runTerminal(home);
+} else
+  await runTerminal(home);

@@ -19,6 +19,7 @@ herdr/mod/
 
 # Built by pane/build.ts
 pane/dist/
+pane/tern/inbox-pane.js
 
 # Worktrees Claude Code makes inside the repo, each with its own built files
 .claude/

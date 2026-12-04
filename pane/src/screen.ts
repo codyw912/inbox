@@ -43,7 +43,7 @@ export type PaneLine =
       notes: string[]
       status: { text: string; tone: Tone } | null
       isSelected: boolean
-      /** The selected row's buttons, else none. */
+      /** The row's buttons. The terminal app draws only the selected row's; the Tern block draws every row's. */
       buttons: PaneButton[]
       /** The picked button's index on the selected row. */
       picked: number
@@ -169,7 +169,7 @@ export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef
     for (const r of g.rows) {
       const isSelected = r.id === selected
       const isAllShown = ui.optionsShown.includes(r.id)
-      const rowButtons = isSelected ? buttonsOf(r, isAllShown, agentOf(r)) : []
+      const rowButtons = buttonsOf(r, isAllShown, agentOf(r))
       if (isSelected) buttons = rowButtons
       lines.push({
         is: 'row',

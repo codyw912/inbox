@@ -59,7 +59,7 @@ test('the reply field takes every key, Esc closes it, and q quits only once it i
 })
 
 test('the reply field edits at its caret', () => {
-  let f: Field = { rowId: 'r', text: '', cursor: 0, hint: '' }
+  let f: Field = { rowId: 'r', text: '', cursor: 0, anchor: 0, hint: '' }
   const key = (name: string, more: Partial<Parameters<typeof fieldKey>[1]> = {}) =>
     (f = fieldKey(f, { name, ...more }) ?? f)
   key('paste', { text: 'helo world' })
@@ -77,8 +77,12 @@ test('the reply field edits at its caret', () => {
   key('backspace')
   key('delete')
   expect([f.text, f.cursor]).toEqual(['ello ', 0])
+  key('right', { shift: true })
+  key('right', { shift: true })
+  key('a', { text: 'A' })
+  expect([f.text, f.cursor, f.anchor]).toEqual(['Alo ', 1, 1])
   expect(fieldKey(f, { name: 'enter' })).toBeNull()
-  expect(fieldEdit(f, { from: 0, to: 0, text: 'h', cursor: 1, len: 5 })).toMatchObject({ text: 'hello ', cursor: 1 })
+  expect(fieldEdit(f, { from: 0, to: 0, text: 'h', cursor: 1, len: 4 })).toMatchObject({ text: 'hAlo ', cursor: 1 })
   expect(fieldEdit(f, { from: 0, to: 0, text: 'h', cursor: 1, len: 9 })).toBe(f)
 })
 
