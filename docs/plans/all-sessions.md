@@ -8,7 +8,17 @@ It changes the settled tradeoff "One session at a time" in `docs/principles.md`.
 
 The person chose "Across sessions, every host", and is most interested in omp: it must work in omp in any terminal, and draw natively in Tern, as omp itself does there. So omp is built first, and every other look follows in this same build. None is left for later.
 
-## What the person sees in omp
+## Change of direction: a pane of its own
+
+Status: building.
+
+Answering another session's items from inside an omp session read as odd to the person: "Global inbox needs to be a persistent pane that's sort of outside of the main omp session." They chose a Tern pane plus a terminal app, starting with Tern; other terminals, such as Rex, may come later.
+
+- **Inside a session, its own items only.** Each session's inbox, in every look, goes back to its own items: omp's card and band leave other sessions out, and the Others tab leaves `/inbox full`, the terminal and desktop looks, the Codex tab and the Herdr look. Every host still publishes its sessions to the shared home and applies the presses found there, so nothing about delivery changes.
+- **The all-sessions inbox is a program of its own.** `pane/` holds it. It reads the shared home, draws every running session's open questions, tasks and findings grouped by session, with ended sessions folded, and sends presses as press files, using the shared model in `hooks/others-tab.ts`, `hooks/others-presses.ts` and `hooks/all-sessions.ts`.
+- **Two ways to show it.** In any terminal it runs as a text app in a split of its own (`node pane/dist/inbox-pane.js`). In Tern a plugin in `pane/tern/` adds an Inbox block, opened from the command palette as a split, which runs the same program in a mode that sends Tern node trees and reads Tern's events, so the block draws with Tern's own controls, its sans face and its own text editing. Open session there focuses the session's pane when Tern runs it.
+
+## What the person sees in omp (first version, replaced above)
 
 - **The band counts every session.** The line above the prompt counts what waits here and, after it, what waits in other sessions, as "2 questions · 3 in other sessions". In Tern its Answer button opens the card for both.
 - **One card for everything.** Ctrl+Alt+I, `/inbox` or Answer opens omp's ask card on this session's open questions, tasks and findings, then every other running session's. Each item from another session carries that session in its header, as "inbox · tern-inbox · Inbox plugin", so the person knows whose agent hears the answer. The card folds every item but the open one, so many sessions still scan at a glance.
