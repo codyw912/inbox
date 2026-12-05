@@ -6,7 +6,7 @@ import type { HelpStep } from './help-steps'
 import type { RowPress } from './presses'
 import type { PrPress } from './pr-press'
 import type { DrawnPr } from './pr-views'
-import { FINDING_GROUPS } from './help'
+import { FINDING_GROUPS, SEND_ANSWERS_KEY } from './help'
 import { ROW_COPY, OPTIONS_FOLD_AT, OPTION_LABEL_CHARS, isWaitingRow } from './rows'
 import type { RowState, ActionView, RowView, SettledState } from './rows'
 import { pressOutAction, outAction, isAgain, fixLabel } from './feedback'
@@ -43,6 +43,7 @@ const ACTION_KEYS: Partial<Record<RowPress['action'], string>> = {
   discuss: 'd',
   dismiss: 'x',
   discard: 'x',
+  'send-answers': SEND_ANSWERS_KEY,
 }
 
 export type ShownUndo = { press: RowPress | PrPress; at: number }
@@ -80,6 +81,7 @@ export function actionsOf(
   state: RowState,
   feedback: Feedback | null,
   isUndoOut = false,
+  heldAnswers = 0,
 ): ActionView[] {
   const { id, item, steps } = row
   const pressing = pressOutAction(last, feedback)
@@ -127,6 +129,8 @@ export function actionsOf(
       action({ action: 'type', id, text: '' }, 'Reply', 'handoff'),
       action({ action: 'discard', id }, ROW_COPY.discard, 'view'),
     ]
+  // While answers wait to go together, each open question and task can send them now.
+  const sendAnswers = heldAnswers > 0 ? [action({ action: 'send-answers', id }, ROW_COPY.sendAnswers, 'handoff')] : []
   const stepActions = steps.map((s, n) => action({ action: 'step', id, step: n, label: s.label }, s.label, stepKind(s)))
   if (!item)
     return [
@@ -144,6 +148,7 @@ export function actionsOf(
       action({ action: 'type', id, text: '' }, 'Reply', 'handoff'),
       action({ action: 'explain', id }, 'Explain', 'talk'),
       action({ action: 'dismiss', id }, 'Dismiss', 'mark'),
+      ...sendAnswers,
     ]
   const isFolding = item.options.length > OPTIONS_FOLD_AT
   const options =
@@ -161,6 +166,7 @@ export function actionsOf(
     action({ action: 'explain', id }, 'Explain', 'talk'),
     ...(showsCompare(item) ? [action({ action: 'compare', id }, 'Compare', 'talk')] : []),
     action({ action: 'dismiss', id }, 'Dismiss', 'mark'),
+    ...sendAnswers,
   ]
 }
 

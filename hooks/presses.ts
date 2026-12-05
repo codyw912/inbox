@@ -10,6 +10,8 @@ export type RowPress =
       id: string
     }
   | { action: 'step'; id: string; step: number; label: string }
+  /** Sends the session's held answers now, as one message. `id` is the open row it was pressed on, which it leaves as is. */
+  | { action: 'send-answers'; id: string }
   /** Removes the Status page's goal. `id` is `GOAL_KEYS_ID`. A typed goal is a `type` press on that id. */
   | { action: 'remove-goal'; id: string }
   /** Undo of Remove goal: brings back the goal the person removed. `id` is `GOAL_KEYS_ID`. */

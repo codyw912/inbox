@@ -148,9 +148,11 @@ Questions the agent asked you, and tasks only you can do.
 The agent doesn't have to do anything special to put a question here. After
 each reply, a model reads what the agent wrote and records each question in
 it, with its possible answers. The agent's recommended answer comes first.
-Press an answer and it goes to the agent as your message, a few seconds later,
-so Undo can take back a wrong press. You can also type
-your own reply, or press Explain to have the agent say more before you decide.
+Press an answer and it waits a few seconds for Undo. Answers then go together
+once nothing else waits on you, or now with Send answers (`s`).
+`{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
+You can also type your
+own reply, or press Explain to have the agent say more before you decide.
 
 When a question is a design choice, such as two layouts or two ways to build a
 feature, Compare has the agent try each answer against your code and make a

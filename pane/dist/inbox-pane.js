@@ -1031,6 +1031,7 @@ var MARK_LEGEND = [
     words: "Opportunity: something that could be better"
   }
 ];
+var SEND_ANSWERS_KEY = "s";
 
 // ../hooks/fold-chevron.ts
 var FOLD_CLOSED_CHEVRON = "›";
@@ -1317,6 +1318,12 @@ function isRepeatOf(last, action) {
 function isHeldSend(last) {
   return last?.delivery?.state === "held";
 }
+function isBatchedHeld(last) {
+  return last?.delivery?.state === "held" && last.delivery.isBatched === true;
+}
+function heldAnswerCount(lastActions) {
+  return Object.values(lastActions).filter(isBatchedHeld).length;
+}
 
 // ../hooks/press-reducer.ts
 var STALE_TEXT = "This changed before your press. Nothing was sent.";
@@ -1334,7 +1341,7 @@ function isQueuedAt(last, now) {
 }
 function pendingDeliveryAt(last, now) {
   if (last?.delivery?.state === "held")
-    return "held";
+    return isBatchedHeld(last) && last.delivery.until <= now ? "batched" : "held";
   if (last?.delivery?.state === "unconfirmed")
     return "unconfirmed";
   if (last?.delivery?.state !== "queued")
@@ -1362,7 +1369,7 @@ function earliestOf(times) {
   return known.length > 0 ? Math.min(...known) : null;
 }
 function isSendOnItsWay(delivery) {
-  return delivery === "held" || delivery === "sending" || delivery === "queued";
+  return delivery === "held" || delivery === "batched" || delivery === "sending" || delivery === "queued";
 }
 function isSettledInPlace(state, { shownSince, lastTypedMessageAt, listInput, now, settleWindowMs, undoShown, pressOutSince }, id) {
   const dueAt = foldDueAt(state, lastTypedMessageAt, settleWindowMs);
@@ -1409,7 +1416,8 @@ var ROW_COPY = {
   relevantFile: "Relevant file: ",
   allOptions: (count) => `All ${count} options`,
   undo: "Undo",
-  reopen: "Reopen"
+  reopen: "Reopen",
+  sendAnswers: "Send answers"
 };
 function optionDescriptionsOf(item, actions) {
   const descriptions = item?.optionDescriptions;
@@ -1445,7 +1453,7 @@ function isHandedOffDone(row) {
 var RUNNING_RESULT = { text: RUNNING_MARK, isRunning: true };
 var ASK_MARK = { text: HELD_MARK.mark, isRunning: false, tone: HELD_MARK.tone };
 function isSendMoving(delivery) {
-  return delivery === "sending" || delivery === "queued";
+  return delivery === "sending" || delivery === "queued" || delivery === "batched";
 }
 function replyLine(words) {
   return words.replace(/\s+/g, " ").trim();
@@ -1454,6 +1462,8 @@ function deliveryLabel(step, label, reply) {
   if (reply !== undefined) {
     const words = replyLine(reply);
     switch (step) {
+      case "batched":
+        return `Sends with your other answers: ${words}`;
       case "sending":
         return `Sending reply: ${words}`;
       case "queued":
@@ -1465,6 +1475,8 @@ function deliveryLabel(step, label, reply) {
     }
   }
   switch (step) {
+    case "batched":
+      return `Sends with your other answers: ${label}`;
     case "queued":
       return `Queued: ${label}`;
     case "unconfirmed":
@@ -1509,8 +1521,12 @@ function feedbackOf(id, last, note, turns, now, reportedAt) {
     return null;
   const delivery = last.delivery;
   const pending = pendingDeliveryAt(last, now);
-  if (pending === "queued" || pending === "unconfirmed")
-    return { is: pending, label: deliveryLabel(pending, last.text, last.reply), at: last.at };
+  if (pending === "queued" || pending === "unconfirmed" || pending === "batched")
+    return {
+      is: pending === "batched" ? "queued" : pending,
+      label: deliveryLabel(pending, last.text, last.reply),
+      at: last.at
+    };
   if (delivery?.state === "failed")
     return { is: "notSent", reason: delivery.reason, retry: retryOf(id, last) };
   const isAwaiting = isAwaitingReply(last, turns);
@@ -2385,9 +2401,10 @@ var ACTION_KEYS = {
   compare: "p",
   discuss: "d",
   dismiss: "x",
-  discard: "x"
+  discard: "x",
+  "send-answers": SEND_ANSWERS_KEY
 };
-function actionsOf(row, last, state, feedback, isUndoOut = false) {
+function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0) {
   const { id, item, steps } = row;
   const pressing = pressOutAction(last, feedback);
   const out = outAction(last, feedback);
@@ -2413,6 +2430,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false) {
       action({ action: "type", id, text: "" }, "Reply", "handoff"),
       action({ action: "discard", id }, ROW_COPY.discard, "view")
     ];
+  const sendAnswers = heldAnswers > 0 ? [action({ action: "send-answers", id }, ROW_COPY.sendAnswers, "handoff")] : [];
   const stepActions = steps.map((s, n) => action({ action: "step", id, step: n, label: s.label }, s.label, stepKind(s)));
   if (!item)
     return [
@@ -2429,7 +2447,8 @@ function actionsOf(row, last, state, feedback, isUndoOut = false) {
       action({ action: "done", id }, "Done", "mark"),
       action({ action: "type", id, text: "" }, "Reply", "handoff"),
       action({ action: "explain", id }, "Explain", "talk"),
-      action({ action: "dismiss", id }, "Dismiss", "mark")
+      action({ action: "dismiss", id }, "Dismiss", "mark"),
+      ...sendAnswers
     ];
   const isFolding = item.options.length > OPTIONS_FOLD_AT;
   const options = item.rec && item.options.includes(item.rec) ? [item.rec, ...item.options.filter((o) => o !== item.rec)] : item.options;
@@ -2442,7 +2461,8 @@ function actionsOf(row, last, state, feedback, isUndoOut = false) {
     action({ action: "type", id, text: "" }, "Reply", "mark"),
     action({ action: "explain", id }, "Explain", "talk"),
     ...showsCompare(item) ? [action({ action: "compare", id }, "Compare", "talk")] : [],
-    action({ action: "dismiss", id }, "Dismiss", "mark")
+    action({ action: "dismiss", id }, "Dismiss", "mark"),
+    ...sendAnswers
   ];
 }
 function rowKeyPlan(r, isAllShown) {
@@ -2620,11 +2640,12 @@ function inboxView({
       };
     return isHandedOff(last, turns) ? { is: "handedOff" } : { is: "open" };
   };
+  const heldAnswers = heldAnswerCount(lastActions);
   const rowOf = (row) => {
     const state = stateOf(row.id);
     const last = lastActions[row.id];
     const feedback = feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt);
-    const actions = actionsOf(row, last, state, pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt), undoOut.includes(row.id));
+    const actions = actionsOf(row, last, state, pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt), undoOut.includes(row.id), heldAnswers);
     const held = state.is === "open" ? heldSubjectsOf(ledger.overview, row.id) : [];
     return {
       ...row,
@@ -2695,7 +2716,8 @@ function inboxView({
       questions: questionRows,
       tasks: taskRows,
       closed: { questions: closed.filter((d) => d.kind === "question"), tasks: closed.filter((d) => d.kind === "task") },
-      pressOutSince: placingFor.needsYou.pressOutSince
+      pressOutSince: placingFor.needsYou.pressOutSince,
+      heldAnswers
     },
     findings: {
       count: findingRows.filter(isWaitingRow).length,

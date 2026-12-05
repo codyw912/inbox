@@ -21,8 +21,8 @@ import { finishedResult, withResult, runSends, runLocalEffects } from './press-e
 import { rerunRun } from './host-prs'
 import { refreshProblem } from './pr-refresh'
 import type { EffectHost } from './press-effects'
-import { recordPress, pendingResult, localLast, withLasts, isHeldSend } from './pressed'
-import { releaseHeldSendEarly, releaseHeldSends } from './held-sends'
+import { recordPress, pendingResult, localLast, withLasts, isHeldSend, isBatchedHeld } from './pressed'
+import { nextHeldWakeAt, releaseHeldSendEarly, releaseHeldSends, sendHeldAnswers, withBatch } from './held-sends'
 import type { RowPress } from './presses'
 import { completedAttempt, isRepeatWhileOut, withHolds, pressOn } from './session-presses'
 import type { Pressed, SendOutcome } from './session-presses'
@@ -37,11 +37,13 @@ type WakeHost<S extends Session> = Pick<
 
 /**
  * Runs what waited for the settle window to pass: the answers and Fixes held for Undo, then the Done message.
- * `current` is the session when the host has just read it.
+ * `current` is the session when the host has just read it. Returns when to wake again, as `nextHeldWakeAt` says.
  */
-export async function wakeAfterSettle<S extends Session>(host: WakeHost<S>, current?: S): Promise<void> {
+export async function wakeAfterSettle<S extends Session>(host: WakeHost<S>, current?: S): Promise<number | null> {
   await releaseHeldSends(host, current)
   await wakeForDone(host)
+
+  return nextHeldWakeAt(await host.read(), await host.now())
 }
 
 /**
@@ -147,6 +149,7 @@ export type PressHost<S extends Session> = Pick<
   | 'comparePage'
   | 'compareInBackground'
   | 'settleWindowMs'
+  | 'answers'
 >
 
 /** A read-first press's check of the PR: the row's last press before it, and when its "Refreshing" result began. */
@@ -209,6 +212,55 @@ async function checkPrFirst<S extends Session>(
   return isRead ? check : 'unread'
 }
 
+/** Send answers: the session's held answers go now, as one message, and the row it was pressed on stays as it is. */
+function sentAnswers<S extends Session>(host: PressHost<S>): StartedPress {
+  return {
+    effects: [],
+    finish: async () => {
+      await sendHeldAnswers(host)
+
+      return { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakesAfterSettle: false }
+    },
+  }
+}
+
+/** A Send answers press drawn on a page that changed before it: it sends nothing and says so. */
+function staleSend(): StartedPress {
+  const outcome: PressOutcome = {
+    copy: null,
+    error: null,
+    note: 'stale',
+    isUnconfirmed: false,
+    isRowFailed: false,
+    wakesAfterSettle: false,
+  }
+
+  return { effects: [], finish: async () => outcome }
+}
+
+/**
+ * `s` with row `p`'s answer taken back as Undo takes it, while it waits to go with the session's other answers, so
+ * `p` replaces it in the batch and nothing leaves. A press on a row held alone sends its message first instead.
+ */
+function withBatchedUndone<S extends Session>(
+  s: S,
+  p: RowPress | PrPress,
+  at: number,
+  drawn: { settleWindowMs: number; holds: Holds },
+  texts: PressHost<S>,
+): S {
+  if (isPrPress(p) || p.action === 'undo' || !isBatchedHeld(s.lastActions[p.id])) return s
+  const r = pressOn(s, { action: 'undo', id: p.id }, at, drawn, texts)
+  if ('stale' in r) return s
+
+  return {
+    ...s,
+    ledger: r.ledger,
+    lastActions: withLasts(s.lastActions, r.lasts, r.drop),
+    told: r.reopenedId ? { ...s.told, closed: s.told.closed.filter(id => id !== r.reopenedId) } : s.told,
+  }
+}
+
 /** A press that is saved, with what it still runs. */
 type StartedPress = {
   /** The effects the press runs. Null when it was stale or could not be saved, so it runs nothing. */
@@ -229,9 +281,11 @@ export async function startPress<S extends Session>(
   holds: Holds,
 ): Promise<StartedPress> {
   const rowId = pressRowId(p)
+  if (!isPrPress(p) && p.action === 'send-answers') return isStale ? staleSend() : sentAnswers(host)
   const isSecondPressOnHeld = !isPrPress(p) && p.action !== 'undo' && isHeldSend((await host.read()).lastActions[rowId])
   if (isSecondPressOnHeld && !isStale) await releaseHeldSendEarly(host, rowId)
   const localPressId = host.newId()
+  const answers = (await host.answers?.()) ?? 'together'
   let isUnconfirmed = false
   let isRowFailed = false
   let copy: PressOutcome['copy'] = null
@@ -311,21 +365,30 @@ export async function startPress<S extends Session>(
       // A host may run the change again on a newer session, where the press can be stale.
       note = isStale ? 'stale' : null
       Object.assign(pressed, { r: undefined, at: undefined, deliveryId: undefined })
-      const s = withoutCheck(withHolds(saved, holds), check)
-      if (note) return s
+      const checked = withoutCheck(withHolds(saved, holds), check)
+      if (note) return checked
       // Read under the lock, so the press is timed after every write that landed before it.
       const at = await host.now()
-      const r = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, host, localPressId)
+      const s = withBatchedUndone(checked, p, at, { settleWindowMs: host.settleWindowMs, holds }, host)
+      const texts = {
+        answerMessage: host.answerMessage,
+        comparePage: host.comparePage,
+        compareInBackground: host.compareInBackground,
+        holdsTypedAnswers: answers === 'together',
+      }
+      const r = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, texts, localPressId)
       if ('stale' in r) {
         note = 'stale'
-        return s
+        return checked
       }
       const firstSend = r.effects.find(e => e.kind === 'send')
       const deliveryId = firstSend ? host.newId() : undefined
-      const pressLasts =
+      const pressLasts = withBatch(
         firstSend && deliveryId
           ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId)
-          : r.lasts
+          : r.lasts,
+        answers,
+      )
       const next: S = {
         ...s,
         ledger: r.ledger,
@@ -381,6 +444,8 @@ export async function startPress<S extends Session>(
         isUnconfirmed = true
       }
       await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result)
+      // A press that closed the last question or task left open sends the answers that waited for it.
+      await releaseHeldSends(host)
 
       const isDone = !isPrPress(p) && p.action === 'done'
       const isHeld = Object.values(r.lasts).some(isHeldSend)

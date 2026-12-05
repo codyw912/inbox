@@ -8,6 +8,9 @@ export type EngineCalls = CommandCalls & {
   list: (folder: string) => Promise<{ name: string }[]>
   home: () => Promise<string | null | undefined>
   configDir: () => Promise<string | null | undefined>
+  /** `XDG_CONFIG_HOME`, which places the person's inbox settings file. */
+  configHome: () => Promise<string | null | undefined>
+  read: (path: string) => Promise<string>
 }
 
 /** The engine has no call that removes a file, so removing runs `rm` and `rmdir`. */

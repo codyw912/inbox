@@ -16,6 +16,13 @@ export function bandCounts(view: Pick<SessionView, Tab>): { id: Tab; label: stri
   return ROW_TABS.map(t => ({ id: t.id, label: t.label, count: view[t.id].count })).filter(c => c.count > 0)
 }
 
+/** The band's line for the answers that wait to go together, as "2 answers to send", or null with none. */
+export function heldAnswersText(view: Pick<SessionView, 'needsYou'>): string | null {
+  const n = view.needsYou.heldAnswers
+
+  return n === 0 ? null : `${n} ${n === 1 ? 'answer' : 'answers'} to send`
+}
+
 /** What the band reads when no tab has a count. */
 export function noCountsText(view: Pick<SessionView, 'status'>, isReadFailed = false): string {
   return isMaybeStale(view, isReadFailed) ? MAYBE_STALE_TEXT : NOTHING_NEEDED_TEXT

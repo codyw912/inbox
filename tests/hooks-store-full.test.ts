@@ -5,7 +5,7 @@ import { SESSION_VERSION } from '../hooks/session-version'
 import { SETTLED_MS } from '../hooks/timing'
 import { NOT_SAVED } from '../hooks/tools'
 import type { Session } from '../types'
-import { storedLength, w, world } from './hooks-world'
+import { storedLength, w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { BAND, PANE, replyKey, SAVED_SESSION } from './hooks-helpers'
 
 const FINDING = {
@@ -36,7 +36,8 @@ test('while the store is full, a finding Claude records shows to the person, its
 
 test('while the store is full, a typed reply and an answer button still reach Claude', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'add a greeting cli', wait: false, origin: { kind: 'composer' } })

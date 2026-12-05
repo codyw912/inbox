@@ -101,4 +101,6 @@ export const OMP_SUPPORT: Record<FeatureId, Support> = {
   },
   'suggested-goal': { kind: 'full' },
   'all-sessions': { kind: 'full' },
+  'answers-together': { kind: 'full' },
+  'send-answers': { kind: 'full' },
 }

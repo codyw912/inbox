@@ -139,9 +139,9 @@ test('a settled Fix keeps its delivery unconfirmed after one indistinguishable a
   assert.equal(later.findings.closed.find(f => f.id === 'f2')?.delivery, 'unconfirmed')
 })
 
-test('an answered question keeps unconfirmed delivery in Closed after its settle window', async () => {
+test('with answers sent each alone, an answered question keeps unconfirmed delivery in Closed after its settle window', async () => {
   let at = 100
-  const { dir, call } = await setup(0, () => at)
+  const { dir, call } = await setup(0, () => at, undefined, false, 'each')
   await updateState(dir, 's1', s => ({
     ...s,
     ledger: { ...s.ledger, items: [...s.ledger.items, { ...s.ledger.items[0]!, id: 'i2' }] },

@@ -32,7 +32,8 @@ export const NEEDS_YOU_GROUPS: {
 
 export const CLOSED_SHOWN = 3
 
-export type ClosedDelivery = 'held' | 'sending' | 'queued' | 'unconfirmed' | { error: string; canUndo: boolean } | null
+export type ClosedDelivery =
+  'held' | 'batched' | 'sending' | 'queued' | 'unconfirmed' | { error: string; canUndo: boolean } | null
 
 export type RowState =
   | { is: 'open' }
@@ -96,6 +97,7 @@ export const ROW_COPY = {
   allOptions: (count: number) => `All ${count} options`,
   undo: 'Undo',
   reopen: 'Reopen',
+  sendAnswers: 'Send answers',
 } as const
 
 /** The stop banner's button: Resume, and Resuming… while its message is on its way. */
@@ -290,9 +292,9 @@ export function rowMark(row: Pick<RowView, 'state' | 'feedback' | 'type'>): Resu
   return rowResultMark(row) ?? (row.state.is === 'open' && row.type !== 'finding' ? ASK_MARK : null)
 }
 
-/** Whether what a row sent is still on its way to the agent: `unconfirmed` and a refused send are not. */
+/** Whether what a row sent is still on its way to the agent, or waits to go with its batch: `unconfirmed` and a refused send are not. */
 function isSendMoving(delivery: ClosedDelivery): boolean {
-  return delivery === 'sending' || delivery === 'queued'
+  return delivery === 'sending' || delivery === 'queued' || delivery === 'batched'
 }
 
 export function allRows(v: InboxView): RowView[] {
@@ -333,11 +335,16 @@ export function shortAgo(ms: number): string {
   return age === 'just now' ? 'now' : age.replace(/ ago$/, '')
 }
 
-/** A sent message's step on its way to the agent, as its row reads it. `arrived` covers a message with no delivery record. */
-type SendStep = 'sending' | 'queued' | 'unconfirmed' | 'arrived'
+/**
+ * A sent message's step on its way to the agent, as its row reads it. `batched` waits to go with the session's other
+ * answers once its Undo has ended. `arrived` covers a message with no delivery record.
+ */
+type SendStep = 'batched' | 'sending' | 'queued' | 'unconfirmed' | 'arrived'
 
 function sendStepOf(delivery: ClosedDelivery): SendStep {
-  return delivery === 'queued' || delivery === 'unconfirmed' ? delivery : delivery === 'sending' ? 'sending' : 'arrived'
+  return delivery === 'batched' || delivery === 'queued' || delivery === 'unconfirmed' || delivery === 'sending'
+    ? delivery
+    : 'arrived'
 }
 
 /** A reply's words on one line: its line breaks and runs of spaces become one space. */
@@ -354,6 +361,8 @@ export function deliveryLabel(step: SendStep, label: string, reply?: string): st
   if (reply !== undefined) {
     const words = replyLine(reply)
     switch (step) {
+      case 'batched':
+        return `Sends with your other answers: ${words}`
       case 'sending':
         return `Sending reply: ${words}`
       case 'queued':
@@ -365,6 +374,8 @@ export function deliveryLabel(step: SendStep, label: string, reply?: string): st
     }
   }
   switch (step) {
+    case 'batched':
+      return `Sends with your other answers: ${label}`
     case 'queued':
       return `Queued: ${label}`
     case 'unconfirmed':

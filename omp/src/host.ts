@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { NO_PR_SHARED } from '../../hooks/pr-fetch'
 import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,8 @@ import { TOOL_FIELDS } from '../../hooks/tool-schemas'
 import type { AgentTool, ToolAnswer } from '../../hooks/tools'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
+import { readAnswersSetting } from '../../hooks/answers-setting'
+import type { AnswersSetting } from '../../hooks/answers-setting'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
@@ -70,6 +72,8 @@ export type HostDeps = {
   now: () => number
   newId: () => string
   settleWindowMs: number
+  /** How the person's answers go, from their settings file. A host without one, as in tests, reads together. */
+  answers?: () => Promise<AnswersSetting>
   home: string
   /** Whether the installed extension's folder holds `NEXT_BUILD_MARK`, which adds "next" to the version label and keeps Status call records. */
   isNextBuild: boolean
@@ -115,6 +119,7 @@ const defaultDeps: HostDeps = {
   now: Date.now,
   newId: randomUUID,
   settleWindowMs: SETTLED_MS,
+  answers: () => readAnswersSetting(process.env, path => readFile(path, 'utf8')),
   home: homedir(),
   isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
   comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),

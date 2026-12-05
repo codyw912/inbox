@@ -15,13 +15,14 @@ import { prRefs } from './prs'
 import type { Exchange, Ledger, Press, Session } from '../types'
 import { NO_TURN } from './session-files'
 import { repliedAtTurnEnd } from './last-actions'
+import { isHeldSend } from './pressed'
 
 /**
  * A resumed conversation still holds the guidance from
  * its start, so it gets only where the session stands. Null when that is empty.
  */
 export function startContext(host: Host, s: Session, source: string | undefined): string | null {
-  const carried = carryText(s.ledger, START_TITLE)
+  const carried = carryText(withSentClosed(s.ledger, s), START_TITLE)
   const parts = [source === 'resume' ? null : guidanceText(host), carried].filter((x): x is string => x !== null)
 
   return parts.length > 0 ? parts.join('\n\n') : null
@@ -187,7 +188,7 @@ export function recordPrompt<S extends Session>(
   personSource: 'prompt' | 'command' = 'prompt',
 ): { state: S; notes: string[] } {
   const ledger = { ...s.ledger, turn: s.ledger.turn + 1 }
-  const r = promptNotes(host, ledger, { text, isPress: sentBy !== null, isOpen }, s.told)
+  const r = promptNotes(host, withSentClosed(ledger, s), { text, isPress: sentBy !== null, isOpen }, s.told)
   const promptPerson = s.turn.person === null ? text : `${s.turn.person}\n\n${text}`
   const person = personSource === 'command' ? s.turn.person : promptPerson
 
@@ -200,6 +201,11 @@ export function recordPrompt<S extends Session>(
     },
     notes: r.notes,
   }
+}
+
+/** `ledger` without the closed rows whose answer is still held: it has not reached the agent, so no note names it yet. */
+function withSentClosed(ledger: Ledger, s: Session): Ledger {
+  return { ...ledger, closed: ledger.closed.filter(d => !isHeldSend(s.lastActions[d.id])) }
 }
 
 export function noteActivity<S extends Session>(s: S, line: string | null): S {

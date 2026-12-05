@@ -1,13 +1,14 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { PRESS_GUARD_MS, SETTLED_MS } from '../hooks/timing'
-import { w, world } from './hooks-world'
+import { w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { BAND, PANE } from './hooks-helpers'
 
 test('a reply becomes open items, and "1. yes" carries the question', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const prompts: string[] = []
-  world($, on, prompts)
+  world($, on, prompts, { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
 
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'add a greeting cli', wait: false, origin: { kind: 'composer' } })

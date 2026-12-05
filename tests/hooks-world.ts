@@ -249,6 +249,14 @@ async function holdUntilStored(prompt: { text: string; origin: PromptOrigin }) {
   await new Promise<void>(release => w.held.push({ ...prompt, release }))
 }
 
+/** The settings folder `answersEachAlone` writes to. Pass `{ XDG_CONFIG_HOME: ANSWERS_EACH_HOME }` to `world`. */
+export const ANSWERS_EACH_HOME = '/tmp/inbox-settings'
+
+/** Sets the person's answers to go each alone, as before batches, for a test about one answer's own delivery. */
+export function answersEachAlone() {
+  w.written[`${ANSWERS_EACH_HOME}/inbox/config.json`] = '{"answers":"each"}'
+}
+
 export function world($: Engine, on: On, prompts: string[], vars: Record<string, string> = {}) {
   w.sent = []
   w.submitAnswer = 'enter'

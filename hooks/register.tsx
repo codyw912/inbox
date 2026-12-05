@@ -119,7 +119,7 @@ import { footerError } from './view'
 import { DOT, NEEDS_YOU_GROUPS, settledRowIds, allRows, resumeLabel, type RowView } from './rows'
 import { isResumable, RESUME_TEXT, stopFix, stopText, DEMO_NOTICE, bannerOf } from './banners'
 import { comparePagePath, nextBuildMarkPath } from './mod-plugin-files'
-import { bandCounts, isMaybeStale, noCountsText } from './band'
+import { bandCounts, heldAnswersText, isMaybeStale, noCountsText } from './band'
 import {
   drawnLists,
   rowKeyPlan,
@@ -809,6 +809,8 @@ function commandCalls($: EngineInterface): EngineCalls {
     list: folder => $.fs.list(folder),
     home: () => $.env.get('HOME'),
     configDir: () => $.env.get('CLAUDE_CONFIG_DIR'),
+    configHome: () => $.env.get('XDG_CONFIG_HOME'),
+    read: path => $.fs.read(path),
   }
 }
 
@@ -976,6 +978,7 @@ function updateLedger($: EngineInterface) {
       inOrder: fn => resultsOrder.run(owner.id, fn),
       background: statuses => void statuses,
       records: recordsOf($, owner),
+      releaseHeld: () => wakeAfterSettle($),
     })
     if (isCurrent(owner)) void publishStatus($)
   })
@@ -1130,7 +1133,7 @@ function openPane($: EngineInterface, isFieldOpen = false) {
     .then(async () => {
       await syncShown($, { isOpen: true })
       await syncLook($, true)
-      await wakeForHeldSends($)
+      await wakeAfterSettle($)
     })
     .catch(() => undefined)
 
@@ -1659,20 +1662,14 @@ async function pollPrs($: EngineInterface) {
 }
 
 /** Takes a dismissed PR off the tab once its row settles, unless it is still tracked or the Dismiss was undone. */
-/** Sends the answers and Fixes held for Undo, and tells Claude about rows closed with Done, once their settle window has passed. */
-async function wakeAfterSettle($: EngineInterface) {
-  await wakeSessionAfterSettle(hostOf($, currentOwner()))
-}
-
 /**
- * Sends the held messages that are due, and wakes again when the next one falls due. A load or a pane opening calls
+ * Sends the answers and Fixes held for Undo once they are due, tells Claude about rows closed with Done once their settle
+ * window has passed, and wakes again when the next held message can come due. A load, a pane opening and a press call
  * it, since the timer a press started does not survive a reload.
  */
-async function wakeForHeldSends($: EngineInterface) {
-  await wakeAfterSettle($)
-  const [{ lastActions }, now] = await Promise.all([read($, SESSION), $.clock.now()])
-  const dueTimes = Object.values(lastActions).flatMap(a => (a.delivery?.state === 'held' ? [a.delivery.until] : []))
-  if (dueTimes.length > 0) later($, Math.max(0, Math.min(...dueTimes) - now), () => wakeAfterSettle($))
+async function wakeAfterSettle($: EngineInterface) {
+  const wakeAt = await wakeSessionAfterSettle(hostOf($, currentOwner()))
+  if (wakeAt !== null) later($, Math.max(0, wakeAt - (await $.clock.now())), () => wakeAfterSettle($))
 }
 
 async function runPress($: EngineInterface, p: RowPress | PrPress, surface: UiPressArgument['surface']) {
@@ -2176,7 +2173,7 @@ async function applyConversation(
   if (!isLoading()) return
   if (needsCatchUp) await catchUpNow($)
   void publishStatus($)
-  void wakeForHeldSends($).catch(() => undefined)
+  void wakeAfterSettle($).catch(() => undefined)
   if (tabPrs(ledger).length > 0) void fetchPrs($, false)
 }
 
@@ -2820,12 +2817,14 @@ export const register: Register = on => {
     // hides what the mods after this one draw there.
     const theirs = await next(e)
     const pal = paletteFor(theme, lookOf(e.surface))
+    const held = heldAnswersText(view)
     const counts = bandCounts(view).map(c => (
       <Text>
         <Text>{c.label} </Text>
         <Text color={pal.tone[c.id] ?? pal.mark[c.id]}>{c.count}</Text>
       </Text>
     ))
+    if (held) counts.push(<Text dimColor>{held}</Text>)
 
     // On desktop a native button is taller than
     // a line of text, so the text sits level with its top.

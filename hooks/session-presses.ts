@@ -67,6 +67,7 @@ export function pressOn(
     answerMessage: texts.answerMessage,
     comparePage: texts.comparePage,
     compareInBackground: texts.compareInBackground,
+    holdsTypedAnswers: texts.holdsTypedAnswers,
   })
   if ('stale' in r) return r
 

@@ -1,5 +1,5 @@
 import type { LastAction, Draft, Closed } from '../types'
-import { isUndoable } from './pressed'
+import { isBatchedHeld, isUndoable } from './pressed'
 import { isPrRowId } from './presses'
 import { RUNNING_FRAMES } from './help'
 import { textMark } from './marks'
@@ -43,13 +43,14 @@ function isQueuedAt(last: LastAction | undefined, now: number): boolean {
 
 /**
  * A send still on its way, or held for Undo before it leaves. For its first QUEUED_AFTER_MS a queued send reads as
- * sending, so a send that the agent takes at once never reads Queued. None reads as delivered, so none draws a ✓.
+ * sending, so a send that the agent takes at once never reads Queued. None reads as delivered, so none draws a ✓. A held
+ * answer whose Undo has ended reads batched while it waits for the session's other answers.
  */
 export function pendingDeliveryAt(
   last: LastAction | undefined,
   now: number,
-): 'held' | 'sending' | 'queued' | 'unconfirmed' | null {
-  if (last?.delivery?.state === 'held') return 'held'
+): 'held' | 'batched' | 'sending' | 'queued' | 'unconfirmed' | null {
+  if (last?.delivery?.state === 'held') return isBatchedHeld(last) && last.delivery.until <= now ? 'batched' : 'held'
   if (last?.delivery?.state === 'unconfirmed') return 'unconfirmed'
   if (last?.delivery?.state !== 'queued') return null
   return isQueuedAt(last, now) ? 'queued' : 'sending'
@@ -147,7 +148,7 @@ export type Placing = Pick<
  * or could not be confirmed is not on its way: it folds once Undo ends, and its Closed line shows what happened.
  */
 export function isSendOnItsWay(delivery: ClosedDelivery): boolean {
-  return delivery === 'held' || delivery === 'sending' || delivery === 'queued'
+  return delivery === 'held' || delivery === 'batched' || delivery === 'sending' || delivery === 'queued'
 }
 
 /**

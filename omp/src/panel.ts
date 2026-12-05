@@ -10,7 +10,7 @@ import { DEMO_NOTICE, bannerOf, stopBanner, tabBarBanners, stopFix, stopText } f
 import { QUEUED_AFTER_MS, SETTLED_MS, heldReplies, nextFoldAt } from '../../hooks/timing'
 import type { ListInput } from '../../hooks/timing'
 import { shownTabs, isRowTab } from '../../hooks/tabs'
-import { bandCounts, isMaybeStale, noCountsText } from '../../hooks/band'
+import { bandCounts, heldAnswersText, isMaybeStale, noCountsText } from '../../hooks/band'
 import { footerError } from '../../hooks/view'
 import { statusSelected } from '../../hooks/status-keys'
 import { seenSubjectIds } from '../../hooks/status-page'
@@ -372,7 +372,11 @@ export function bandLines(
   style: Style,
   isShortcutShown = true,
 ): string[] {
-  const counts = bandCounts(screen.view).map(c => `${c.label} ${style.tone(c.id, String(c.count))}`)
+  const held = heldAnswersText(screen.view)
+  const counts = [
+    ...bandCounts(screen.view).map(c => `${c.label} ${style.tone(c.id, String(c.count))}`),
+    ...(held ? [style.dim(held)] : []),
+  ]
   const isStale = counts.length === 0 && isMaybeStale(screen.view, screen.isReadFailed)
   const left = isStale
     ? style.dim(noCountsText(screen.view, screen.isReadFailed))

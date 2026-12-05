@@ -36,10 +36,12 @@ export type LastAction = {
 /**
  * A sent message's way to the agent: held while Undo can still take the press back, so nothing has left yet,
  * queued after sending, unconfirmed when an identical arrival cannot identify its press, arrived when identified,
- * or failed when it will not enter.
+ * or failed when it will not enter. A held answer with `isBatched` goes with the session's other answers as one
+ * message, once every Undo in it has ended and nothing else waits on the person, or when the person sends the answers.
+ * One without it, as a Fix or an answer a build before batches saved, goes alone when its Undo ends.
  */
 export type Delivery =
-  | { state: 'held'; message: string; until: number; by: Press | null }
+  | { state: 'held'; message: string; until: number; by: Press | null; isBatched?: true }
   | { state: 'queued'; message: string; id?: string }
   | { state: 'unconfirmed'; message: string; id?: string }
   | { state: 'arrived' }

@@ -70,6 +70,7 @@ test('a press passes --resume only to a codex whose queue help lists it, and ask
       tabHtml: '<html></html>',
       fallbackCli: async () => 'codex',
       queueResumes,
+      answers: async () => 'each' as const,
     })
     for (const id of ['i1', 'i2'])
       await handle({
@@ -112,11 +113,22 @@ test('a press passes --resume only to a codex whose queue help lists it, and ask
 
 test('a press drawn in another thread, or on a row that changed, reads stale and sends and saves nothing', async () => {
   const { dir, calls, call } = await setup(0)
+  const delivery = {
+    state: 'held' as const,
+    until: 0,
+    message: 'Re "Ship?": Yes',
+    by: { id: 'i9', action: 'answer' as const },
+    isBatched: true as const,
+  }
+  const held = { kind: 'handoff' as const, action: 'answer:Yes', text: 'Yes', at: 0, delivery }
+  await updateState(dir, 's1', s => ({ ...s, lastActions: { i9: held } }))
   const before = await readState(dir, 's1')
   for (const thread of ['s2', undefined]) {
-    const r = await call('inbox_press', { ...ANSWER, thread }, { thread_id: 's1' })
-    assert.equal(r.result.structuredContent.note, 'stale')
-    assert.equal(r.result.content[0]?.text, 'This changed before your press. Nothing was sent.')
+    for (const press of [ANSWER.press, { action: 'send-answers', id: 'i1' }]) {
+      const r = await call('inbox_press', { press, thread }, { thread_id: 's1' })
+      assert.equal(r.result.structuredContent.note, 'stale')
+      assert.equal(r.result.content[0]?.text, 'This changed before your press. Nothing was sent.')
+    }
   }
   await updateState(dir, 's1', s => ({ ...s, ledger: { ...s.ledger, items: [] } }))
   const typed = await call(

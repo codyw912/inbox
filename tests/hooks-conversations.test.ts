@@ -1,7 +1,7 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { SETTLED_MS } from '../hooks/timing'
-import { w, world } from './hooks-world'
+import { w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { PANE, SAVED_SESSION } from './hooks-helpers'
 
 test('/clear and /resume switch the inbox to the other conversation, and each keeps its saved items', async ($, on) => {
@@ -42,7 +42,8 @@ test('/clear and /resume switch the inbox to the other conversation, and each ke
 
 test('an answer held for Undo when /clear switches conversations sends once its conversation loads again, with no turn ending', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   w.stored.set('p:/tmp/project', JSON.stringify(SAVED_SESSION))
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'add a greeting cli', wait: false, origin: { kind: 'composer' } })

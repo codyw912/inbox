@@ -24,6 +24,8 @@ export type PressTexts = {
   comparePage: string
   /** Whether a background subagent's report reaches the chat, so a Compare press may hand its work to one. */
   compareInBackground: boolean
+  /** Whether a typed answer to a question is held to go with the person's other answers, as with answers together. */
+  holdsTypedAnswers?: boolean
 }
 
 /** The file name of the page template for a comparison, which each host ships in its own folder. */

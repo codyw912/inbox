@@ -140,6 +140,8 @@ export const COLLAPSE_KEY = 'z'
  * ignores Shift, so the terminal cannot tell the two apart.
  */
 export const FOLD_ALL_KEY = 'w'
+/** Sends the answers that wait to go together now, from an open row of Asks: `hooks/action-plan.ts:actionsOf`. */
+export const SEND_ANSWERS_KEY = 's'
 
 /** The PRs tab's own keys, which `hooks/pr-order.ts:prOrderActions` and `hooks/pr-tab.ts:prClearActions` bind from any row of the tab. */
 const PR_TAB_HELP_KEYS: HelpKey[] = [

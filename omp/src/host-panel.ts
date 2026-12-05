@@ -8,7 +8,7 @@ import { lookEndedOn, withLook } from '../../hooks/session-status'
 import type { ShownRows } from '../../hooks/status-children'
 import { withHolds } from '../../hooks/session-presses'
 import { sessionView } from '../../hooks/session-view'
-import { press, wakeAfterSettle } from '../../hooks/host-press'
+import { press } from '../../hooks/host-press'
 import type { PressOutcome } from '../../hooks/host-press'
 import { NO_HOLDS } from '../../hooks/timing'
 import { RESUME_TEXT } from '../../hooks/banners'
@@ -56,7 +56,7 @@ export type Inbox = {
 
 export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAsk: OmpHerdrAsk) {
   const { deps, dir, openPanels, prFetches, listeners, memory, sendToAgent, modelNameOf } = context
-  const { change, hostFor, fetchPrsWhenDue, checkDelegatesWhenDue, wakeLater } = sessions
+  const { change, hostFor, fetchPrsWhenDue, checkDelegatesWhenDue, wake, wakeLater } = sessions
   /** When each Status subject row was last on screen in each session's look under way, by session id. */
   const shownRows = new Map<string, Map<string, number>>()
   /** The rows the session's look showed. The next look starts with none. */
@@ -87,7 +87,7 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
       const id = sessionIdOf(ctx)
       openPanels.set(id, 'needsYou')
       deps.background(change(id, s => ({ ...s, shownSince: openedAt })))
-      await wakeAfterSettle(hostFor(ctx)).catch(() => undefined)
+      await wake(ctx).catch(() => undefined)
       fetchPrsWhenDue(ctx, false)
     },
     showTab: (ctx, tab, holds) => {

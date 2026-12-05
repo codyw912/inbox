@@ -1,3 +1,4 @@
+import type { AnswersSetting } from '../../hooks/answers-setting'
 import type { Feedback } from '../../hooks/feedback'
 import { makeServer } from '../src/server'
 import { updateState } from '../src/state'
@@ -11,6 +12,7 @@ export async function setup(
   now = () => 100,
   fallbackCli = async () => 'codex',
   isNextBuild = false,
+  answers: AnswersSetting = 'together',
 ) {
   const dir = tempDir()
   await updateState(dir, 's1', s => ({
@@ -49,6 +51,7 @@ export async function setup(
     tabHtml: '<html></html>',
     fallbackCli,
     isNextBuild,
+    answers: async () => answers,
   })
   const call = (name: string, args: Record<string, unknown>, meta: Record<string, unknown>) =>
     handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: meta } }) as Promise<{

@@ -61,13 +61,14 @@ for (const isDeliveryHeldUntilRun of [false, true])
     expect(s.sent.map(x => x.phase)).toEqual(['uncertain'])
   })
 
-test('a typed reply to a question while its answer is held for Undo sends the answer first, then the reply', async () => {
+test('with answers sent each alone, a typed reply to a question while its answer is held for Undo sends the answer first, then the reply', async () => {
   const clock = 1_000_000
   const sent: string[] = []
   const scripted = fakeHost(async () => null).host
   const host = {
     ...scripted,
     now: () => clock,
+    answers: async () => 'each' as const,
     deliver: async (_s: unknown, text: string) => {
       sent.push(text)
       return { state: 'accepted' as const, queuedId: null }
@@ -85,13 +86,14 @@ test('a typed reply to a question while its answer is held for Undo sends the an
   expect(sent[1]).toContain('and keep it warm')
 })
 
-test('a typed question back goes to the agent as a question about the ask, and the question stays open', async () => {
+test('with answers sent each alone, a typed question back goes to the agent as a question about the ask, and the question stays open', async () => {
   const clock = 1_000_000
   const sent: string[] = []
   const scripted = fakeHost(async () => null).host
   const host = {
     ...scripted,
     now: () => clock,
+    answers: async () => 'each' as const,
     deliver: async (_s: unknown, text: string) => {
       sent.push(text)
       return { state: 'accepted' as const, queuedId: null }

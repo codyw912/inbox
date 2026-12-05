@@ -115,6 +115,8 @@ export const CLIENTS: Record<ClientId, Client> = {
       },
       'suggested-goal': { kind: 'full' },
       'all-sessions': { kind: 'full' },
+      'answers-together': { kind: 'full' },
+      'send-answers': { kind: 'full' },
     },
   },
   codex: {
@@ -288,6 +290,12 @@ export const CLIENTS: Record<ClientId, Client> = {
         reason: 'Clicks only, as for the goal: the Codex Status has no row selection.',
       },
       'all-sessions': { kind: 'full' },
+      'answers-together': {
+        kind: 'different',
+        reason:
+          'The Codex app reads a dialog answer only as a whole message, so a batch sends its dialog answers as one dialog reply and its other answers as a second message.',
+      },
+      'send-answers': { kind: 'full' },
     },
   },
   omp: { support: OMP_SUPPORT },

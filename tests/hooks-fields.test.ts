@@ -1,12 +1,13 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { PRESS_GUARD_MS } from '../hooks/timing'
-import { w, world } from './hooks-world'
+import { w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { PANE, selectRow, replyField, replyKey } from './hooks-helpers'
 
 test('t opens a field for the person’s own words: a question’s words go to Claude, which closes it once they answer it, and a reply hands a finding to Claude', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
 
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })

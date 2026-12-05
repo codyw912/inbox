@@ -7,6 +7,7 @@ import { messages } from './press-messages'
 import type { AnswerMessage, PressTexts } from './press-messages'
 import type { Effect, PressResult } from './press-reducer'
 import type { RowPress } from './presses'
+import { isQuestionBack } from './ask-match'
 import { goalPressed } from './goal-press'
 import { GOAL_KEYS_ID } from './status-keys'
 
@@ -128,6 +129,16 @@ export function isHeldSend(last: LastAction | undefined): boolean {
   return last?.delivery?.state === 'held'
 }
 
+/** Whether row `last`'s answer waits to go with the session's other answers as one message. */
+export function isBatchedHeld(last: LastAction | undefined): boolean {
+  return last?.delivery?.state === 'held' && last.delivery.isBatched === true
+}
+
+/** How many answers wait to go together, which the band and the Send answers button count. */
+export function heldAnswerCount(lastActions: Record<string, LastAction>): number {
+  return Object.values(lastActions).filter(isBatchedHeld).length
+}
+
 export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPress, ctx: PressContext): PressResult {
   const stale = { stale: true as const }
   const answerMessage = ctx.answerMessage ?? messages.answer
@@ -215,6 +226,9 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
     case 'type': {
       const words = p.text.trim()
       if (!words) return unchanged
+      // A typed answer to a question waits with the person's other answers, as a pressed one does.
+      if (item.kind === 'question' && ctx.holdsTypedAnswers && !isQuestionBack(words, item.options))
+        return answered(words)
       const text = item.kind === 'question' ? answerMessage(item, words) : messages.taskReply(item, words)
       return { ledger, last: record('handoff'), effects: [{ kind: 'send', text, by: null }] }
     }

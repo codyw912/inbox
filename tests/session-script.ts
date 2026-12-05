@@ -157,12 +157,24 @@ export async function runSessionScript<S extends Session>(makeHost: MakeHost<S>,
     {
       ...base,
       rows: ['Use Node or Python?: settled', 'Try the CLI by hand: open'],
+      lastDeliveries: { [questionId]: 'held' },
+      turns: { turnsStarted: 1, turnsApplied: 1 },
+    },
+    'after the settle window it waits with the open task to go with the other answers',
+  )
+
+  await press(host, { action: 'send-answers', id: await idOf('task') }, false, holds)
+  equal(
+    await snapshot(),
+    {
+      ...base,
+      rows: ['Use Node or Python?: settled', 'Try the CLI by hand: open'],
       lastDeliveries: { [questionId]: 'queued' },
       sent: [`accepted: ${ANSWER}`],
       delivered: [ANSWER],
       turns: { turnsStarted: 1, turnsApplied: 1 },
     },
-    'after the settle window sends it',
+    'Send answers sends it',
   )
 
   await host.update(s => notePrompt(CLAUDE_CODE, s, delivered[0]!, false).state)

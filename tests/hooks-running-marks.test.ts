@@ -3,12 +3,13 @@ import { test } from './test-with-timeout'
 import { RUNNING_FRAME_MS, SETTLED_MS, runningMark } from '../hooks/timing'
 import { IDLE_MARK, RUNNING_FRAMES } from '../hooks/help'
 import { NEW_FADE_MS, NEW_HOLD_MS } from '../hooks/arrivals'
-import { w, arrive, world } from './hooks-world'
+import { w, arrive, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { PANE } from './hooks-helpers'
 
 test('an answer on its way runs its mark each frame in the terminal and as an Svg on desktop, holds the row in place until it arrives, then folds it into Closed with ✓', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
   w.paneState = { isShown: true, isFocused: true }
 

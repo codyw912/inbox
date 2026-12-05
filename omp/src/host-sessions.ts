@@ -249,6 +249,7 @@ export function sessionCalls(context: HostContext) {
         },
       },
       settleWindowMs: deps.settleWindowMs,
+      answers: deps.answers,
       newId: deps.newId,
       comparePage: deps.comparePage,
       compareInBackground: isCompareInBackground('omp'),
@@ -274,6 +275,7 @@ export function sessionCalls(context: HostContext) {
       names: OMP,
       inOrder: fn => resultsOrder.run(id, fn),
       background: results => deps.background(results),
+      releaseHeld: () => wake(ctx),
       ...(deps.isNextBuild ? { records: statusRecords(dir, id) } : {}),
       catchUp: s =>
         askOverConversation(
@@ -350,8 +352,15 @@ export function sessionCalls(context: HostContext) {
     )
   }
 
+  /** Runs what waited for the settle window, then again when the next held message can come due. */
+  async function wake(ctx: OmpContext): Promise<void> {
+    const wakeAt = await wakeAfterSettle(hostFor(ctx))
+    if (wakeAt !== null)
+      ctx.setTimeout(() => deps.background(wake(ctx)), Math.max(0, wakeAt - deps.now()) + WAKE_MARGIN_MS)
+  }
+
   function wakeLater(ctx: OmpContext): void {
-    ctx.setTimeout(() => deps.background(wakeAfterSettle(hostFor(ctx))), deps.settleWindowMs + WAKE_MARGIN_MS)
+    ctx.setTimeout(() => deps.background(wake(ctx)), deps.settleWindowMs + WAKE_MARGIN_MS)
   }
 
   return {
@@ -368,6 +377,7 @@ export function sessionCalls(context: HostContext) {
     catchUpUnseen,
     fetchPrsWhenDue,
     checkDelegatesWhenDue,
+    wake,
     wakeLater,
   }
 }

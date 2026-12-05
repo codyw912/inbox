@@ -69,3 +69,5 @@ export type FeatureId =
   | 'fold-all'
   | 'suggested-goal'
   | 'all-sessions'
+  | 'answers-together'
+  | 'send-answers'

@@ -6,7 +6,7 @@ import { demoView } from '../hooks/demo'
 import { PRESS_GUARD_MS, SETTLED_MS } from '../hooks/timing'
 import { inboxView, perTurnStatus } from '../hooks/view'
 import { rowKeyPlan } from '../hooks/action-plan'
-import { w, world } from './hooks-world'
+import { w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { PANE, selectRow, leaveAndReturn, replyKey } from './hooks-helpers'
 
 test('in the terminal and desktop looks, an open row’s follow-ups are never split between rows: the terminal gives them a row of their own when they do not fit after its buttons, and desktop draws Reply as a Button and its links box asks for the width of the rest', async ($, on) => {
@@ -112,7 +112,8 @@ test('in the terminal and desktop looks, an open row’s follow-ups are never sp
 
 test('in a theme without tone colors, a replied question’s ✓ takes the done color whether its row is selected or not', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
 
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })

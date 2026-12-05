@@ -18,7 +18,7 @@ import { baseName } from './open-targets'
 import { stepsOf } from './help-steps'
 import type { HelpStep } from './help-steps'
 import { isFixSent, isHandedOff } from './last-actions'
-import { isHeldSend, isUndoable } from './pressed'
+import { heldAnswerCount, isHeldSend, isUndoable } from './pressed'
 import { FINDING_GROUPS } from './help'
 import { isSettledInPlace, canUndoClose, isUndoLeft, pendingDeliveryAt, earliestOf } from './timing'
 import type { ListInput } from './timing'
@@ -74,6 +74,8 @@ export type InboxView = {
     closed: { questions: ClosedView<Closed>[]; tasks: ClosedView<Closed>[] }
     /** When the oldest press still under way on a row of the tab began, or null. A settled row there that was in place then waits for it. */
     pressOutSince: number | null
+    /** How many answers wait to go together. The band counts them, and each open row offers Send answers. */
+    heldAnswers: number
   }
   findings: { count: number; rows: RowView[]; closed: ClosedView<ClosedFinding>[]; pressOutSince: number | null }
   status: ItemStatus
@@ -244,6 +246,7 @@ export function inboxView({
 
     return isHandedOff(last, turns) ? { is: 'handedOff' } : { is: 'open' }
   }
+  const heldAnswers = heldAnswerCount(lastActions)
   const rowOf = (
     row: Omit<
       RowView,
@@ -260,6 +263,7 @@ export function inboxView({
       state,
       pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt),
       undoOut.includes(row.id),
+      heldAnswers,
     )
 
     const held = state.is === 'open' ? heldSubjectsOf(ledger.overview, row.id) : []
@@ -356,6 +360,7 @@ export function inboxView({
       tasks: taskRows,
       closed: { questions: closed.filter(d => d.kind === 'question'), tasks: closed.filter(d => d.kind === 'task') },
       pressOutSince: placingFor.needsYou.pressOutSince,
+      heldAnswers,
     },
     findings: {
       count: findingRows.filter(isWaitingRow).length,

@@ -24,7 +24,7 @@ import type { HerdrFile, PressFile } from '../../hooks/herdr-press-file'
 import type { Holds } from '../../hooks/timing'
 import { viewOf } from './core'
 import type { TabView } from './core'
-import { answerMessage, noteDialogs } from './dialogs'
+import { answerMessage, joinAnswers, noteDialogs } from './dialogs'
 import type { HooksTrust } from './hook-trust'
 import { codexStore } from './host'
 import type { PressReply, ServerDeps } from './server'
@@ -120,8 +120,10 @@ export function makeSessionHost(
         },
       },
       settleWindowMs: SETTLE_WINDOW_MS,
+      answers: deps.answers,
       newId: randomUUID,
       answerMessage,
+      joinAnswers,
       comparePage: deps.comparePage,
       compareInBackground: isCompareInBackground('codex'),
     }
@@ -153,8 +155,11 @@ export function makeSessionHost(
     })
   }
 
-  const wakeAfterSettle = async (id: string) => {
-    await wakeSessionAfterSettle(hostFor(id), await syncTurn(id))
+  /** Runs what waited for the settle window, then again when the next held message can come due. */
+  const wakeAfterSettle = async (id: string): Promise<void> => {
+    const next = await wakeSessionAfterSettle(hostFor(id), await syncTurn(id))
+    if (next !== null)
+      setTimeout(() => void wakeAfterSettle(id).catch(() => undefined), Math.max(0, next - now())).unref()
   }
 
   function fetchPrsWhenDue(id: string, s: SessionState) {

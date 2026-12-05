@@ -5,6 +5,7 @@ import type { Host } from './model-text'
 import type { GhRun, PrShared } from './pr-fetch'
 import type { Effect } from './press-reducer'
 import type { AnswerMessage } from './press-messages'
+import type { AnswersSetting } from './answers-setting'
 import { parsedReply, applied } from './session-turns'
 import { needsCatchUp, appliedCatchUp } from './session-status'
 import type { SendOutcome } from './session-presses'
@@ -127,6 +128,13 @@ export type SessionHost<S extends Session> = {
   }
   /** How long a closed row stays settled before the agent is told about it. */
   settleWindowMs: number
+  /** How the person's answers go, from their settings file: together as one message, or each alone. Absent reads together. */
+  answers?(): Promise<AnswersSetting>
+  /**
+   * How a batch's held answers go, as messages each with the indexes of the answers it carries, in order. Absent, they
+   * go as one message, a blank line between. Codex merges its dialog answers into the one reply its dialog reads.
+   */
+  joinAnswers?(messages: string[]): { text: string; indexes: number[] }[]
   /** A new id for a delivery. */
   newId(): string
   /** The message an answer press sends, when the agent reads answers in its own form. */
@@ -172,6 +180,11 @@ export type UpdateHost<S extends Session> = Pick<SessionHost<S>, 'now' | 'read' 
   background?(statuses: Promise<void>): void
   /** Where a next build keeps a record of each Status call. A release build passes none, and records nothing. */
   records?: StatusRecords
+  /**
+   * Sends the held answers that an update made due, as when it closed the last question that waited on the person.
+   * Absent where another process sends them, as a Codex update process leaves them to the server's next wake.
+   */
+  releaseHeld?(): Promise<unknown>
 }
 
 /**
@@ -310,5 +323,6 @@ export async function runUpdates<S extends Session>(host: UpdateHost<S>): Promis
     }
   } finally {
     await Promise.all(writing)
+    await host.releaseHeld?.()
   }
 }

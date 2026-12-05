@@ -149,6 +149,7 @@ test('two presses that start before any new reply share one turn and its reply',
   await call('message_end', { type: 'message_end', message: assistantMessage('Test added.') })
   await inbox.press(makeCtx(), { action: 'answer', id, option: 'Node' }, NO_HOLDS)
   await afterSettle()
+  await inbox.press(makeCtx(), { action: 'send-answers', id: task }, NO_HOLDS)
   await inbox.press(makeCtx(), { action: 'explain', id: task }, NO_HOLDS)
   const answered = w.sent[0]!.text
   const explained = w.sent[1]!.text

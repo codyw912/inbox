@@ -21,6 +21,8 @@ export function pressText(p: RowPress): string {
       return 'Undo'
     case 'take-goal':
       return 'Set this goal'
+    case 'send-answers':
+      return 'Send answers'
     default:
       return capitalized(p.action)
   }

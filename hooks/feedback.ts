@@ -15,7 +15,11 @@ export type Feedback =
   | { is: 'working'; label: string; at: number; isHandoff?: true }
   | { is: 'stillOpen'; at: number }
   | { is: 'noComparison'; at: number }
-  /** The labels of a message on its way read as the row draws them, from `deliveryLabel`, as "Queued: Yes" or "Queued reply: Call it hello". */
+  /**
+   * The labels of a message on its way read as the row draws them, from `deliveryLabel`, as "Queued: Yes" or "Queued
+   * reply: Call it hello". A message waiting to go with the session's other answers reads queued, as "Sends with your
+   * other answers: Yes".
+   */
   | { is: 'sending'; label: string; at: number }
   | { is: 'queued'; label: string; at: number }
   | { is: 'unconfirmed'; label: string; at: number }
@@ -70,8 +74,12 @@ export function feedbackOf(
   if (!last || last.kind === 'local') return null
   const delivery = last.delivery
   const pending = pendingDeliveryAt(last, now)
-  if (pending === 'queued' || pending === 'unconfirmed')
-    return { is: pending, label: deliveryLabel(pending, last.text, last.reply), at: last.at }
+  if (pending === 'queued' || pending === 'unconfirmed' || pending === 'batched')
+    return {
+      is: pending === 'batched' ? 'queued' : pending,
+      label: deliveryLabel(pending, last.text, last.reply),
+      at: last.at,
+    }
   if (delivery?.state === 'failed') return { is: 'notSent', reason: delivery.reason, retry: retryOf(id, last) }
   const isAwaiting = isAwaitingReply(last, turns)
   const isUnreported = last.action === 'compare' && !(reportedAt !== undefined && reportedAt >= last.at)

@@ -18,6 +18,7 @@ import { codexHerdrAsk, followCodexPresses, followSharedCodexPresses, startCodex
 import { sharedHome } from '../../hooks/all-sessions'
 import { COMPARE_PAGE_FILE } from '../../hooks/press-messages'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
+import { readAnswersSetting } from '../../hooks/answers-setting'
 
 function devPageIn(dir: string): () => Promise<string | null> {
   let cached: { path: string; mtimeMs: number; html: string } | null = null
@@ -83,6 +84,7 @@ export function createHandler(
     isPluginFolderGone,
     isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
     comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),
+    answers: () => readAnswersSetting(process.env, path => readFile(path, 'utf8')),
     onWrite: codexOnWrite(process.env, run, dir, Date.now, log),
     followHerdrPresses: followHerdrPresses(dir, log),
     ...(sharedHome(process.env) && { ownerPid: process.pid }),

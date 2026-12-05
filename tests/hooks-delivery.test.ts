@@ -2,7 +2,7 @@ import { expect, mock } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 import { PRESS_GUARD_MS, QUEUED_AFTER_MS, SETTLED_MS } from '../hooks/timing'
 import { RUNNING_FRAMES } from '../hooks/help'
-import { w, arrive, arriveFirst, world } from './hooks-world'
+import { w, arrive, arriveFirst, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { BAND, PANE, selectRow, replyKey } from './hooks-helpers'
 
 test('a press whose submit stays pending through a turn reads Queued instead of Not confirmed until the message runs', async ($, on) => {
@@ -37,7 +37,8 @@ test('a press whose submit stays pending through a turn reads Queued instead of 
 test('a press during a turn reads Queued until its prompt enters, and one that will not enter is undone with Not sent and [Try again]', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const prompts: string[] = []
-  world($, on, prompts)
+  world($, on, prompts, { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
   let drafts: unknown = null
   on('state.set', { plugin: 'inbox', key: 'drafts' } as const, (_$, e, next) => {
@@ -110,7 +111,8 @@ test('a press during a turn reads Queued until its prompt enters, and one that w
 
 test('a reply another plugin rewrote to the text of a pending press reads Not confirmed and keeps its draft', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  world($, on, [])
+  world($, on, [], { XDG_CONFIG_HOME: ANSWERS_EACH_HOME })
+  answersEachAlone()
   on('ui.focus', () => ({}))
   let drafts: unknown = null
   on('state.set', { plugin: 'inbox', key: 'drafts' } as const, (_$, e, next) => {
