@@ -12960,10 +12960,22 @@ function indented2(tui, depth, key, node) {
   const step = tui.jsx("text", { key: "indent", spans: [{ t: " ".repeat(depth * 2) }], wrap: "none", shrink: 0 });
   return tui.jsx("row", { key, children: [step, node] });
 }
+var TITLE_MIN = "24ch";
+var TAIL_MAX = "40ch";
 function rowNode(tui, r, editor) {
   const { jsx } = tui;
   const ends = [
-    ...r.tail.length > 0 ? [jsx("text", { key: "tail", spans: r.tail, wrap: "none", shrink: 0 })] : [],
+    ...r.tail.length > 0 ? [
+      jsx("text", {
+        key: "tail",
+        spans: r.tail,
+        wrap: "none",
+        truncate: "end",
+        shrink: 1,
+        max: { w: TAIL_MAX },
+        title: r.tail.map((s) => s.t).join("")
+      })
+    ] : [],
     ...r.undo ? [buttonNode(tui, r.undo, "undo")] : [],
     ...r.age ? [jsx("text", { key: "age", spans: [{ t: r.age, s: "muted" }], shrink: 0 })] : []
   ];
@@ -12986,7 +12998,8 @@ function rowNode(tui, r, editor) {
           wrap: isCut ? "none" : "word",
           truncate: isCut ? "end" : undefined,
           grow: fold ? undefined : 1,
-          shrink: 1
+          shrink: 1,
+          min: { w: TITLE_MIN }
         }),
         ...fold ?? [],
         ...ends

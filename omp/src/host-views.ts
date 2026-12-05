@@ -118,6 +118,11 @@ function indented<Node>(tui: Tui<Node>, depth: number, key: string, node: Node):
 /** What the body's nodes reach: the click a target names, and the one editor the open field draws. */
 type Reach<Node> = { click: (target: string) => void; editor: Node }
 
+/** The title's least width, so a long label beside it cuts rather than squeezing it. */
+const TITLE_MIN = '24ch'
+/** The widest a settled label or press result draws beside the title. */
+const TAIL_MAX = '40ch'
+
 /**
  * A row as a card: its head, its tail, Undo and age, then while it is open its lines, its buttons in the plan's
  * order, its field and the status under its buttons. The tail, Undo and age stay on the head's line: a row that is
@@ -126,8 +131,22 @@ type Reach<Node> = { click: (target: string) => void; editor: Node }
  */
 function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
   const { jsx } = tui
+  // A reply's label carries the words typed, which can run long: it is cut, its whole text in its tooltip, so the title
+  // keeps its width instead of wrapping a letter a line.
   const ends = [
-    ...(r.tail.length > 0 ? [jsx('text', { key: 'tail', spans: r.tail, wrap: 'none', shrink: 0 })] : []),
+    ...(r.tail.length > 0
+      ? [
+          jsx('text', {
+            key: 'tail',
+            spans: r.tail,
+            wrap: 'none',
+            truncate: 'end',
+            shrink: 1,
+            max: { w: TAIL_MAX },
+            title: r.tail.map(s => s.t).join(''),
+          }),
+        ]
+      : []),
     ...(r.undo ? [buttonNode(tui, r.undo, 'undo')] : []),
     ...(r.age ? [jsx('text', { key: 'age', spans: [{ t: r.age, s: 'muted' }], shrink: 0 })] : []),
   ]
@@ -156,6 +175,7 @@ function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
                 truncate: isCut ? 'end' : undefined,
                 grow: fold ? undefined : 1,
                 shrink: 1,
+                min: { w: TITLE_MIN },
               }),
               ...(fold ?? []),
               ...ends,

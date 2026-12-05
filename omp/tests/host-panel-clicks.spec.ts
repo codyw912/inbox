@@ -32,6 +32,28 @@ test('in Tern, the panel draws native tabs, a click on a tab shows it, and a cli
   await opened
 })
 
+test("in Tern, a long reply's label is cut beside its row's title, so the title keeps its width", async () => {
+  createInbox(pi(), { ...deps(), isTern: true })
+  const { ctx, components } = tuiCtx(100)
+  await record({ kind: 'task', ask: 'Water the plants on the balcony before the weekend' }, ctx)
+  const opened = w.commands.get('inbox').handler('', ctx)
+  await until(() => components.length > 0)
+  const panel: DrawnNode = components[0]
+  await until(() => painted(panel).includes('Water the plants'))
+  const reply = 'The ferns need less water than the basil, so give them half and check the soil after two days'
+  press(panel, 't', ...reply.split(''), 'enter')
+  const all = (n: DrawnNode): DrawnNode[] => [n, ...n.children().flatMap(all)]
+  const head = () => all(panel).find(n => n.children().some(c => /reply:/i.test(spansText(c))))
+  await until(() => head() !== undefined)
+  const [title, tail] = head()!.children()
+  expect(spansText(title!)).toContain('Water the plants')
+  expect(tail!.props()).toMatchObject({ wrap: 'none', truncate: 'end', shrink: 1, max: { w: '40ch' } })
+  expect(tail!.props().title).toContain(reply)
+  expect(title!.props().min).toEqual({ w: '24ch' })
+  press(panel, 'escape')
+  await opened
+})
+
 test('in a terminal, the panel paints rows that carry no click marks', async () => {
   createInbox(pi(), deps())
   const { ctx, components } = tuiCtx(100)
