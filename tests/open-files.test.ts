@@ -25,16 +25,14 @@ async function opened(env: OpenPlace['env'], openFiles: OpenFiles, codes: Record
 }
 
 test('in Tern, a file opens in a Tern file block beside the session', async () => {
-  expect((await opened(TERN, 'auto')).ran).toEqual([['tern', 'open', '--split', 'right', '/repo/main.tf']])
-  expect((await opened({ ...TERN, ...TMUX }, 'auto')).ran).toEqual([
-    ['tern', 'open', '--split', 'right', '/repo/main.tf'],
-  ])
+  expect((await opened(TERN, 'auto')).ran).toEqual([['tern', 'open', '--preview', '/repo/main.tf']])
+  expect((await opened({ ...TERN, ...TMUX }, 'auto')).ran).toEqual([['tern', 'open', '--preview', '/repo/main.tf']])
 })
 
 test('a tern that cannot start on PATH runs from ~/.local/bin', async () => {
   expect((await opened(TERN, 'auto', { tern: -1 })).ran).toEqual([
-    ['tern', 'open', '--split', 'right', '/repo/main.tf'],
-    ['/home/me/.local/bin/tern', 'open', '--split', 'right', '/repo/main.tf'],
+    ['tern', 'open', '--preview', '/repo/main.tf'],
+    ['/home/me/.local/bin/tern', 'open', '--preview', '/repo/main.tf'],
   ])
 })
 
@@ -53,7 +51,7 @@ test('in a Herdr pane, a file opens in its macOS app, since Herdr can only type 
 
 test('a tern serve window, which names its pane TERN_WINDOW_PANE, opens a Tern file block too', async () => {
   expect((await opened({ TERN_WINDOW_PANE: '2' }, 'auto')).ran).toEqual([
-    ['tern', 'open', '--split', 'right', '/repo/main.tf'],
+    ['tern', 'open', '--preview', '/repo/main.tf'],
   ])
 })
 
@@ -93,7 +91,7 @@ test('a failed Tern or tmux call falls back to the macOS app once, and its failu
   })
   expect(await opened(TERN, 'auto', { tern: 1, open: 1 })).toEqual({
     ran: [
-      ['tern', 'open', '--split', 'right', '/repo/main.tf'],
+      ['tern', 'open', '--preview', '/repo/main.tf'],
       ['open', '/repo/main.tf'],
       ['open', '-t', '/repo/main.tf'],
     ],

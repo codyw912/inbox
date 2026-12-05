@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-05T18:39:16.358Z. 275715 characters follow.
+// Built at 2026-12-05T18:58:13.384Z. 275708 characters follow.
 
 // src/main.ts
 import { View, div as div9 } from "gpui-kit";
@@ -958,7 +958,7 @@ function besideOf(path, { env, openFiles }, home, open) {
   if (openFiles === "system")
     return null;
   if (block && openFiles !== "editor")
-    return () => inTern(open, home, ["open", "--split", "right", path]);
+    return () => inTern(open, home, ["open", "--preview", path]);
   if (openFiles === "tern" || editor.length === 0)
     return null;
   const command = [...editor, path];

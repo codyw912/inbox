@@ -68,7 +68,9 @@ function besideOf(path: string, { env, openFiles }: OpenPlace, home: string, ope
   const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim()
   const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || '').split(/\s+/).filter(Boolean)
   if (openFiles === 'system') return null
-  if (block && openFiles !== 'editor') return () => inTern(open, home, ['open', '--split', 'right', path])
+  // A preview block shows the file beside the session and leaves the keys with it, so the inbox's keys still work.
+  // A click in the block makes it a block of its own, to edit.
+  if (block && openFiles !== 'editor') return () => inTern(open, home, ['open', '--preview', path])
   if (openFiles === 'tern' || editor.length === 0) return null
   const command = [...editor, path]
   if (block) return () => inTern(open, home, ['split', env.TERN_PANE?.trim() || '@focused', 'right', '--', ...command])

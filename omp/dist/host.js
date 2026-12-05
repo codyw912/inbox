@@ -72,7 +72,7 @@ function besideOf(path, { env, openFiles }, home, open) {
   if (openFiles === "system")
     return null;
   if (block && openFiles !== "editor")
-    return () => inTern(open, home, ["open", "--split", "right", path]);
+    return () => inTern(open, home, ["open", "--preview", path]);
   if (openFiles === "tern" || editor.length === 0)
     return null;
   const command = [...editor, path];

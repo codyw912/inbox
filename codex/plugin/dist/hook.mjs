@@ -1436,7 +1436,7 @@ function besideOf(path, { env, openFiles }, home, open2) {
   const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
   const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
   if (openFiles === "system") return null;
-  if (block && openFiles !== "editor") return () => inTern(open2, home, ["open", "--split", "right", path]);
+  if (block && openFiles !== "editor") return () => inTern(open2, home, ["open", "--preview", path]);
   if (openFiles === "tern" || editor.length === 0) return null;
   const command = [...editor, path];
   if (block) return () => inTern(open2, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
