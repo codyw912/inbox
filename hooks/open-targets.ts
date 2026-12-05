@@ -1,4 +1,4 @@
-import type { Run } from './gh'
+import { UNSTARTABLE_CODE, type Run } from './gh'
 
 export function baseName(path: string): string {
   return path.replace(/\/+$/, '').split('/').pop() ?? path
@@ -11,15 +11,32 @@ function localPath(raw: string, root: string, home: string): string {
   return `${root.replace(/\/$/, '')}/${raw.replace(/^\.\//, '')}`
 }
 
+/**
+ * How an Open step opens a file, from `openFiles` in the person's settings file. `auto` shows it in a Tern file block
+ * beside the session, else in `$VISUAL` or `$EDITOR` in a tmux pane beside it, else in the system's app for
+ * its type. `tern` tries only the Tern block. `editor` tries only the editor, in a Tern block beside the session's too.
+ * `system` goes straight to the system's app.
+ */
+export type OpenFiles = 'auto' | 'tern' | 'editor' | 'system'
+
+/**
+ * Where a session opens files: the environment of the process that runs the session, which names its Tern block
+ * (`TERN_PANE` in Tern's app, `TERN_WINDOW_PANE` in a `tern serve` window), tmux (`TMUX`) and editor, and the person's
+ * `openFiles`.
+ */
+export type OpenPlace = { env: Readonly<Record<string, string | null | undefined>>; openFiles: OpenFiles }
+
+/** A host with no terminal of its own, as the Herdr look or a test: files open in the system's app. */
+export const SYSTEM_PLACE: OpenPlace = { env: {}, openFiles: 'system' }
+
 // Files macOS `open` would run or install instead of showing.
 const LAUNCHES =
   /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i
 
 /**
- * The commands that open a local path. A folder, an executable, or anything
- * `open` would launch is shown in Finder instead. A file opens in the app
- * macOS assigns to its type, and `fallback` opens one with no assigned app
- * in the default text editor.
+ * The system's commands that open a local path. A folder, an executable, or anything `open` would launch is shown in
+ * Finder instead, with no `fallback`. A file opens in the app macOS assigns to its type, and `fallback` opens one with
+ * no assigned app in the default text editor.
  */
 function openCommands(
   path: string,
@@ -31,6 +48,35 @@ function openCommands(
   return { argv: ['open', path], fallback: ['open', '-t', path] }
 }
 
+type Ran = Awaited<ReturnType<Run>>
+
+type Open = (argv: string[]) => Promise<Ran>
+
+/**
+ * Runs `tern` with `args` from `PATH`, else from where Tern's installer puts it when that one cannot start. A shell
+ * reports a program it cannot find with 127.
+ */
+async function inTern(open: Open, home: string, args: string[]): Promise<Ran> {
+  const r = await open(['tern', ...args])
+  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127
+
+  return isUnstarted ? open([`${home.replace(/\/+$/, '')}/.local/bin/tern`, ...args]) : r
+}
+
+/** How `place` shows `path` beside the session before the system's app, or null when it goes to the system's app. */
+function besideOf(path: string, { env, openFiles }: OpenPlace, home: string, open: Open): (() => Promise<Ran>) | null {
+  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim()
+  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || '').split(/\s+/).filter(Boolean)
+  if (openFiles === 'system') return null
+  if (block && openFiles !== 'editor') return () => inTern(open, home, ['open', '--split', 'right', path])
+  if (openFiles === 'tern' || editor.length === 0) return null
+  const command = [...editor, path]
+  if (block) return () => inTern(open, home, ['split', env.TERN_PANE?.trim() || '@focused', 'right', '--', ...command])
+  if (env.TMUX?.trim()) return () => open(['tmux', 'split-window', '-h', '--', ...command])
+
+  return null
+}
+
 /** What a host can ask of the file system: a path's stat, or null when it is gone, and whether it can be run. */
 export type PathProbe = {
   stat(path: string): Promise<{ isFile(): boolean } | null>
@@ -39,15 +85,19 @@ export type PathProbe = {
 
 const OPEN_TIMEOUT_MS = 10_000
 
-/** Opens a link, or a path as `openCommands` decides. Returns why it could not, or null. */
+/**
+ * Opens a link in the browser, or a path. A file opens beside the session as `place` says, and with the system's app
+ * as `openCommands` decides when that fails or `place` names no way. Returns why it could not, or null.
+ */
 export async function openTarget(
   run: Run,
   probe: PathProbe,
   target: string,
   root: string,
   home: string,
+  place: OpenPlace,
 ): Promise<string | null> {
-  const open = (argv: string[]) => run(argv, { cwd: '/', timeoutMs: OPEN_TIMEOUT_MS })
+  const open: Open = argv => run(argv, { cwd: '/', timeoutMs: OPEN_TIMEOUT_MS })
   const failure = (r: { code: number; stderr: string }) => r.stderr.trim() || `open exited ${r.code}`
   if (/^https?:\/\//.test(target)) {
     const r = await open(['open', target])
@@ -59,6 +109,8 @@ export async function openTarget(
   const isFile = info.isFile()
   const isExecutable = isFile && (await probe.isExecutable(path))
   const { argv, fallback } = openCommands(path, isFile, isExecutable)
+  const beside = fallback && besideOf(path, place, home, open)
+  if (beside && (await beside()).code === 0) return null
   const r = await open(argv)
   const retry = r.code !== 0 && fallback ? await open(fallback) : r
 

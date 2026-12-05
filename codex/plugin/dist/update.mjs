@@ -1629,6 +1629,38 @@ function numberList(prs) {
   return numbers.length === 0 ? last ?? "" : `${numbers.join(", ")} and ${last}`;
 }
 
+// ../hooks/gh.ts
+var CANDIDATES = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+var GH_TIMEOUT_MS = 2e4;
+var UNSTARTABLE_CODE = -1;
+var TIMED_OUT_CODE = -2;
+function ghFinder(exec) {
+  let found = null;
+  return {
+    find: async () => {
+      if (found) return found;
+      for (const candidate of CANDIDATES) {
+        const r = await exec([candidate, "--version"], { cwd: "/", timeoutMs: 5e3 });
+        if (r.code !== UNSTARTABLE_CODE) {
+          found = candidate;
+          return found;
+        }
+      }
+      return null;
+    },
+    forget: () => {
+      found = null;
+    }
+  };
+}
+function ghIn(exec, bin, cwd, onUnstartable) {
+  return async (args) => {
+    const r = await exec([bin, ...args], { cwd: cwd || "/", timeoutMs: GH_TIMEOUT_MS });
+    if (r.code === UNSTARTABLE_CODE) onUnstartable();
+    return { exitCode: r.code, stdout: r.stdout, stderr: r.stderr };
+  };
+}
+
 // ../hooks/open-targets.ts
 function baseName(path) {
   return path.replace(/\/+$/, "").split("/").pop() ?? path;
@@ -1638,13 +1670,30 @@ function localPath(raw, root, home) {
   if (raw.startsWith("/")) return raw;
   return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
 }
+var SYSTEM_PLACE = { env: {}, openFiles: "system" };
 var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
 function openCommands(path, isFile, isExecutable) {
   if (!isFile || isExecutable || LAUNCHES.test(path)) return { argv: ["open", "-R", path], fallback: null };
   return { argv: ["open", path], fallback: ["open", "-t", path] };
 }
+async function inTern(open2, home, args) {
+  const r = await open2(["tern", ...args]);
+  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
+  return isUnstarted ? open2([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
+}
+function besideOf(path, { env, openFiles }, home, open2) {
+  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
+  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
+  if (openFiles === "system") return null;
+  if (block && openFiles !== "editor") return () => inTern(open2, home, ["open", "--split", "right", path]);
+  if (openFiles === "tern" || editor.length === 0) return null;
+  const command = [...editor, path];
+  if (block) return () => inTern(open2, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
+  if (env.TMUX?.trim()) return () => open2(["tmux", "split-window", "-h", "--", ...command]);
+  return null;
+}
 var OPEN_TIMEOUT_MS = 1e4;
-async function openTarget(run2, probe, target, root, home) {
+async function openTarget(run2, probe, target, root, home, place) {
   const open2 = (argv2) => run2(argv2, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
   const failure = (r2) => r2.stderr.trim() || `open exited ${r2.code}`;
   if (/^https?:\/\//.test(target)) {
@@ -1657,6 +1706,8 @@ async function openTarget(run2, probe, target, root, home) {
   const isFile = info.isFile();
   const isExecutable = isFile && await probe.isExecutable(path);
   const { argv, fallback } = openCommands(path, isFile, isExecutable);
+  const beside = fallback && besideOf(path, place, home, open2);
+  if (beside && (await beside()).code === 0) return null;
   const r = await open2(argv);
   const retry = r.code !== 0 && fallback ? await open2(fallback) : r;
   return retry.code === 0 ? null : failure(retry);
@@ -1758,7 +1809,8 @@ var OMP_SUPPORT = {
   "suggested-goal": { kind: "full" },
   "all-sessions": { kind: "full" },
   "answers-together": { kind: "full" },
-  "send-answers": { kind: "full" }
+  "send-answers": { kind: "full" },
+  "open-files": { kind: "full" }
 };
 
 // ../hooks/clients.ts
@@ -1856,7 +1908,11 @@ var CLIENTS = {
       "suggested-goal": { kind: "full" },
       "all-sessions": { kind: "full" },
       "answers-together": { kind: "full" },
-      "send-answers": { kind: "full" }
+      "send-answers": { kind: "full" },
+      "open-files": {
+        kind: "different",
+        reason: "The desktop app runs no terminal, so its Claude Code has no Tern block or tmux pane to open a file beside, and a file opens in the app macOS assigns to its type."
+      }
     }
   },
   codex: {
@@ -2012,7 +2068,11 @@ var CLIENTS = {
         kind: "different",
         reason: "The Codex app reads a dialog answer only as a whole message, so a batch sends its dialog answers as one dialog reply and its other answers as a second message."
       },
-      "send-answers": { kind: "full" }
+      "send-answers": { kind: "full" },
+      "open-files": {
+        kind: "different",
+        reason: "Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type."
+      }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -3519,38 +3579,6 @@ function outAction(last, f) {
 }
 function isAgain(last, action, isOut) {
   return isRepeatOf(last, action) && (!isOut || last?.isRepeat === true);
-}
-
-// ../hooks/gh.ts
-var CANDIDATES = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
-var GH_TIMEOUT_MS = 2e4;
-var UNSTARTABLE_CODE = -1;
-var TIMED_OUT_CODE = -2;
-function ghFinder(exec) {
-  let found = null;
-  return {
-    find: async () => {
-      if (found) return found;
-      for (const candidate of CANDIDATES) {
-        const r = await exec([candidate, "--version"], { cwd: "/", timeoutMs: 5e3 });
-        if (r.code !== UNSTARTABLE_CODE) {
-          found = candidate;
-          return found;
-        }
-      }
-      return null;
-    },
-    forget: () => {
-      found = null;
-    }
-  };
-}
-function ghIn(exec, bin, cwd, onUnstartable) {
-  return async (args) => {
-    const r = await exec([bin, ...args], { cwd: cwd || "/", timeoutMs: GH_TIMEOUT_MS });
-    if (r.code === UNSTARTABLE_CODE) onUnstartable();
-    return { exitCode: r.code, stdout: r.stdout, stderr: r.stderr };
-  };
 }
 
 // ../hooks/pr-query.ts
@@ -9455,7 +9483,7 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
       () => false
     )
   };
-  const open2 = (s, target) => openTarget(deps.exec, files, target, s.root, s.home);
+  const open2 = async (s, target) => openTarget(deps.exec, files, target, s.root, s.home, await deps.openPlace?.() ?? SYSTEM_PLACE);
   return { wakeAfterSettle: wakeAfterSettle2, fetchPrsWhenDue, served, onPress, onHerdrFile, hostFor };
 }
 

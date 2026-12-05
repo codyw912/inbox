@@ -66,7 +66,7 @@ import { tabPrs } from './pr-fetch'
 import type { FetchAsk } from './pr-fetch'
 import { sessionHost } from './mod-session-host'
 import { refreshStatus, type StatusCall, type StatusRecords } from './status-records'
-import { configFolder, recordsFolder, statusRecords, type EngineCalls } from './mod-engine-calls'
+import { configFolder, openIn, recordsFolder, statusRecords, type EngineCalls } from './mod-engine-calls'
 import { startPress, wakeAfterSettle as wakeSessionAfterSettle } from './host-press'
 import type { Ask, CatchUpReply, SessionHost } from './session-host'
 import { callReport, MODEL } from './inbox-model'
@@ -95,7 +95,7 @@ import {
   TURN_BOX_TOOL,
   turnBoxText,
 } from './claude'
-import { pathProbe, placeChange, runOf, sessionFolder } from './mod-commands'
+import { placeChange, runOf, sessionFolder } from './mod-commands'
 import type { HerdrFile } from './herdr-press-file'
 import { applyHerdrFile } from './herdr-app'
 import {
@@ -112,7 +112,6 @@ import { listenForSharedPresses, publishShared, type SharedCalls } from './mod-s
 import { ago, cellWidth, turnReply } from './text'
 import { demoAfterPress, demoReplied, demoSent, type DemoSent } from './press-effects'
 import { isPressConfirmed, type Effect } from './press-reducer'
-import { openTarget } from './open-targets'
 import type { RowPress } from './presses'
 import { statusKeyRows, statusSelected } from './status-keys'
 import { footerError } from './view'
@@ -666,11 +665,7 @@ async function perform(
   surface: UiPressArgument['surface'],
 ): Promise<string | null> {
   try {
-    if (effect.kind === 'open') {
-      const calls = commandCalls($)
-      const [home, folder] = await Promise.all([calls.home(), sessionFolder(calls)])
-      return await openTarget(runOf(calls), pathProbe(calls), effect.target, folder ?? '', home ?? '')
-    }
+    if (effect.kind === 'open') return await openIn(commandCalls($), effect.target)
     const r = await $.ui.copy({ text: effect.text, surface })
     return r.isCopied ? null : COPY_FAILURES[r.reason]
   } catch (err) {
@@ -810,6 +805,14 @@ function commandCalls($: EngineInterface): EngineCalls {
     configDir: () => $.env.get('CLAUDE_CONFIG_DIR'),
     configHome: () => $.env.get('XDG_CONFIG_HOME'),
     read: path => $.fs.read(path),
+    openEnv: () =>
+      Promise.all([
+        $.env.get('TERN_PANE'),
+        $.env.get('TERN_WINDOW_PANE'),
+        $.env.get('TMUX'),
+        $.env.get('VISUAL'),
+        $.env.get('EDITOR'),
+      ]),
   }
 }
 

@@ -54,14 +54,36 @@ function localPath(raw, root, home) {
     return raw;
   return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
 }
+var SYSTEM_PLACE = { env: {}, openFiles: "system" };
 var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
 function openCommands(path, isFile, isExecutable) {
   if (!isFile || isExecutable || LAUNCHES.test(path))
     return { argv: ["open", "-R", path], fallback: null };
   return { argv: ["open", path], fallback: ["open", "-t", path] };
 }
+async function inTern(open, home, args) {
+  const r = await open(["tern", ...args]);
+  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
+  return isUnstarted ? open([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
+}
+function besideOf(path, { env, openFiles }, home, open) {
+  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
+  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
+  if (openFiles === "system")
+    return null;
+  if (block && openFiles !== "editor")
+    return () => inTern(open, home, ["open", "--split", "right", path]);
+  if (openFiles === "tern" || editor.length === 0)
+    return null;
+  const command = [...editor, path];
+  if (block)
+    return () => inTern(open, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
+  if (env.TMUX?.trim())
+    return () => open(["tmux", "split-window", "-h", "--", ...command]);
+  return null;
+}
 var OPEN_TIMEOUT_MS = 1e4;
-async function openTarget(run, probe, target, root, home) {
+async function openTarget(run, probe, target, root, home, place) {
   const open = (argv) => run(argv, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
   const failure = (r) => r.stderr.trim() || `open exited ${r.code}`;
   if (/^https?:\/\//.test(target)) {
@@ -75,6 +97,9 @@ async function openTarget(run, probe, target, root, home) {
   const isFile = info.isFile();
   const isExecutable = isFile && await probe.isExecutable(path);
   const { argv, fallback } = openCommands(path, isFile, isExecutable);
+  const beside = fallback && besideOf(path, place, home, open);
+  if (beside && (await beside()).code === 0)
+    return null;
   const r = await open(argv);
   const retry = r.code !== 0 && fallback ? await open(fallback) : r;
   return retry.code === 0 ? null : failure(retry);
@@ -453,7 +478,8 @@ var OMP_SUPPORT = {
   "suggested-goal": { kind: "full" },
   "all-sessions": { kind: "full" },
   "answers-together": { kind: "full" },
-  "send-answers": { kind: "full" }
+  "send-answers": { kind: "full" },
+  "open-files": { kind: "full" }
 };
 
 // ../hooks/clients.ts
@@ -551,7 +577,11 @@ var CLIENTS = {
       "suggested-goal": { kind: "full" },
       "all-sessions": { kind: "full" },
       "answers-together": { kind: "full" },
-      "send-answers": { kind: "full" }
+      "send-answers": { kind: "full" },
+      "open-files": {
+        kind: "different",
+        reason: "The desktop app runs no terminal, so its Claude Code has no Tern block or tmux pane to open a file beside, and a file opens in the app macOS assigns to its type."
+      }
     }
   },
   codex: {
@@ -707,7 +737,11 @@ var CLIENTS = {
         kind: "different",
         reason: "The Codex app reads a dialog answer only as a whole message, so a batch sends its dialog answers as one dialog reply and its other answers as a second message."
       },
-      "send-answers": { kind: "full" }
+      "send-answers": { kind: "full" },
+      "open-files": {
+        kind: "different",
+        reason: "Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type."
+      }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -8150,33 +8184,40 @@ function settingsPath(env) {
   const config = env.XDG_CONFIG_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.config` : "");
   return config ? `${config.replace(/\/+$/, "")}/inbox/config.json` : null;
 }
-function answerSettingsIn(text) {
+async function settingsIn(env, read) {
+  const path = settingsPath(env);
+  const text = path === null ? null : await read(path).catch(() => null);
   if (text === null)
-    return DEFAULT_ANSWER_SETTINGS;
+    return null;
   try {
     const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object")
-      return DEFAULT_ANSWER_SETTINGS;
-    const { answers, undoSeconds } = parsed;
-    const isUndoSet = typeof undoSeconds === "number" && undoSeconds >= 0 && undoSeconds <= MAX_UNDO_SECONDS;
-    return { answers: answers === "each" ? "each" : "together", undoMs: isUndoSet ? Math.round(undoSeconds * 1000) : 0 };
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
-    return DEFAULT_ANSWER_SETTINGS;
+    return null;
   }
 }
 async function readAnswerSettings(env, read) {
-  const path = settingsPath(env);
-  return answerSettingsIn(path === null ? null : await read(path).catch(() => null));
+  const settings = await settingsIn(env, read);
+  if (settings === null)
+    return DEFAULT_ANSWER_SETTINGS;
+  const { answers, undoSeconds } = settings;
+  const isUndoSet = typeof undoSeconds === "number" && undoSeconds >= 0 && undoSeconds <= MAX_UNDO_SECONDS;
+  return { answers: answers === "each" ? "each" : "together", undoMs: isUndoSet ? Math.round(undoSeconds * 1000) : 0 };
+}
+var OPEN_FILES = ["auto", "tern", "editor", "system"];
+async function readOpenFiles(env, read) {
+  const value = (await settingsIn(env, read))?.openFiles;
+  return OPEN_FILES.find((name) => name === value) ?? "auto";
 }
 
 // src/commands.ts
 import { constants } from "fs";
 import { access, stat } from "fs/promises";
-function openTarget2(run, target, root, home) {
+function openTarget2(run, target, root, home, place) {
   return openTarget(run, {
     stat: (path) => stat(path).catch(() => null),
     isExecutable: (path) => access(path, constants.X_OK).then(() => true, () => false)
-  }, target, root, home);
+  }, target, root, home, place);
 }
 async function copyToClipboard(text) {
   const candidates = process.platform === "darwin" ? [["pbcopy"]] : process.platform === "win32" ? [["clip"]] : [["wl-copy"], ["xclip", "-selection", "clipboard"]];
@@ -15684,7 +15725,7 @@ function sessionCalls(context) {
         const why = await sendToAgent(ctx, text);
         return why === null ? { state: "accepted", queuedId: null } : { state: "rejected", reason: why };
       },
-      perform: async (_s, effect) => effect.kind === "copy" ? deps.copy(effect.text) : openTarget2(run, effect.target, ctx.cwd, deps.home),
+      perform: async (_s, effect) => effect.kind === "copy" ? deps.copy(effect.text) : openTarget2(run, effect.target, ctx.cwd, deps.home, await deps.openPlace?.() ?? SYSTEM_PLACE),
       refreshPrs: () => prFetches.fetchNow(id, () => fetchPrs(hostFor(ctx), true, true)),
       gh: {
         shared: {
@@ -16031,6 +16072,10 @@ var defaultDeps = {
   newId: randomUUID,
   settleWindowMs: SETTLED_MS,
   answers: () => readAnswerSettings(process.env, (path) => readFile4(path, "utf8")),
+  openPlace: async () => ({
+    env: process.env,
+    openFiles: await readOpenFiles(process.env, (path) => readFile4(path, "utf8"))
+  }),
   home: homedir(),
   isNextBuild: existsSync(join5(dirname4(dirname4(fileURLToPath2(import.meta.url))), NEXT_BUILD_MARK)),
   comparePage: join5(dirname4(fileURLToPath2(import.meta.url)), COMPARE_PAGE_FILE),

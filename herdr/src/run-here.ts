@@ -1,6 +1,6 @@
 import type { Feedback } from '../../hooks/feedback'
 import type { Run } from '../../hooks/gh'
-import { openTarget } from '../../hooks/open-targets'
+import { openTarget, SYSTEM_PLACE } from '../../hooks/open-targets'
 import type { PathProbe } from '../../hooks/open-targets'
 import type { Effect } from '../../hooks/press-reducer'
 import { pendingResult } from '../../hooks/pressed'
@@ -52,7 +52,8 @@ export async function runHere(effects: readonly HereEffect[], pending: LocalResu
       io.copy(e.text)
       continue
     }
-    const error = await openTarget(io.run, io.probe, e.target, io.projectFolder ?? '/', io.home)
+    // The look runs in Herdr's process, which cannot read the session's environment, so files open in the system's app.
+    const error = await openTarget(io.run, io.probe, e.target, io.projectFolder ?? '/', io.home, SYSTEM_PLACE)
     if (error === null) continue
     parts[i] = { ...parts[i]!, error }
     return { ...pending, state: 'failed', parts: parts.slice(0, i + 1) }

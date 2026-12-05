@@ -1,3 +1,5 @@
+import type { OpenFiles } from './open-targets'
+
 /**
  * How the person's answers and Fixes go to the agent: `together` waits for the session's other answers and sends them
  * as one message, `each` sends each one alone once its Undo ends.
@@ -24,29 +26,49 @@ function settingsPath(env: Readonly<Record<string, string | undefined>>): string
 }
 
 /**
- * The answer settings in the settings file's text, or the defaults when there is no file. `answers` reads together
- * unless it is `"each"`. `undoSeconds` reads 0 unless it is a number from 0 to 30.
+ * The settings in the file `settingsPath` names, read with the host's own `read`, or null when the file is missing,
+ * unreadable or holds no JSON object.
  */
-function answerSettingsIn(text: string | null): AnswerSettings {
-  if (text === null) return DEFAULT_ANSWER_SETTINGS
+async function settingsIn(
+  env: Readonly<Record<string, string | undefined>>,
+  read: (path: string) => Promise<string>,
+): Promise<Record<string, unknown> | null> {
+  const path = settingsPath(env)
+  const text = path === null ? null : await read(path).catch(() => null)
+  if (text === null) return null
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_ANSWER_SETTINGS
-    const { answers, undoSeconds } = parsed as Record<string, unknown>
-    const isUndoSet = typeof undoSeconds === 'number' && undoSeconds >= 0 && undoSeconds <= MAX_UNDO_SECONDS
 
-    return { answers: answers === 'each' ? 'each' : 'together', undoMs: isUndoSet ? Math.round(undoSeconds * 1000) : 0 }
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch {
-    return DEFAULT_ANSWER_SETTINGS
+    return null
   }
 }
 
-/** The answer settings from the file `settingsPath` names, read with the host's own `read`. A missing or unreadable file reads the defaults. */
+/**
+ * The answer settings in the settings file, or the defaults without one. `answers` reads together unless it is
+ * `"each"`. `undoSeconds` reads 0 unless it is a number from 0 to 30.
+ */
 export async function readAnswerSettings(
   env: Readonly<Record<string, string | undefined>>,
   read: (path: string) => Promise<string>,
 ): Promise<AnswerSettings> {
-  const path = settingsPath(env)
+  const settings = await settingsIn(env, read)
+  if (settings === null) return DEFAULT_ANSWER_SETTINGS
+  const { answers, undoSeconds } = settings
+  const isUndoSet = typeof undoSeconds === 'number' && undoSeconds >= 0 && undoSeconds <= MAX_UNDO_SECONDS
 
-  return answerSettingsIn(path === null ? null : await read(path).catch(() => null))
+  return { answers: answers === 'each' ? 'each' : 'together', undoMs: isUndoSet ? Math.round(undoSeconds * 1000) : 0 }
+}
+
+const OPEN_FILES: readonly OpenFiles[] = ['auto', 'tern', 'editor', 'system']
+
+/** How Open steps open files, `openFiles` in the settings file. A missing file or value, or any other value, reads `auto`. */
+export async function readOpenFiles(
+  env: Readonly<Record<string, string | undefined>>,
+  read: (path: string) => Promise<string>,
+): Promise<OpenFiles> {
+  const value = (await settingsIn(env, read))?.openFiles
+
+  return OPEN_FILES.find(name => name === value) ?? 'auto'
 }

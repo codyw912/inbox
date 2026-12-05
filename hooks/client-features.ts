@@ -71,3 +71,4 @@ export type FeatureId =
   | 'all-sessions'
   | 'answers-together'
   | 'send-answers'
+  | 'open-files'

@@ -26,8 +26,9 @@ import { TOOL_FIELDS } from '../../hooks/tool-schemas'
 import type { AgentTool, ToolAnswer } from '../../hooks/tools'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
-import { readAnswerSettings } from '../../hooks/answers-setting'
+import { readAnswerSettings, readOpenFiles } from '../../hooks/answers-setting'
 import type { AnswerSettings } from '../../hooks/answers-setting'
+import type { OpenPlace } from '../../hooks/open-targets'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
@@ -74,6 +75,8 @@ export type HostDeps = {
   settleWindowMs: number
   /** How the person's answers go, from their settings file. A host without one, as in tests, reads together. */
   answers?: () => Promise<AnswerSettings>
+  /** Where files open: omp's own environment and the person's `openFiles`. Without it, as in tests, the system's app. */
+  openPlace?: () => Promise<OpenPlace>
   home: string
   /** Whether the installed extension's folder holds `NEXT_BUILD_MARK`, which adds "next" to the version label and keeps Status call records. */
   isNextBuild: boolean
@@ -120,6 +123,10 @@ const defaultDeps: HostDeps = {
   newId: randomUUID,
   settleWindowMs: SETTLED_MS,
   answers: () => readAnswerSettings(process.env, path => readFile(path, 'utf8')),
+  openPlace: async () => ({
+    env: process.env,
+    openFiles: await readOpenFiles(process.env, path => readFile(path, 'utf8')),
+  }),
   home: homedir(),
   isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
   comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),

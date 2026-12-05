@@ -23,6 +23,7 @@ import type { StatusRecords, RecordFiles } from '../../hooks/status-records'
 import { screenTabOf } from '../../hooks/tabs'
 import { version } from '../package.json'
 import { openTarget } from './commands'
+import { SYSTEM_PLACE } from '../../hooks/open-targets'
 import { exclusiveRun, pruneSessions, readState, updateState } from './state'
 import type { OmpState } from './state'
 import { OMP } from './texts'
@@ -232,7 +233,9 @@ export function sessionCalls(context: HostContext) {
         return why === null ? { state: 'accepted', queuedId: null } : { state: 'rejected', reason: why }
       },
       perform: async (_s, effect) =>
-        effect.kind === 'copy' ? deps.copy(effect.text) : openTarget(run, effect.target, ctx.cwd, deps.home),
+        effect.kind === 'copy'
+          ? deps.copy(effect.text)
+          : openTarget(run, effect.target, ctx.cwd, deps.home, (await deps.openPlace?.()) ?? SYSTEM_PLACE),
       refreshPrs: () => prFetches.fetchNow(id, () => fetchPrs(hostFor(ctx), true, true)),
       gh: {
         shared: {

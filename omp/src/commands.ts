@@ -3,9 +3,16 @@ import { access, stat } from 'node:fs/promises'
 
 import type { Run } from '../../hooks/gh'
 import { openTarget as openWith } from '../../hooks/open-targets'
+import type { OpenPlace } from '../../hooks/open-targets'
 
-/** Opens a link, or a path as `openCommands` decides. Returns why it could not, or null. */
-export function openTarget(run: Run, target: string, root: string, home: string): Promise<string | null> {
+/** Opens a link, or a path as `openWith` decides for `place`. Returns why it could not, or null. */
+export function openTarget(
+  run: Run,
+  target: string,
+  root: string,
+  home: string,
+  place: OpenPlace,
+): Promise<string | null> {
   return openWith(
     run,
     {
@@ -19,6 +26,7 @@ export function openTarget(run: Run, target: string, root: string, home: string)
     target,
     root,
     home,
+    place,
   )
 }
 

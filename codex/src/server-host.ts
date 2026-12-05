@@ -6,7 +6,7 @@ import { ghFinder, ghIn } from '../../hooks/gh'
 import { isCompareInBackground } from '../../hooks/press-messages'
 import { isPrPress } from '../../hooks/pr-press'
 import type { PrPress } from '../../hooks/pr-press'
-import { openTarget } from '../../hooks/open-targets'
+import { openTarget, SYSTEM_PLACE } from '../../hooks/open-targets'
 import type { PathProbe } from '../../hooks/open-targets'
 import type { RowPress } from '../../hooks/presses'
 import { turnEnded, turnStarted } from '../../hooks/session-turns'
@@ -241,7 +241,8 @@ export function makeSessionHost(
         () => false,
       ),
   }
-  const open = (s: SessionState, target: string) => openTarget(deps.exec, files, target, s.root, s.home)
+  const open = async (s: SessionState, target: string) =>
+    openTarget(deps.exec, files, target, s.root, s.home, (await deps.openPlace?.()) ?? SYSTEM_PLACE)
 
   return { wakeAfterSettle, fetchPrsWhenDue, served, onPress, onHerdrFile, hostFor }
 }

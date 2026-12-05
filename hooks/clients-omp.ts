@@ -103,4 +103,5 @@ export const OMP_SUPPORT: Record<FeatureId, Support> = {
   'all-sessions': { kind: 'full' },
   'answers-together': { kind: 'full' },
   'send-answers': { kind: 'full' },
+  'open-files': { kind: 'full' },
 }

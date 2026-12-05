@@ -117,6 +117,11 @@ export const CLIENTS: Record<ClientId, Client> = {
       'all-sessions': { kind: 'full' },
       'answers-together': { kind: 'full' },
       'send-answers': { kind: 'full' },
+      'open-files': {
+        kind: 'different',
+        reason:
+          'The desktop app runs no terminal, so its Claude Code has no Tern block or tmux pane to open a file beside, and a file opens in the app macOS assigns to its type.',
+      },
     },
   },
   codex: {
@@ -296,6 +301,11 @@ export const CLIENTS: Record<ClientId, Client> = {
           'The Codex app reads a dialog answer only as a whole message, so a batch sends its dialog answers as one dialog reply and its other answers as a second message.',
       },
       'send-answers': { kind: 'full' },
+      'open-files': {
+        kind: 'different',
+        reason:
+          'Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type.',
+      },
     },
   },
   omp: { support: OMP_SUPPORT },

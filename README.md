@@ -145,14 +145,14 @@ reply writes it. When that call fails, the page says so.
 
 Questions the agent asked you, and tasks only you can do.
 
-The agent doesn't have to do anything special to put a question here. After
-each reply, a model reads what the agent wrote and records each question in
-it, with its possible answers. The agent's recommended answer comes first.
+After each reply, a model records each question the agent asked, with its
+possible answers, the agent's recommended answer first.
 Answers go together once nothing else waits on you, or now with Send answers
 (`s`). `{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
-`{"undoSeconds": 5}` holds each answer 5 seconds (up to 30) for Undo.
-You can also type your
-own reply, or press Explain to have the agent say more before you decide.
+`{"undoSeconds": 5}` gives each answer 5 s of Undo.
+`{"openFiles": "auto"}` opens an Open step's file in a Tern block, else `$EDITOR`
+in tmux, else its app; `"tern"`, `"editor"` or `"system"` picks one. You can
+also type a reply, or press Explain to have the agent say more first.
 
 When a question is a design choice, such as two layouts or two ways to build a
 feature, Compare has the agent try each answer against your code and make a
