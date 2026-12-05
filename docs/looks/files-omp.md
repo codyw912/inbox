@@ -13,7 +13,7 @@ Part of [the look map](../looks.md#files).
 | `omp/src/host-turns.ts` | omp host. The handlers for omp's session and turn events: a session's start and shutdown, a prompt's arrival, the reply, and the turn's end. |
 | `omp/src/host-activity.ts` | omp host. The handlers for the main agent's activity: subagent frames, tool calls, and bash calls that wait on Herdr delegates. |
 | `omp/src/host-panel.ts` | omp host. The `Inbox` calls the panel makes on the host, and the live source the panel draws from. |
-| `omp/src/host-views.ts` | omp host. Runs review in omp's ask card, and draws the band in Tern and the `/inbox full` panel as pi-tui nodes, with the pi-tui calls `host.ts` passes in. In Tern it maps the panel's description from `panel-native.ts` to Tern's own nodes (tabs, cards, buttons, sections, keycaps), each click reaching the target `handleClick` reads, and draws the tabs that still paint as text nodes a click reaches. It imports no omp package. |
+| `omp/src/host-views.ts` | omp host. Draws the band in Tern and the inbox panel as pi-tui nodes, with the pi-tui calls `host.ts` passes in. In Tern it maps the panel's description from `panel-native.ts` to Tern's own nodes (tabs, cards, buttons, sections, keycaps), each click reaching the target `handleClick` reads, and draws the tabs that still paint as text nodes a click reaches. It imports no omp package. |
 | `omp/src/panel-spans.ts` | omp host. The panel's style in Tern, which draws tones as Tern's tones and marks the spans a click reaches, and the reader that turns its lines into Tern spans. It imports no omp package. |
 | `omp/src/omp-messages.ts` | omp host. Reads omp's messages and session branch: a message's text, why a turn stopped, the conversation as turns, and the line under a `record` or `close` call. |
 | `omp/src/tool-calls.ts` | omp host. What an omp tool call and its result say: the call's activity line, an `ask` call's questions from either input shape, and how an `ask` dialog ended. It imports no omp package. |
@@ -45,6 +45,3 @@ Part of [the look map](../looks.md#files).
 | `omp/dist/host.js` | omp host. The committed bundle, which `omp/package.json` lists under `omp.extensions`. |
 | `omp/package.json` | omp host. The plugin's version, `omp.extensions`, and the build, check, test and type scripts. |
 | `.omp-plugin/marketplace.json` | omp host. The omp marketplace, which points at `omp/`. omp reads it before `.claude-plugin/marketplace.json`, which Claude Code reads. |
-| `omp/src/decision-session.ts` | The open questions, tasks and findings of the current session, and `answer`, which sends the replies to questions as one message and runs the presses on tasks and findings. |
-| `omp/src/decision-view.ts` | Turns the open items into omp's ask card questions and the band's summary line, and the card's answers into replies and presses. It imports no omp package. |
-| `omp/src/decision-replies.ts` | Projects open questions and commits the reviewed replies as one delivery. |

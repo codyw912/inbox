@@ -1716,7 +1716,6 @@ var OMP_SUPPORT = {
   },
   "herdr-sidebar": { kind: "full" },
   "herdr-look": { kind: "full" },
-  "omp-decisions": { kind: "full" },
   "herdr-open": { kind: "full" },
   "herdr-install": { kind: "full" },
   "status-children": {
@@ -1816,7 +1815,6 @@ var CLIENTS = {
       },
       "herdr-sidebar": { kind: "full" },
       "herdr-look": { kind: "full" },
-      "omp-decisions": { kind: "unsupported", reason: "Uses omp\u2019s composer." },
       "herdr-open": { kind: "full" },
       "herdr-install": { kind: "full" },
       "status-children": { kind: "full" },
@@ -1938,7 +1936,6 @@ var CLIENTS = {
         kind: "different",
         reason: "Codex runs no hook when a session ends, so its published file stays."
       },
-      "omp-decisions": { kind: "unsupported", reason: "Uses omp\u2019s composer." },
       "herdr-open": {
         kind: "unsupported",
         reason: "The Codex CLI has no action that opens the inbox. A Codex plugin adds skills, MCP servers and hooks but no slash command, and the Inbox tab shows only in the Codex app. A `$inbox` skill that has the model call an MCP tool could open the Herdr look, but only after a model turn, so the press could not show what it did at once. It is left as an option."

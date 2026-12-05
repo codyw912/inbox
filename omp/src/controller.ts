@@ -10,9 +10,9 @@ import { READING_TEXT } from '../../hooks/banners'
 import { timedChangeAt, RUNNING_FRAME_MS, withListInput } from '../../hooks/timing'
 import type { Holds } from '../../hooks/timing'
 import type { ShownTab } from '../../hooks/tabs'
-import { INITIAL_UI, drawPanel, holdsOf, isAnimating, noticeFor, tallestTabHeight } from './panel'
+import { INITIAL_UI, drawPanel, holdsOf, isAnimating, noticeFor, openingTab, tallestTabHeight } from './panel'
 import type { PanelPress, PanelScreen, PanelUi, Style } from './panel'
-import { afterHandOff, handleClick, handleKey, isLineWaiting } from './panel-keys'
+import { afterHandOff, handleClick, handleKey, isLineWaiting, withTab } from './panel-keys'
 import type { KeyResult } from './panel-keys'
 import { describePanel } from './panel-native'
 import type { NativePanel } from './panel-native'
@@ -55,8 +55,13 @@ type PanelDeps = {
   source: PanelSource
   style: Style
   now(): number
-  /** When the person asked for the panel. Its first tab shows from then, so a row the demo closes as it starts stays. */
+  /**
+   * When the person asked for the panel. It opens then on the first tab with something waiting, else the Status, so a
+   * row the demo closes as it starts stays.
+   */
   openedAt: number
+  /** How long a pressed row shows its result before it settles. The panel waits this long before it closes itself. */
+  settleWindowMs: number
   requestRender(): void
   /** Closes the panel. */
   close(): void
@@ -86,7 +91,9 @@ export type Panel = {
 
 /**
  * The open panel: the cached screen, the person's ui state, and the work a key starts. A redraw timer runs only while
- * something on the screen moves by itself.
+ * something on the screen moves by itself. A panel that opens with asks waiting closes itself once the person's presses
+ * in it answer the last one, after the settle window so the result shows, unless they turned to another tab or opened
+ * a reply field since it opened.
  */
 export function createPanel(deps: PanelDeps): Panel {
   const { source, style, timers } = deps
@@ -105,6 +112,21 @@ export function createPanel(deps: PanelDeps): Panel {
    */
   let heldHeight: number | null = null
   const stops: (() => void)[] = []
+  /** Whether the panel still closes itself once the person's presses answer the last ask. */
+  let isClosingWhenAnswered = false
+  let answeredClose: unknown = null
+  const stopAnsweredClose = () => {
+    if (answeredClose !== null) timers.stop(answeredClose)
+    answeredClose = null
+  }
+  const closeWhenAnswered = () => {
+    stopAnsweredClose()
+    if (!isClosingWhenAnswered || screen?.view.needsYou.count !== 0) return
+    answeredClose = timers.every(() => {
+      stopAnsweredClose()
+      if (isClosingWhenAnswered && screen?.view.needsYou.count === 0) deps.close()
+    }, deps.settleWindowMs)
+  }
 
   const syncFrames = () => {
     const hasFrames =
@@ -149,7 +171,9 @@ export function createPanel(deps: PanelDeps): Panel {
       return
     }
     screen = next
-    const followed = followRows(next, ui, seen, isOpening, deps.now())
+    const shown = isOpening ? withTab(ui, openingTab(next), deps.openedAt) : ui
+    if (isOpening) isClosingWhenAnswered = next.view.needsYou.count > 0
+    const followed = followRows(next, shown, seen, isOpening, deps.now())
     ui = pressedId === undefined ? followed.ui : afterHandOff(next, followed.ui, pressedId, deps.now())
     seen = followed.seen
     isOpening = false
@@ -198,11 +222,16 @@ export function createPanel(deps: PanelDeps): Panel {
     const notice = noticeFor(outcome, now)
     if (notice) ui = { ...ui, notice }
     await refresh(wasWaiting ? rowId : undefined)
+    closeWhenAnswered()
   }
 
   /** Takes what a key or click did: the panel's new state, and the press or close it asks for. */
   function apply(result: KeyResult) {
     ui = { ...result.ui, listInput: withListInput(ui.listInput, deps.now()) }
+    if (ui.tab !== 'needsYou' || ui.typing !== null) {
+      isClosingWhenAnswered = false
+      stopAnsweredClose()
+    }
     source.shown(ui.tab, holdsOf(ui))
     if (result.close) deps.close()
     if (result.press) void press(result.press)
@@ -278,6 +307,7 @@ export function createPanel(deps: PanelDeps): Panel {
       frames = null
       if (timedChange !== null) timers.stop(timedChange.timer)
       timedChange = null
+      stopAnsweredClose()
     },
   }
 }

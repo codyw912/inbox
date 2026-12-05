@@ -34,22 +34,22 @@ test('the demo says its presses send nothing', () => {
   expect(text(screenOf({ isDemo: true }), INITIAL_UI)).toContain('Buttons here send nothing.')
 })
 
-test('the band shows the counts with their labels at full brightness, and how to open the inbox', () => {
+test('the band shows the counts with their labels at full brightness and the shortcut, and nothing while all is well', () => {
   const screen = screenOf()
   const line = bandLines(screen, 80, NOW, style)[0]!
   const dimmed = [...line.matchAll(/\x1b\[2m(.*?)\x1b\[22m/g)].map(m => m[1])
   expect(strip(line)).toContain(`Asks ${screen.view.needsYou.count}`)
   expect(strip(line)).toContain(`Finds ${screen.view.findings.count}`)
   expect(dimmed.some(t => t?.includes('Asks') || t?.includes('Finds'))).toBe(false)
-  expect(strip(line)).toContain('/inbox to open')
+  expect(strip(line)).toMatch(/Ctrl\+Alt\+I $/)
+  expect(strip(bandLines(screen, 50, NOW, style)[0]!)).toMatch(/\/inbox $/)
   const empty = { ...screenOf(), view: sessionView(emptyState('s'), NOW, SETTLED_MS) }
-  expect([...bandLines(empty, 80, NOW, style)[0]!.matchAll(/\x1b\[2m(.*?)\x1b\[22m/g)].map(m => m[1])).toContain(
-    'Nothing needed',
-  )
+  expect(bandLines(empty, 80, NOW, style)).toEqual([])
   const withPr = { ...empty, view: { ...empty.view, prs: { ...empty.view.prs, count: 1 } } }
   expect(strip(bandLines(withPr, 80, NOW, style)[0]!)).toContain('PRs 1')
   const failed = { ...empty, view: { ...empty.view, status: { ...empty.view.status, error: 'failed' } } }
   expect(strip(bandLines(failed, 80, NOW, style)[0]!)).toContain('May be out of date')
+  expect(strip(bandLines(failed, 80, NOW, style)[0]!)).toContain('Ctrl+Alt+I')
   expect(text(failed, INITIAL_UI)).toContain('May be out of date')
   expect(strip(bandLines({ ...empty, isReadFailed: true }, 80, NOW, style)[0]!)).toContain('May be out of date')
 })

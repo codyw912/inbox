@@ -75,7 +75,6 @@ export const CLIENTS: Record<ClientId, Client> = {
       },
       'herdr-sidebar': { kind: 'full' },
       'herdr-look': { kind: 'full' },
-      'omp-decisions': { kind: 'unsupported', reason: 'Uses omp’s composer.' },
       'herdr-open': { kind: 'full' },
       'herdr-install': { kind: 'full' },
       'status-children': { kind: 'full' },
@@ -210,7 +209,6 @@ export const CLIENTS: Record<ClientId, Client> = {
         kind: 'different',
         reason: 'Codex runs no hook when a session ends, so its published file stays.',
       },
-      'omp-decisions': { kind: 'unsupported', reason: 'Uses omp’s composer.' },
       'herdr-open': {
         kind: 'unsupported',
         reason:

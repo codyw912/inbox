@@ -119,7 +119,7 @@ The PRs tab needs the GitHub CLI, `gh`, signed in.
 
 ## Using it
 
-Type `/inbox` in Claude Code or `/inbox full` in omp, or open the Inbox tab in the ChatGPT app. The
+Type `/inbox` in Claude Code or omp, or open the Inbox tab in the ChatGPT app. The
 inbox has four tabs: Status, Asks, Finds and PRs.
 
 ### Status
@@ -219,7 +219,9 @@ Help lists the keys and what each mark means.
 - **ChatGPT app:** you click, or press the same keys as in the terminal. The
   tab shows no letters.
 - **Herdr app:** see [Herdr app pane](#herdr-app-pane).
-- **omp:** Ctrl+Alt+I opens question review at the prompt. `/inbox full` opens the four-tab panel, and Esc closes it.
+- **omp:** a line above the prompt shows what waits, and only then. Ctrl+Alt+I or
+  `/inbox` opens the four-tab panel on the first tab with something waiting, and
+  Esc closes it. It closes by itself once you answer the last question or task.
   Each action shows the letter that runs it, and Reply is `t`. Arrow keys move
   between rows and between a row's buttons, and enter presses the focused
   button. Tab, or the number keys, switch tabs. On the Status, `j` and `k`

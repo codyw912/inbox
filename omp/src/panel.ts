@@ -10,7 +10,7 @@ import { DEMO_NOTICE, bannerOf, stopBanner, tabBarBanners, stopFix, stopText } f
 import { QUEUED_AFTER_MS, SETTLED_MS, heldReplies, nextFoldAt } from '../../hooks/timing'
 import type { ListInput } from '../../hooks/timing'
 import { shownTabs, isRowTab } from '../../hooks/tabs'
-import { bandCounts, noCountsText } from '../../hooks/band'
+import { bandCounts, isMaybeStale, noCountsText } from '../../hooks/band'
 import { footerError } from '../../hooks/view'
 import { statusSelected } from '../../hooks/status-keys'
 import { seenSubjectIds } from '../../hooks/status-page'
@@ -355,20 +355,38 @@ export function tallestTabHeight(
   return Math.max(...heights)
 }
 
-/** The band above the prompt: the counts, and under them why the last turn stopped. */
+/** The tab the panel opens on: the first with something waiting, else Asks while a stop waits there, else the Status. */
+export function openingTab(screen: PanelScreen): ShownTab {
+  return bandCounts(screen.view)[0]?.id ?? (screen.stop ? 'needsYou' : 'overview')
+}
+
+/**
+ * The band above the prompt, only while something needs the person: the counts, or "May be out of date" while rows may
+ * be missing, with the shortcut that opens the panel unless `isShortcutShown` is false, and under them why the last
+ * turn stopped. Nothing while nothing waits and nothing is wrong.
+ */
 export function bandLines(
   screen: PanelScreen,
   width: number,
   now: number,
   style: Style,
-  shortcut = '/inbox to open ',
+  isShortcutShown = true,
 ): string[] {
   const counts = bandCounts(screen.view).map(c => `${c.label} ${style.tone(c.id, String(c.count))}`)
-  const left = ` ${counts.length > 0 ? counts.join(` ${style.tone('sep', '·')} `) : style.dim(noCountsText(screen.view, screen.isReadFailed))}`
-  const countLine = spread(left, style.dim(shortcut), width)
+  const isStale = counts.length === 0 && isMaybeStale(screen.view, screen.isReadFailed)
+  const left = isStale
+    ? style.dim(noCountsText(screen.view, screen.isReadFailed))
+    : counts.join(` ${style.tone('sep', '·')} `)
+  const shortcut = isShortcutShown ? style.dim(width < 60 ? '/inbox ' : 'Ctrl+Alt+I ') : ''
+  const lines = left === '' ? [] : [spread(` ${left}`, shortcut, width)]
   const { stop } = screen
-  if (!stop) return [countLine]
-  const stopLine = ` ${style.tone('error', `Stopped ${ago(now - stop.at)}:`)} ${stopText(stop)}. ${style.dim(stopFix(stop))}`
+  if (stop)
+    lines.push(
+      fit(
+        ` ${style.tone('error', `Stopped ${ago(now - stop.at)}:`)} ${stopText(stop)}. ${style.dim(stopFix(stop))}`,
+        width,
+      ),
+    )
 
-  return [countLine, fit(stopLine, width)]
+  return lines
 }

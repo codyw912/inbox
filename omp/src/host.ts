@@ -27,19 +27,17 @@ import type { AgentTool, ToolAnswer } from '../../hooks/tools'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
-import { sessionView } from '../../hooks/session-view'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
 import type { Panel } from './controller'
 import { demoSource } from './demo'
-import { bandNode, panelNode, runReview } from './host-views'
+import { bandNode, panelNode } from './host-views'
 import { styleOf } from './theme'
 import { ternStyle } from './panel-spans'
 import type { OmpState } from './state'
 import { useQuestionHistory } from './state'
 import { questionHistoryPlace } from './question-history'
 import type { HistoryPlace } from '../../hooks/history-store'
-import { decisionSessions } from './decision-session'
 import { OMP, TOOL_LABELS } from './texts'
 import { activityHandlers } from './host-activity'
 import { isUnattended, sessionIdOf } from './host-context'
@@ -305,24 +303,8 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   const sessions = sessionCalls(context)
   const { change } = sessions
   const turns = turnHandlers(context, sessions)
-  const decisions = decisionSessions(ctx => ({
-    ...sessions.hostFor(ctx),
-    rows: s => {
-      const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS)
-      return [...needsYou.tasks, ...findings.rows].filter(r => r.state.is !== 'settled')
-    },
-    press: p => inbox.press(ctx, p, NO_HOLDS).then(outcome => outcome.error),
-  }))
-  const answer = async (ctx: ExtensionContext) => {
-    const review = decisions.start(ctx)
-    if (review) await runReview(ctx.ui, review)
-  }
-  pi.registerShortcut('ctrl+alt+i', { description: 'Answer inbox questions from the composer', handler: answer })
-  context.saved = decisions.saved
-  const start = (ctx: ExtensionContext, parentFile?: string) => {
-    decisions.start(ctx)
-    return turns.start(ctx, parentFile)
-  }
+  pi.registerShortcut('ctrl+alt+i', { description: 'Open the inbox', handler: ctx => openInbox(ctx) })
+  const { start } = turns
   const activity = activityHandlers(context, sessions)
   const herdrAsk = ompHerdrAsk(deps.herdrTarget, context.memory, () => {
     for (const listeners of context.listeners.values()) for (const listener of listeners) listener()
@@ -344,10 +326,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
   // A `/btw` promotion, a fork from an entry and a command's branch give the session a new id, with the old file as
   // `previousSessionFile`. A `/branch` in the same file keeps the id, and the fork step then finds nothing to copy.
   pi.on('session_branch', (event, ctx) => start(ctx, event.previousSessionFile))
-  pi.on('session_shutdown', async (event, ctx) => {
-    decisions.stop(ctx)
-    await turns.onSessionShutdown(event, ctx)
-  })
+  pi.on('session_shutdown', turns.onSessionShutdown)
   pi.on('before_agent_start', turns.onBeforeAgentStart)
   pi.on('input', turns.onInput)
   pi.on('agent_start', (event, ctx) => {
@@ -401,14 +380,12 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
     ctx.ui.setWidget(
       BAND_KEY,
       (ui, theme) => {
-        const review = decisions.get(ctx)
-        if (!deps.isTern) return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now, review)
+        if (!deps.isTern) return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now)
         return bandNode(
           tui,
           () => ui.size().columns,
-          requestRender => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now, review),
-          review,
-          () => void answer(ctx),
+          requestRender => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now),
+          () => void openPanelUi(ctx, false),
         )
       },
       { placement: 'aboveEditor' },
@@ -444,6 +421,7 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
               now: deps.now,
               openedAt,
               requestRender,
+              settleWindowMs: deps.settleWindowMs,
               close: () => done(null),
               timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: handle => ctx.clearTimer(handle as never) },
               height: () => Math.max(10, ui.size().rows - 4),
@@ -462,23 +440,26 @@ export function createInbox(pi: ExtensionAPI, deps: HostDeps = defaultDeps): Inb
 
   const openHerdrPanel = herdrPanelOpener()
   const isFile = (path: string) => stat(path).then(s => s.isFile())
+  /** The one way in, for the shortcut and `/inbox`: the Herdr pane in a Herdr app terminal, else the panel. */
+  async function openInbox(ctx: ExtensionContext): Promise<void> {
+    const target = deps.herdrTarget
+    const herdr = target?.kind === 'terminal' ? await openHerdrPanel({ run, isFile }, target) : null
+    if (herdr) ctx.ui.notify(herdr.text, herdr.isShown ? 'info' : 'warning')
+    if (!herdr?.isShown) await openPanelUi(ctx, false)
+  }
 
   pi.registerCommand('inbox', {
     description: INBOX_COMMAND_TEXT,
     handler: async (args, ctx) => {
-      if (args.trim() === 'herdr') {
+      const arg = args.trim()
+      if (arg === 'herdr') {
         const again = await herdrAsk.again()
         ctx.ui.notify(again.text, 'info')
         if (again.isShown && ctx.mode === 'tui') await openPanelUi(ctx, false)
         return
       }
-      const isDemo = args.trim() === 'demo'
-      const target = deps.herdrTarget
-      const isHerdrApp = ctx.mode === 'tui' && !args.trim() && target?.kind === 'terminal'
-      const herdr = isHerdrApp ? await openHerdrPanel({ run, isFile }, target) : null
-      if (herdr) ctx.ui.notify(herdr.text, herdr.isShown ? 'info' : 'warning')
-      if (herdr?.isShown) return
-      if (ctx.mode === 'tui') return !args.trim() && !isHerdrApp ? answer(ctx) : openPanelUi(ctx, isDemo)
+      const isDemo = arg === 'demo'
+      if (ctx.mode === 'tui') return isDemo ? openPanelUi(ctx, true) : openInbox(ctx)
       const screen = isDemo
         ? await demoSource({
             now: deps.now,

@@ -1,6 +1,3 @@
-import type { DecisionSession } from './decision-session'
-import { summaryLine } from './decision-view'
-import { fit } from './panel-text'
 import { version } from '../package.json'
 
 import type { PrPress } from '../../hooks/pr-press'
@@ -165,13 +162,17 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
   return { inbox, liveSource }
 }
 
+/**
+ * The band's lines, drawn from the session's latest screen and redrawn after each change: nothing while nothing waits
+ * and nothing is wrong. Without `isShortcutShown`, the first line leaves out the shortcut, for a caller that draws its
+ * own control for it.
+ */
 export function bandWidget(
   ctx: OmpContext,
   inbox: Inbox,
   tui: { requestRender(): void },
   style: Style,
   now: () => number,
-  review?: DecisionSession,
 ) {
   let screen: PanelScreen | null = null
   const refresh = () =>
@@ -188,20 +189,10 @@ export function bandWidget(
         }
       })
   void refresh()
-  const stop = inbox.onChange(ctx, () => void refresh())
 
-  const unsubscribe = review?.subscribe(() => tui.requestRender())
   return {
-    /** The band's lines. Without `isSummaryDrawn`, the line for the open questions is left to the caller. */
-    render: (width: number, isSummaryDrawn = true) => {
-      const band = screen ? bandLines(screen, width, now(), style, '/inbox full to open ') : []
-      if (review?.open || (review?.questions.length && !isSummaryDrawn)) return band.slice(1)
-      if (!review?.questions.length) return band
-      return [fit(style.tone('accent', summaryLine(review, width)), width), ...band.slice(1)]
-    },
-    dispose() {
-      stop()
-      unsubscribe?.()
-    },
+    render: (width: number, isShortcutShown = true) =>
+      screen ? bandLines(screen, width, now(), style, isShortcutShown) : [],
+    dispose: inbox.onChange(ctx, () => void refresh()),
   }
 }

@@ -59,7 +59,6 @@ export const OMP_SUPPORT: Record<FeatureId, Support> = {
   },
   'herdr-sidebar': { kind: 'full' },
   'herdr-look': { kind: 'full' },
-  'omp-decisions': { kind: 'full' },
   'herdr-open': { kind: 'full' },
   'herdr-install': { kind: 'full' },
   'status-children': {

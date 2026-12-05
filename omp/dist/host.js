@@ -411,7 +411,6 @@ var OMP_SUPPORT = {
   },
   "herdr-sidebar": { kind: "full" },
   "herdr-look": { kind: "full" },
-  "omp-decisions": { kind: "full" },
   "herdr-open": { kind: "full" },
   "herdr-install": { kind: "full" },
   "status-children": {
@@ -511,7 +510,6 @@ var CLIENTS = {
       },
       "herdr-sidebar": { kind: "full" },
       "herdr-look": { kind: "full" },
-      "omp-decisions": { kind: "unsupported", reason: "Uses omp\u2019s composer." },
       "herdr-open": { kind: "full" },
       "herdr-install": { kind: "full" },
       "status-children": { kind: "full" },
@@ -633,7 +631,6 @@ var CLIENTS = {
         kind: "different",
         reason: "Codex runs no hook when a session ends, so its published file stays."
       },
-      "omp-decisions": { kind: "unsupported", reason: "Uses omp\u2019s composer." },
       "herdr-open": {
         kind: "unsupported",
         reason: "The Codex CLI has no action that opens the inbox. A Codex plugin adds skills, MCP servers and hooks but no slash command, and the Inbox tab shows only in the Codex app. A `$inbox` skill that has the model call an MCP tool could open the Herdr look, but only after a model turn, so the press could not show what it did at once. It is left as an option."
@@ -10005,15 +10002,19 @@ function tallestTabHeight(screen, ui, width, now, style, height) {
   const heights = shownTabs().map((t) => drawPanel(screen, t.id === ui.tab ? ui : withTab(ui, t.id, now), width, now, style, height).lines.length);
   return Math.max(...heights);
 }
-function bandLines(screen, width, now, style, shortcut = "/inbox to open ") {
+function openingTab(screen) {
+  return bandCounts(screen.view)[0]?.id ?? (screen.stop ? "needsYou" : "overview");
+}
+function bandLines(screen, width, now, style, isShortcutShown = true) {
   const counts = bandCounts(screen.view).map((c) => `${c.label} ${style.tone(c.id, String(c.count))}`);
-  const left = ` ${counts.length > 0 ? counts.join(` ${style.tone("sep", "\xB7")} `) : style.dim(noCountsText(screen.view, screen.isReadFailed))}`;
-  const countLine = spread(left, style.dim(shortcut), width);
+  const isStale = counts.length === 0 && isMaybeStale(screen.view, screen.isReadFailed);
+  const left = isStale ? style.dim(noCountsText(screen.view, screen.isReadFailed)) : counts.join(` ${style.tone("sep", "\xB7")} `);
+  const shortcut = isShortcutShown ? style.dim(width < 60 ? "/inbox " : "Ctrl+Alt+I ") : "";
+  const lines = left === "" ? [] : [spread(` ${left}`, shortcut, width)];
   const { stop } = screen;
-  if (!stop)
-    return [countLine];
-  const stopLine = ` ${style.tone("error", `Stopped ${ago(now - stop.at)}:`)} ${stopText(stop)}. ${style.dim(stopFix(stop))}`;
-  return [countLine, fit(stopLine, width)];
+  if (stop)
+    lines.push(fit(` ${style.tone("error", `Stopped ${ago(now - stop.at)}:`)} ${stopText(stop)}. ${style.dim(stopFix(stop))}`, width));
+  return lines;
 }
 
 // src/panel-spans.ts
@@ -10496,6 +10497,23 @@ function createPanel(deps) {
   let isOpening = true;
   let heldHeight = null;
   const stops = [];
+  let isClosingWhenAnswered = false;
+  let answeredClose = null;
+  const stopAnsweredClose = () => {
+    if (answeredClose !== null)
+      timers.stop(answeredClose);
+    answeredClose = null;
+  };
+  const closeWhenAnswered = () => {
+    stopAnsweredClose();
+    if (!isClosingWhenAnswered || screen?.view.needsYou.count !== 0)
+      return;
+    answeredClose = timers.every(() => {
+      stopAnsweredClose();
+      if (isClosingWhenAnswered && screen?.view.needsYou.count === 0)
+        deps.close();
+    }, deps.settleWindowMs);
+  };
   const syncFrames = () => {
     const hasFrames = screen !== null && (titleTintEndsAt(ui.newRows, screen.view, ui.closedSeen, deps.now()) !== null || showsRunningMark(screen.view, ui.tab, ui.isHelpShown, (kind) => ui.unfolded.includes(kind)));
     if (hasFrames && frames === null)
@@ -10536,7 +10554,10 @@ function createPanel(deps) {
       return;
     }
     screen = next;
-    const followed = followRows(next, ui, seen, isOpening, deps.now());
+    const shown = isOpening ? withTab(ui, openingTab(next), deps.openedAt) : ui;
+    if (isOpening)
+      isClosingWhenAnswered = next.view.needsYou.count > 0;
+    const followed = followRows(next, shown, seen, isOpening, deps.now());
     ui = pressedId === undefined ? followed.ui : afterHandOff(next, followed.ui, pressedId, deps.now());
     seen = followed.seen;
     isOpening = false;
@@ -10590,9 +10611,14 @@ function createPanel(deps) {
     if (notice)
       ui = { ...ui, notice };
     await refresh(wasWaiting ? rowId : undefined);
+    closeWhenAnswered();
   }
   function apply(result) {
     ui = { ...result.ui, listInput: withListInput(ui.listInput, deps.now()) };
+    if (ui.tab !== "needsYou" || ui.typing !== null) {
+      isClosingWhenAnswered = false;
+      stopAnsweredClose();
+    }
     source.shown(ui.tab, holdsOf(ui));
     if (result.close)
       deps.close();
@@ -10675,6 +10701,7 @@ function createPanel(deps) {
       if (timedChange !== null)
         timers.stop(timedChange.timer);
       timedChange = null;
+      stopAnsweredClose();
     }
   };
 }
@@ -12840,75 +12867,6 @@ function demoSource(deps) {
   };
 }
 
-// src/decision-view.ts
-var clean = (text) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim();
-function summaryLine(review, width) {
-  const n = review.questions.length;
-  const count = width < 45 ? `${n} ask${n === 1 ? "" : "s"}` : `${n} question${n === 1 ? "" : "s"}`;
-  const hint = width < 60 ? "/inbox" : "Ctrl+Alt+I";
-  return `${count} \xB7 ${hint} \xB7 ${clean(review.questions[0]?.ask ?? "")}`;
-}
-var KIND_NAMES = { task: "Task", issue: "Issue", opportunity: "Opportunity" };
-var NOT_NOW = "Not now";
-var header = (text) => text ? { header: clean(text) } : {};
-function rowActions(row) {
-  const { keys, more } = rowKeyPlan(row, true);
-  return [...keys, ...more].flatMap((k) => k.slot === "retry" ? [{ label: k.label, press: k.press }] : k.slot === "allOptions" || k.action.isOut || k.action.press.action === "type" ? [] : [{ label: k.action.label, press: k.action.press }]);
-}
-function askOf({ questions, rows }) {
-  const asks = questions.map((q) => {
-    const rec = q.rec ? q.options.indexOf(q.rec) : -1;
-    return {
-      id: `q:${q.id}`,
-      ...header(q.context),
-      question: q.ask,
-      options: q.options.map((option) => {
-        const notes = [q.descriptions?.[option], option === q.rec && q.reason ? `Why: ${q.reason}` : null];
-        const description = notes.filter(Boolean).join(" \xB7 ");
-        return description ? { label: option, description } : { label: option };
-      }),
-      ...rec >= 0 ? { recommended: rec } : {}
-    };
-  });
-  const actions = rows.map((row) => ({
-    id: `r:${row.id}`,
-    ...header(row.detail),
-    question: `${row.type === "task" ? KIND_NAMES.task : KIND_NAMES[row.finding?.kind ?? "issue"]}: ${row.title}`,
-    options: [
-      { label: NOT_NOW, description: "Leave it in the inbox" },
-      ...rowActions(row).map((a) => ({ label: a.label }))
-    ]
-  }));
-  return [...asks, ...actions];
-}
-function answersOf2({ questions, rows }, answers) {
-  const result = { replies: [], presses: [] };
-  for (const a of answers) {
-    const option = a.selectedOptions[0];
-    const typed = [a.customInput, a.note].filter((t) => t?.trim()).join(`
-
-`);
-    const q = questions.find((x) => `q:${x.id}` === a.id);
-    if (q) {
-      const reply = { id: q.id, revision: q.revision };
-      if (a.customInput?.trim())
-        result.replies.push({ ...reply, kind: "text", value: typed });
-      else if (option)
-        result.replies.push({ ...reply, kind: "choice", value: option, ...a.note?.trim() ? { note: a.note } : {} });
-      continue;
-    }
-    const row = rows.find((x) => `r:${x.id}` === a.id);
-    if (!row)
-      continue;
-    const action = rowActions(row).find((x) => x.label === option);
-    if (action)
-      result.presses.push(action);
-    if (typed)
-      result.presses.push({ press: { action: "type", id: row.id, text: typed }, label: "Sent your reply" });
-  }
-  return result;
-}
-
 // src/field-keys.ts
 function fieldKey(field, key, typed) {
   const { text, cursor, anchor } = field;
@@ -12942,33 +12900,6 @@ function frames(tui) {
   const frame = tui.signal(0);
   return { frame, redraw: () => frame.set(frame.peek() + 1) };
 }
-async function runReview(ui, review) {
-  if (review.open)
-    return;
-  const asked = { questions: review.questions, rows: review.rows };
-  const questions = askOf(asked);
-  if (questions.length === 0)
-    return ui.notify("Nothing waits on you. /inbox full shows the closed items.", "info");
-  if (!ui.askDialog)
-    return ui.notify("This omp cannot show questions here. /inbox full shows them.", "warning");
-  review.open = true;
-  review.redraw();
-  const { signal } = review.lifetime;
-  try {
-    const result = await ui.askDialog(questions, { signal });
-    if (result?.kind !== "submit" || signal.aborted)
-      return;
-    const said = await review.answer(answersOf2(asked, result.results));
-    if (said)
-      ui.notify(said, "info");
-  } catch (error) {
-    if (!signal.aborted)
-      ui.notify(error instanceof Error ? error.message : String(error), "warning");
-  } finally {
-    review.open = false;
-    review.redraw();
-  }
-}
 var ternColumns = (columns) => Math.max(20, Math.min(columns - 4, 92));
 function ternLines(tui, lines, width) {
   const text = (line, target) => tui.jsx("text", {
@@ -12982,36 +12913,29 @@ function ternLines(tui, lines, width) {
     return spans.some((s) => s.target) ? tui.jsx("row", { children: spans.map((s) => text(s.text, s.target)) }) : text(spans.map((s) => s.text).join(""), null);
   });
 }
-function bandNode(tui, columns, open, review, answer) {
+function bandNode(tui, columns, open, openPanel) {
   const { frame, redraw } = frames(tui);
   const band = open(redraw);
   tui.onCleanup(() => band.dispose());
-  const summary = (r) => {
-    const n = r.questions.length;
-    return tui.jsx("row", {
-      role: "inbox.band.asks",
-      gap: "sm",
-      align: "center",
-      onAction: answer,
-      children: [
-        tui.jsx("text", { spans: [{ t: `${n} question${n === 1 ? "" : "s"}`, s: "warning" }], shrink: 0 }),
-        tui.jsx("text", {
-          spans: [{ t: r.questions[0].ask, s: "muted" }],
-          wrap: "none",
-          truncate: "end",
-          grow: 1
-        }),
-        tui.jsx("button", { text: "Answer", keys: ["ctrl", "alt", "i"], variant: "primary", size: "sm", shrink: 0 })
-      ]
-    });
-  };
   return tui.jsx("col", {
     role: "inbox.band",
     children: () => {
       frame();
       const width = ternColumns(columns());
-      const lines = ternLines(tui, [...band.render(width, false), ""], width);
-      return review?.questions.length && !review.open ? [summary(review), ...lines] : lines;
+      const [first, ...rest] = band.render(width, false);
+      if (first === undefined)
+        return [];
+      const line = tui.jsx("row", {
+        role: "inbox.band.open",
+        gap: "sm",
+        align: "center",
+        onAction: openPanel,
+        children: [
+          tui.jsx("text", { spans: lineSpans(first.trimEnd()), wrap: "none", truncate: "end", grow: 1 }),
+          tui.jsx("button", { text: "Open", keys: ["ctrl", "alt", "i"], variant: "primary", size: "sm", shrink: 0 })
+        ]
+      });
+      return [line, ...ternLines(tui, [...rest, ""], width)];
     }
   });
 }
@@ -13414,213 +13338,6 @@ function questionHistoryPlace(env, dir) {
         return session ? { id, session } : null;
       }));
       return read.filter((x) => x !== null);
-    }
-  };
-}
-
-// src/host-context.ts
-function isUnattended(ctx) {
-  const agent = ctx.agent;
-  return agent?.kind === "sub" || !ctx.hasUI;
-}
-var sessionIdOf = (ctx) => ctx.sessionManager.getSessionId();
-
-// src/decision-replies.ts
-import { createHash } from "crypto";
-function revision(item, last) {
-  const sent = last?.delivery?.state === "failed" ? null : last?.at;
-  return createHash("sha256").update(JSON.stringify([item, sent ?? null])).digest("hex");
-}
-function questionsOf(s) {
-  return s.ledger.items.filter((i) => i.kind === "question").map((i) => ({
-    id: i.id,
-    ask: i.ask,
-    options: i.options,
-    rec: i.rec,
-    reason: i.recReason,
-    context: i.context,
-    descriptions: i.optionDescriptions,
-    revision: revision(i, s.lastActions[i.id])
-  }));
-}
-function isReply(value) {
-  if (!value || typeof value !== "object")
-    return false;
-  const r = value;
-  return typeof r.id === "string" && typeof r.revision === "string" && (r.kind === "choice" || r.kind === "text") && typeof r.value === "string" && !!r.value.trim() && r.value.length <= 16000 && (r.note === undefined || r.kind === "choice" && typeof r.note === "string" && r.note.length <= 16000);
-}
-async function sendReplies(host, input) {
-  if (!Array.isArray(input) || !input.length || input.length > 128 || !input.every(isReply) || new Set(input.map((r) => r.id)).size !== input.length)
-    throw new Error("Choose a reply for each selected question.");
-  const replies = input;
-  const deliveryId = host.newId();
-  const saved = await host.update(async (s) => {
-    const at = await host.now();
-    let ledger = s.ledger;
-    const lastActions = { ...s.lastActions };
-    const parts = [];
-    for (const r of replies) {
-      const item = ledger.items.find((i) => i.id === r.id && i.kind === "question");
-      if (!item || revision(item, lastActions[r.id]) !== r.revision)
-        throw new Error("A question changed. Review your selections and send again.");
-      const press = r.kind === "choice" ? { action: "answer", id: r.id, option: r.value } : { action: "type", id: r.id, text: r.value };
-      const result = applyPress(ledger, lastActions[r.id], press, {
-        now: at,
-        turnsStarted: s.presence.turnsStarted,
-        holdMs: 0,
-        extraSteps: [],
-        comparePage: host.comparePage,
-        compareInBackground: host.compareInBackground,
-        answerMessage: host.answerMessage
-      });
-      if ("stale" in result || !result.last)
-        throw new Error("This reply is no longer available.");
-      const held = result.last.delivery;
-      const send = result.effects.find((e) => e.kind === "send");
-      const words = held?.state === "held" ? held.message : send?.text;
-      if (!words)
-        throw new Error("This reply is no longer available.");
-      parts.push(r.note?.trim() ? `${words}
-Note: ${r.note.trim()}` : words);
-      lastActions[r.id] = result.last;
-      ledger = result.ledger;
-    }
-    const text = parts.join(`
-
-`);
-    for (const { id } of replies)
-      lastActions[id] = { ...lastActions[id], delivery: { state: "unconfirmed", message: text, id: deliveryId } };
-    const first = replies[0];
-    return {
-      ...s,
-      ledger,
-      lastActions,
-      sent: [
-        ...s.sent,
-        {
-          text,
-          press: replies.length === 1 && first.kind === "choice" ? { id: first.id, action: "answer" } : null,
-          at,
-          row: first.id,
-          queuedId: null,
-          pressedAt: at,
-          deliveryId,
-          phase: "attempting"
-        }
-      ]
-    };
-  });
-  const attempt = saved.sent.find((m) => m.deliveryId === deliveryId);
-  const at = attempt.at;
-  const outcome = await host.deliver(saved, attempt.text, deliveryId).catch((e) => ({ state: "unconfirmed", reason: String(e) }));
-  await host.update((s) => {
-    const next = completedAttempt(s, deliveryId, outcome);
-    if (outcome.state !== "rejected")
-      return next;
-    const lastActions = withFailure(next.lastActions, replies.map((r) => r.id), at, outcome.reason, deliveryId);
-    let ledger = next.ledger;
-    for (const { id } of replies) {
-      const action = lastActions[id];
-      if (action?.delivery?.state === "failed" && action.delivery.id === deliveryId && action.kind === "mark")
-        ledger = reopenOnFailure(ledger, id, at);
-    }
-    return { ...next, lastActions, ledger };
-  });
-  if (outcome.state === "rejected")
-    throw new Error(outcome.reason);
-  if (outcome.state === "unconfirmed")
-    throw new Error("Delivery unconfirmed. Check the conversation before retrying.");
-}
-
-// src/decision-session.ts
-class DecisionSession {
-  host;
-  questions = [];
-  rows = [];
-  busy = false;
-  open = false;
-  listeners = new Set;
-  lifetime = new AbortController;
-  constructor(host) {
-    this.host = host;
-  }
-  subscribe(fn) {
-    this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
-  }
-  redraw() {
-    for (const fn of this.listeners)
-      fn();
-  }
-  saved(state) {
-    this.questions = questionsOf(state);
-    this.rows = this.host.rows(state);
-    this.redraw();
-  }
-  async answer({ replies, presses }) {
-    if (this.busy || this.lifetime.signal.aborted)
-      return "";
-    this.busy = true;
-    const said = [];
-    try {
-      if (replies.length > 0) {
-        try {
-          await sendReplies(this.host, replies);
-          said.push(replies.length === 1 ? "Sent your reply." : `Sent ${replies.length} replies together.`);
-        } catch (error) {
-          said.push(error instanceof Error ? error.message : String(error));
-        }
-      }
-      for (const { press, label } of presses) {
-        const error = await this.host.press(press).catch((e) => e instanceof Error ? e.message : String(e));
-        said.push(error ?? `\u2713 ${label}`);
-      }
-    } finally {
-      this.busy = false;
-      this.redraw();
-    }
-    return said.join(" \xB7 ");
-  }
-}
-function decisionSessions(hostFor) {
-  let active;
-  function start(ctx) {
-    if (ctx.mode !== "tui" || isUnattended(ctx))
-      return;
-    const id = sessionIdOf(ctx);
-    if (active?.id === id)
-      return active.review;
-    active?.review.lifetime.abort();
-    const host = hostFor(ctx);
-    const isActive = () => active?.review === review && sessionIdOf(ctx) === id;
-    const review = new DecisionSession({
-      ...host,
-      deliver: (s, text, key) => isActive() ? host.deliver(s, text, key) : Promise.resolve({ state: "rejected", reason: "The omp session changed." }),
-      press: (p) => isActive() ? host.press(p) : Promise.resolve("The omp session changed.")
-    });
-    active = { id, review, sawSave: false };
-    host.read().then((s) => {
-      if (active?.review === review && !active.sawSave)
-        review.saved(s);
-    }).catch(() => {});
-    return review;
-  }
-  return {
-    start,
-    get(ctx) {
-      return active?.id === sessionIdOf(ctx) ? active.review : undefined;
-    },
-    saved(id, s) {
-      if (active?.id !== id)
-        return;
-      active.sawSave = true;
-      active.review.saved(s);
-    },
-    stop(ctx) {
-      if (isUnattended(ctx) || active?.id !== sessionIdOf(ctx))
-        return;
-      active.review.lifetime.abort();
-      active = undefined;
     }
   };
 }
@@ -14206,6 +13923,13 @@ function isDismissedAsk(message) {
   const m = message;
   return m?.role === "toolResult" && m.toolName === "ask" && Array.isArray(m.content) && askOutcome({ content: m.content, isError: m.isError === true, details: m.details })?.kind === "dismissed";
 }
+
+// src/host-context.ts
+function isUnattended(ctx) {
+  const agent = ctx.agent;
+  return agent?.kind === "sub" || !ctx.hasUI;
+}
+var sessionIdOf = (ctx) => ctx.sessionManager.getSessionId();
 
 // src/omp-messages.ts
 function textOfBlocks(content) {
@@ -15546,7 +15270,7 @@ function panelCalls(context, sessions, herdrAsk) {
   });
   return { inbox, liveSource };
 }
-function bandWidget(ctx, inbox, tui, style, now, review) {
+function bandWidget(ctx, inbox, tui, style, now) {
   let screen = null;
   const refresh = () => inbox.screen(ctx).then((next) => {
     screen = next;
@@ -15558,21 +15282,9 @@ function bandWidget(ctx, inbox, tui, style, now, review) {
     }
   });
   refresh();
-  const stop = inbox.onChange(ctx, () => void refresh());
-  const unsubscribe = review?.subscribe(() => tui.requestRender());
   return {
-    render: (width, isSummaryDrawn = true) => {
-      const band = screen ? bandLines(screen, width, now(), style, "/inbox full to open ") : [];
-      if (review?.open || review?.questions.length && !isSummaryDrawn)
-        return band.slice(1);
-      if (!review?.questions.length)
-        return band;
-      return [fit(style.tone("accent", summaryLine(review, width)), width), ...band.slice(1)];
-    },
-    dispose() {
-      stop();
-      unsubscribe?.();
-    }
+    render: (width, isShortcutShown = true) => screen ? bandLines(screen, width, now(), style, isShortcutShown) : [],
+    dispose: inbox.onChange(ctx, () => void refresh())
   };
 }
 
@@ -15666,10 +15378,8 @@ function sessionCalls(context) {
       isChanged = changed !== current;
       return changed;
     });
-    if (isChanged) {
-      context.saved?.(id, saved);
+    if (isChanged)
       notifyChanged(id);
-    }
     return saved;
   };
   const gh = ghFinder(run);
@@ -16244,25 +15954,8 @@ function createInbox(pi, deps = defaultDeps) {
   const sessions = sessionCalls(context);
   const { change } = sessions;
   const turns = turnHandlers(context, sessions);
-  const decisions = decisionSessions((ctx) => ({
-    ...sessions.hostFor(ctx),
-    rows: (s) => {
-      const { needsYou, findings } = sessionView(s, deps.now(), deps.settleWindowMs, NO_HOLDS);
-      return [...needsYou.tasks, ...findings.rows].filter((r) => r.state.is !== "settled");
-    },
-    press: (p) => inbox.press(ctx, p, NO_HOLDS).then((outcome) => outcome.error)
-  }));
-  const answer = async (ctx) => {
-    const review = decisions.start(ctx);
-    if (review)
-      await runReview(ctx.ui, review);
-  };
-  pi.registerShortcut("ctrl+alt+i", { description: "Answer inbox questions from the composer", handler: answer });
-  context.saved = decisions.saved;
-  const start = (ctx, parentFile) => {
-    decisions.start(ctx);
-    return turns.start(ctx, parentFile);
-  };
+  pi.registerShortcut("ctrl+alt+i", { description: "Open the inbox", handler: (ctx) => openInbox(ctx) });
+  const { start } = turns;
   const activity = activityHandlers(context, sessions);
   const herdrAsk = ompHerdrAsk(deps.herdrTarget, context.memory, () => {
     for (const listeners of context.listeners.values())
@@ -16283,10 +15976,7 @@ function createInbox(pi, deps = defaultDeps) {
   });
   pi.on("session_switch", (event, ctx) => start(ctx, event.reason === "fork" ? event.previousSessionFile : undefined));
   pi.on("session_branch", (event, ctx) => start(ctx, event.previousSessionFile));
-  pi.on("session_shutdown", async (event, ctx) => {
-    decisions.stop(ctx);
-    await turns.onSessionShutdown(event, ctx);
-  });
+  pi.on("session_shutdown", turns.onSessionShutdown);
   pi.on("before_agent_start", turns.onBeforeAgentStart);
   pi.on("input", turns.onInput);
   pi.on("agent_start", (event, ctx) => {
@@ -16333,10 +16023,9 @@ function createInbox(pi, deps = defaultDeps) {
     if (ctx.mode !== "tui")
       return;
     ctx.ui.setWidget(BAND_KEY, (ui, theme) => {
-      const review = decisions.get(ctx);
       if (!deps.isTern)
-        return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now, review);
-      return bandNode(tui, () => ui.size().columns, (requestRender) => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now, review), review, () => void answer(ctx));
+        return bandWidget(ctx, inbox, ui, styleOf(theme), deps.now);
+      return bandNode(tui, () => ui.size().columns, (requestRender) => bandWidget(ctx, inbox, { requestRender }, ternStyle, deps.now), () => void openPanelUi(ctx, false));
     }, { placement: "aboveEditor" });
   }
   async function openPanelUi(ctx, isDemo) {
@@ -16362,6 +16051,7 @@ function createInbox(pi, deps = defaultDeps) {
           now: deps.now,
           openedAt,
           requestRender,
+          settleWindowMs: deps.settleWindowMs,
           close: () => done(null),
           timers: { every: (fn, ms) => ctx.setInterval(fn, ms), stop: (handle) => ctx.clearTimer(handle) },
           height: () => Math.max(10, ui.size().rows - 4)
@@ -16379,26 +16069,28 @@ function createInbox(pi, deps = defaultDeps) {
   }
   const openHerdrPanel = herdrPanelOpener();
   const isFile = (path) => stat6(path).then((s) => s.isFile());
+  async function openInbox(ctx) {
+    const target = deps.herdrTarget;
+    const herdr = target?.kind === "terminal" ? await openHerdrPanel({ run, isFile }, target) : null;
+    if (herdr)
+      ctx.ui.notify(herdr.text, herdr.isShown ? "info" : "warning");
+    if (!herdr?.isShown)
+      await openPanelUi(ctx, false);
+  }
   pi.registerCommand("inbox", {
     description: INBOX_COMMAND_TEXT,
     handler: async (args, ctx) => {
-      if (args.trim() === "herdr") {
+      const arg = args.trim();
+      if (arg === "herdr") {
         const again = await herdrAsk.again();
         ctx.ui.notify(again.text, "info");
         if (again.isShown && ctx.mode === "tui")
           await openPanelUi(ctx, false);
         return;
       }
-      const isDemo = args.trim() === "demo";
-      const target = deps.herdrTarget;
-      const isHerdrApp = ctx.mode === "tui" && !args.trim() && target?.kind === "terminal";
-      const herdr = isHerdrApp ? await openHerdrPanel({ run, isFile }, target) : null;
-      if (herdr)
-        ctx.ui.notify(herdr.text, herdr.isShown ? "info" : "warning");
-      if (herdr?.isShown)
-        return;
+      const isDemo = arg === "demo";
       if (ctx.mode === "tui")
-        return !args.trim() && !isHerdrApp ? answer(ctx) : openPanelUi(ctx, isDemo);
+        return isDemo ? openPanelUi(ctx, true) : openInbox(ctx);
       const screen = isDemo ? await demoSource({
         now: deps.now,
         after: () => {},

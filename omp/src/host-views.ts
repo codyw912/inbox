@@ -1,7 +1,4 @@
 import type { Panel } from './controller'
-import type { DecisionSession } from './decision-session'
-import { answersOf, askOf } from './decision-view'
-import type { AskAnswer, AskQuestion } from './decision-view'
 import { fieldKey } from './field-keys'
 import { clickSpans, fit } from './panel-text'
 import { lineSpans } from './panel-spans'
@@ -25,42 +22,6 @@ type Key = { id: string; text?: string; kind: 'press' | 'repeat' | 'release' }
 function frames<Node>(tui: Tui<Node>) {
   const frame = tui.signal(0)
   return { frame, redraw: () => frame.set(frame.peek() + 1) }
-}
-
-/** The calls review makes on omp's `ctx.ui`. */
-type ReviewUi = {
-  askDialog?(
-    questions: AskQuestion[],
-    options: { signal: AbortSignal },
-  ): Promise<{ kind: 'submit'; results: AskAnswer[] } | { kind: 'chat' } | undefined>
-  notify(message: string, type: 'info' | 'warning'): void
-}
-
-/**
- * Review in omp's own ask dialog, the card omp's ask tool shows: the open questions, then the tasks and findings. Once
- * the person answers the last one, or presses Submit, the card closes, review sends the replies and runs the presses,
- * and the composer has the keys again. Esc hands the keys to the composer and leaves the card, as the ask tool does.
- */
-export async function runReview(ui: ReviewUi, review: DecisionSession) {
-  if (review.open) return
-  const asked = { questions: review.questions, rows: review.rows }
-  const questions = askOf(asked)
-  if (questions.length === 0) return ui.notify('Nothing waits on you. /inbox full shows the closed items.', 'info')
-  if (!ui.askDialog) return ui.notify('This omp cannot show questions here. /inbox full shows them.', 'warning')
-  review.open = true
-  review.redraw()
-  const { signal } = review.lifetime
-  try {
-    const result = await ui.askDialog(questions, { signal })
-    if (result?.kind !== 'submit' || signal.aborted) return
-    const said = await review.answer(answersOf(asked, result.results))
-    if (said) ui.notify(said, 'info')
-  } catch (error) {
-    if (!signal.aborted) ui.notify(error instanceof Error ? error.message : String(error), 'warning')
-  } finally {
-    review.open = false
-    review.redraw()
-  }
 }
 
 /**
@@ -91,47 +52,38 @@ function ternLines<Node>(tui: Tui<Node>, lines: string[], width: number): Node[]
 }
 
 /**
- * The band in Tern: its lines as text nodes, which Tern draws natively. `open` builds the band's rows with the redraw
- * they call, and they are disposed when omp drops the widget. While questions wait, the band leads with them: how
- * many, the first one, and an Answer button that opens review, as Ctrl+Alt+I does.
+ * The band in Tern, while something waits: its first line with an Open button that opens the panel, as Ctrl+Alt+I
+ * does, then the stop line, as text nodes Tern draws natively. Nothing while nothing waits. `open` builds the band's
+ * lines with the redraw they call, and they are disposed when omp drops the widget.
  */
 export function bandNode<Node>(
   tui: Tui<Node>,
   columns: () => number,
-  open: (redraw: () => void) => { render(width: number, isSummaryDrawn: boolean): string[]; dispose(): void },
-  review: DecisionSession | undefined,
-  answer: () => void,
+  open: (redraw: () => void) => { render(width: number, isShortcutShown: boolean): string[]; dispose(): void },
+  openPanel: () => void,
 ) {
   const { frame, redraw } = frames(tui)
   const band = open(redraw)
   tui.onCleanup(() => band.dispose())
-  const summary = (r: DecisionSession) => {
-    const n = r.questions.length
-    return tui.jsx('row', {
-      role: 'inbox.band.asks',
-      gap: 'sm',
-      align: 'center',
-      onAction: answer,
-      children: [
-        tui.jsx('text', { spans: [{ t: `${n} question${n === 1 ? '' : 's'}`, s: 'warning' }], shrink: 0 }),
-        tui.jsx('text', {
-          spans: [{ t: r.questions[0]!.ask, s: 'muted' }],
-          wrap: 'none',
-          truncate: 'end',
-          grow: 1,
-        }),
-        tui.jsx('button', { text: 'Answer', keys: ['ctrl', 'alt', 'i'], variant: 'primary', size: 'sm', shrink: 0 }),
-      ],
-    })
-  }
   return tui.jsx('col', {
     role: 'inbox.band',
     children: () => {
       frame()
       const width = ternColumns(columns())
+      const [first, ...rest] = band.render(width, false)
+      if (first === undefined) return []
+      const line = tui.jsx('row', {
+        role: 'inbox.band.open',
+        gap: 'sm',
+        align: 'center',
+        onAction: openPanel,
+        children: [
+          tui.jsx('text', { spans: lineSpans(first.trimEnd()), wrap: 'none', truncate: 'end', grow: 1 }),
+          tui.jsx('button', { text: 'Open', keys: ['ctrl', 'alt', 'i'], variant: 'primary', size: 'sm', shrink: 0 }),
+        ],
+      })
       // omp draws the context meter over the line just above the composer, so the band ends with a blank one.
-      const lines = ternLines(tui, [...band.render(width, false), ''], width)
-      return review?.questions.length && !review.open ? [summary(review), ...lines] : lines
+      return [line, ...ternLines(tui, [...rest, ''], width)]
     },
   })
 }
@@ -371,7 +323,7 @@ function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, reach: Reach<Node>
 type TextEdit = { from: number; to: number; text: string; cursor: number; len: number }
 
 /**
- * The `/inbox full` panel under a root that takes the keys with omp's key names, as the panel's `handleKey` reads them.
+ * The inbox panel under a root that takes the keys with omp's key names, as the panel's `handleKey` reads them.
  * `open` builds the panel with the redraw it calls. A terminal paints its lines as a canvas. Tern draws the panel's
  * description as its own controls: native tabs, rows as cards with Tern buttons, folds as sections, the footer's keys
  * as keycaps, and the open field, a reply's or the goal's, as Tern's editor. Each click reaches the target

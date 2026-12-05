@@ -129,21 +129,21 @@ test('the /inbox command reports the counts, and /inbox demo reports the demo co
   expect(w.notices[1]).not.toBe(w.notices[0])
 })
 
-test('the band shows above the editor and redraws with the counts after a change', async () => {
+test('the band shows above the editor only while something waits, and redraws with the counts after a change', async () => {
   createInbox(pi(), deps())
   const { ctx, widgets, renders } = tuiCtx()
   await call('session_start', { type: 'session_start' }, ctx)
   expect(widgets).toHaveLength(1)
   expect(widgets[0]).toMatchObject({ key: 'inbox-band', options: { placement: 'aboveEditor' } })
   const band = (widgets[0]!.content as any)({ requestRender: () => renders.count++ }, theme)
-  await until(() => band.render(80).join('').includes('Nothing needed'))
-  expect(band.render(80).join('')).toContain('Nothing needed')
+  await until(() => renders.count > 0)
+  expect(band.render(80)).toEqual([])
   const before = renders.count
   await record({ kind: 'task', ask: 'Try the CLI by hand' }, ctx)
   await until(() => band.render(80).join('').includes('Asks'))
   expect(renders.count).toBeGreaterThan(before)
-  expect(band.render(80).join('')).toContain('Asks')
-  expect(band.render(80).join('')).toContain('/inbox full to open')
+  expect(band.render(80)).toHaveLength(1)
+  expect(band.render(80)[0]).toContain('Ctrl+Alt+I')
 })
 
 test('the band is not drawn without a terminal UI', async () => {
@@ -153,11 +153,11 @@ test('the band is not drawn without a terminal UI', async () => {
   expect(widgets).toHaveLength(0)
 })
 
-test('/inbox full hides the band while the panel shows, draws the session, presses, and brings the band back', async () => {
+test('/inbox hides the band while the panel shows, draws the session, presses, and brings the band back', async () => {
   createInbox(pi(), deps())
   const { ctx, widgets, components } = tuiCtx(100)
   await record({ kind: 'task', ask: 'Try the CLI by hand' }, ctx)
-  const opened = w.commands.get('inbox').handler('full', ctx)
+  const opened = w.commands.get('inbox').handler('', ctx)
   await until(() => components.length > 0)
   expect(widgets.at(-1)).toMatchObject({ key: 'inbox-band', content: undefined })
   const panel = components[0]
@@ -186,7 +186,7 @@ test('/inbox demo draws the shared demo data and sends nothing', async () => {
   await opened
 })
 
-test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal and no omp panel, and opens its own panel when Herdr refuses the split', async () => {
+test('in a Herdr app terminal, /inbox and the shortcut both open the Herdr panel beside the terminal and no omp panel, and open its own panel when Herdr refuses the split', async () => {
   const appHome = join(w.dir, 'app')
   mkdirSync(join(appHome, 'mods/inbox'), { recursive: true })
   writeFileSync(join(appHome, 'mods/inbox/main.js'), '')
@@ -212,6 +212,9 @@ test('in a Herdr app terminal, /inbox opens the Herdr panel beside the terminal 
     { command: 'hc', args: ['label', 't1', 'inbox.panel=p9'] },
   ])
   expect(w.notices).toEqual(['Opened the inbox in Herdr, to the right of this terminal.'])
+  expect(components).toHaveLength(0)
+  await w.commands.get('ctrl+alt+i').handler(ctx)
+  expect(w.execCalls.filter(c => c.args[1] === 'pane.split')).toHaveLength(2)
   expect(components).toHaveLength(0)
 
   split = { code: 1, stdout: '{"error":"unknown mod inbox"}' }

@@ -49,6 +49,7 @@ function open(overrides: Partial<PanelSource> = {}, height?: number) {
     style,
     now: () => now,
     openedAt: now,
+    settleWindowMs: SETTLED_MS,
     requestRender: () => void calls.renders++,
     close: () => void calls.closes++,
     timers: {

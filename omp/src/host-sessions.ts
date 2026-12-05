@@ -108,10 +108,7 @@ export function sessionCalls(context: HostContext) {
 
       return changed
     })
-    if (isChanged) {
-      context.saved?.(id, saved)
-      notifyChanged(id)
-    }
+    if (isChanged) notifyChanged(id)
 
     return saved
   }

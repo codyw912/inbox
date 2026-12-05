@@ -1,4 +1,4 @@
-// The `/inbox full` panel as plain node descriptions, which `host-views.ts` draws in Tern as Tern's own controls: the
+// The inbox panel as plain node descriptions, which `host-views.ts` draws in Tern as Tern's own controls: the
 // tab bar, the notices, the Status page, the rows of Asks, Finds and PRs, Help, and the footer's keys. It
 // imports no omp package, so tests assert it as data. A terminal paints `panel.ts:drawPanel`'s lines instead.
 import type { Tab } from '../../types'
