@@ -1692,6 +1692,12 @@ function besideOf(path, { env, openFiles }, home, open2) {
   if (env.TMUX?.trim()) return () => open2(["tmux", "split-window", "-h", "--", ...command]);
   return null;
 }
+async function fileStamp(stat9, target, root, home) {
+  if (/^https?:\/\//.test(target)) return null;
+  const path = localPath(target, root || "/", home);
+  const info = await stat9(path).catch(() => null);
+  return info?.isFile() ? { path, mtimeMs: info.mtimeMs } : null;
+}
 var OPEN_TIMEOUT_MS = 1e4;
 async function openTarget(run2, probe, target, root, home, place) {
   const open2 = (argv2) => run2(argv2, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
@@ -1811,7 +1817,8 @@ var OMP_SUPPORT = {
   "answers-together": { kind: "full" },
   "send-answers": { kind: "full" },
   "open-files": { kind: "full" },
-  "footer-actions": { kind: "full" }
+  "footer-actions": { kind: "full" },
+  "send-edits": { kind: "full" }
 };
 
 // ../hooks/clients.ts
@@ -1917,7 +1924,8 @@ var CLIENTS = {
       "footer-actions": {
         kind: "different",
         reason: "The terminal draws the selected row\u2019s Reply, Explain, Discuss, Dismiss and Send answers in a footer line at the end of the tab. Desktop keeps them on the selected row: it takes no keys, and its pane scrolls as a whole, so a footer at the end of a long list would scroll out of reach."
-      }
+      },
+      "send-edits": { kind: "full" }
     }
   },
   codex: {
@@ -2078,7 +2086,8 @@ var CLIENTS = {
         kind: "different",
         reason: "Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type."
       },
-      "footer-actions": { kind: "full" }
+      "footer-actions": { kind: "full" },
+      "send-edits": { kind: "full" }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -2123,6 +2132,8 @@ ${quotedAsk(item)}`,
 ${command}
 \`\`\``,
   taskReply: (item, words3) => `Re the task you left for me, "${item.ask}": ${words3}`,
+  /** What Send edits says, as an answer to a question or a reply to a task: the files the person changed for it. */
+  edits: (item, paths) => `I edited ${paths.map((p) => `\`${p}\``).join(" and ")} for this ${item.kind}. Please read my changes.`,
   done: (asks) => asks.length === 1 ? `Done: ${asks[0]}` : `Done:
 ${asks.map((a) => `- ${a}`).join("\n")}`,
   /**
@@ -2227,6 +2238,8 @@ function pressText(p) {
       return "Undo";
     case "take-goal":
       return "Set this goal";
+    case "send-edits":
+      return SEND_EDITS_LABEL;
     case "send-answers":
       return "Send answers";
     default:
@@ -2237,6 +2250,7 @@ function capitalized(text2) {
   return text2.charAt(0).toUpperCase() + text2.slice(1);
 }
 var ISSUE_LABEL = "File issue";
+var SEND_EDITS_LABEL = "Send edits";
 
 // ../hooks/status-goal-gate.ts
 function heldSubjects(o) {
@@ -2756,6 +2770,7 @@ var MARK_LEGEND = [
   }
 ];
 var SEND_ANSWERS_KEY = "s";
+var SEND_EDITS_KEY = "y";
 
 // ../hooks/status-folds.ts
 function waitingUnderParents(ledger) {
@@ -3152,11 +3167,11 @@ function pressed(ledger, last, p, ctx) {
   }
   const item = ledger.items.find((i) => i.id === p.id);
   if (!item) return p.action === "type" ? replyToClosed(ledger, p, record2("handoff"), answerMessage2) : stale;
-  const answered = (answer) => ({
-    ledger: closeItem(ledger, item.id, { how: "answered", outcome: answer }, ctx.now),
+  const answered = (outcome, message2 = answerMessage2(item, outcome), text2) => ({
+    ledger: closeItem(ledger, item.id, { how: "answered", outcome }, ctx.now),
     last: held(
-      record2("mark"),
-      answerMessage2(item, answer),
+      text2 === void 0 ? record2("mark") : { ...record2("mark"), text: text2 },
+      message2,
       { id: item.id, action: "answer" },
       ctx.now,
       ctx.answerHold ?? ctx
@@ -3186,6 +3201,20 @@ function pressed(ledger, last, p, ctx) {
         last: record2("talk"),
         effects: [{ kind: "send", text: messages.compare(item, ctx), by: { id: item.id, action: "compare" } }]
       };
+    case "send-edits": {
+      const edited = ctx.edited ?? [];
+      if (edited.length === 0) return stale;
+      const words3 = messages.edits(
+        item,
+        edited.map((f) => f.path)
+      );
+      if (item.kind === "question") {
+        const outcome = `Edited ${edited.map((f) => f.name).join(", ")}`;
+        return answered(outcome, answerMessage2(item, words3), outcome);
+      }
+      const text2 = messages.taskReply(item, words3);
+      return { ledger, last: record2("handoff"), effects: [{ kind: "send", text: text2, by: null }] };
+    }
     case "done":
       return { ledger: closeItem(ledger, item.id, { how: "done", outcome: "done" }, ctx.now), last: null, effects: [] };
     case "dismiss":
@@ -3534,6 +3563,10 @@ function feedbackIn(id, state, last, note, turns, now, reportedAt) {
   const isFailedReply = f?.is === "notSent" && last?.action === "type" && last.at >= state.at;
   return f?.is === "note" || isFailedReply ? f : { is: "closed", label: state.label, at: state.at };
 }
+function withEdited(f, state, names) {
+  const isOpen2 = state.is === "open" || state.is === "handedOff";
+  return names.length === 0 || !isOpen2 || isPressOut(f) || isFailure(f) ? f : { is: "edited", names: [...names] };
+}
 function pressFeedbackIn(id, state, last, turns, now, reportedAt) {
   return feedbackIn(id, state, last, void 0, turns, now, reportedAt);
 }
@@ -3566,12 +3599,16 @@ var DONE_LABELS = {
   "pr-merge": () => "Asked to merge",
   "pr-address-all": (text2) => text2.replace(/^Address\b/, "Addressed"),
   "check-fix": () => "Asked to fix",
-  "pr-rank-again": () => "Ranked"
+  "pr-rank-again": () => "Ranked",
+  "send-edits": () => "Sent edits"
 };
 function doneLabel(last) {
   return DONE_LABELS[last.action]?.(last.text) ?? last.text;
 }
 var STILL_WAITING_AFTER = /* @__PURE__ */ new Set(["check-fix"]);
+function isFailure(f) {
+  return f?.is === "notSent" || f?.is === "local" && f.result.state === "failed";
+}
 function isPressOut(f) {
   return f?.is === "working" || f?.is === "sending" || f?.is === "queued" || f?.is === "unconfirmed" || f?.is === "local" && f.result.state === "pending";
 }
@@ -4149,7 +4186,8 @@ function emptySession() {
     overviewTurn: 0,
     hostTasks: [],
     dialogQuestions: [],
-    toolFields: null
+    toolFields: null,
+    openedFiles: {}
   };
 }
 var SESSION_ID = /^[\w-]{1,100}$/;
@@ -4227,7 +4265,8 @@ function sessionFields(saved, views) {
     overviewTurn: saved.overviewTurn ?? 0,
     hostTasks: upgradeHostTasks(saved.hostTasks),
     dialogQuestions: (saved.dialogQuestions ?? []).map((q) => ({ ...q, descriptions: q.descriptions ?? {} })),
-    toolFields: savedToolFields(saved.toolFields)
+    toolFields: savedToolFields(saved.toolFields),
+    openedFiles: saved.openedFiles ?? {}
   };
 }
 
@@ -4898,6 +4937,104 @@ function agentTools(host) {
   ];
 }
 
+// ../hooks/opened-files.ts
+var OPENED_CHECK_MS = 2e3;
+function editedFiles(s, rowId) {
+  return (s.openedFiles[rowId] ?? []).filter((f) => f.editedMs !== void 0);
+}
+function editedNames(s) {
+  return Object.fromEntries(
+    Object.keys(s.openedFiles).flatMap((id) => {
+      const names = editedFiles(s, id).map((f) => f.name);
+      return names.length > 0 ? [[id, names]] : [];
+    })
+  );
+}
+function isWatchingFiles(s) {
+  return s.ledger.items.some((i) => (s.openedFiles[i.id]?.length ?? 0) > 0);
+}
+async function stampOpens(host, effects) {
+  const local = effects.filter((e) => e.kind !== "send");
+  const stamp = host.stamp;
+  if (!stamp || !local.some((e) => e.kind === "open")) return [];
+  const s = await host.read();
+  return Promise.all(
+    local.map(async (e) => {
+      if (e.kind !== "open") return null;
+      const stamped = await stamp(s, e.target).catch(() => null);
+      return stamped && { ...stamped, name: e.name };
+    })
+  );
+}
+async function recordOpened(host, rowId, stamps, result) {
+  const opened = stamps.filter((f, n) => f !== null && result?.parts[n]?.error === null);
+  if (opened.length === 0) return;
+  await host.update((s) => {
+    const kept = s.openedFiles[rowId] ?? [];
+    const added = opened.filter((f) => !kept.some((k) => k.path === f.path));
+    if (added.length === 0 || !s.ledger.items.some((i) => i.id === rowId)) return s;
+    return { ...s, openedFiles: { ...s.openedFiles, [rowId]: [...kept, ...added] } };
+  });
+}
+function withTimes(s, times) {
+  let isChanged = false;
+  const kept = Object.entries(s.openedFiles).flatMap(([id, files]) => {
+    const isOpen2 = s.ledger.items.some((i) => i.id === id);
+    if (!isOpen2 && !s.ledger.closed.some((c) => c.id === id)) {
+      isChanged = true;
+      return [];
+    }
+    const checked = files.map((f) => {
+      const at = isOpen2 ? times.get(f.path) : null;
+      if (at === void 0 || at === null || at <= (f.editedMs ?? f.mtimeMs)) return f;
+      isChanged = true;
+      return { ...f, editedMs: at };
+    });
+    return [[id, checked]];
+  });
+  return isChanged ? { ...s, openedFiles: Object.fromEntries(kept) } : s;
+}
+async function checkOpenedFiles(host) {
+  const s = await host.read();
+  const stamp = host.stamp;
+  if (!stamp || Object.keys(s.openedFiles).length === 0) return s;
+  const paths = new Set(s.ledger.items.flatMap((i) => (s.openedFiles[i.id] ?? []).map((f) => f.path)));
+  const times = new Map(
+    await Promise.all(
+      [...paths].map(async (path) => [path, (await stamp(s, path).catch(() => null))?.mtimeMs ?? null])
+    )
+  );
+  return withTimes(s, times) === s ? s : host.update((current) => withTimes(current, times));
+}
+function openedFilesWatch(every) {
+  const stops = /* @__PURE__ */ new Map();
+  return (id, host) => {
+    if (stops.has(id) || !host.stamp) return;
+    const stop = () => {
+      stops.get(id)?.();
+      stops.delete(id);
+    };
+    stops.set(
+      id,
+      every(OPENED_CHECK_MS, () => {
+        checkOpenedFiles(host).then((s) => !isWatchingFiles(s) && stop(), stop);
+      })
+    );
+  };
+}
+function withEditsSent(s, rowId, sent) {
+  const files = s.openedFiles[rowId];
+  if (!files) return s;
+  const read = (f) => {
+    const at = sent.find((x) => x.path === f.path)?.editedMs;
+    if (at === void 0) return f;
+    const { editedMs, ...unedited } = f;
+    const mtimeMs = Math.max(f.mtimeMs, at);
+    return editedMs !== void 0 && editedMs > mtimeMs ? { ...unedited, mtimeMs, editedMs } : { ...unedited, mtimeMs };
+  };
+  return { ...s, openedFiles: { ...s.openedFiles, [rowId]: files.map(read) } };
+}
+
 // ../hooks/arrivals.ts
 var ARRIVAL_TABS = ROW_TABS.map((t) => t.id);
 
@@ -4927,9 +5064,10 @@ var ACTION_KEYS = {
   discuss: "d",
   dismiss: "x",
   discard: "x",
-  "send-answers": SEND_ANSWERS_KEY
+  "send-answers": SEND_ANSWERS_KEY,
+  "send-edits": SEND_EDITS_KEY
 };
-function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0) {
+function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0, isEdited = false) {
   const { id, item, steps: steps2 } = row;
   const pressing = pressOutAction(last, feedback);
   const out = outAction(last, feedback);
@@ -4939,7 +5077,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
       press: press2,
       label: press2.action !== "type" && isAgain(last, pressAction, pressing === pressAction) ? `${label} again` : label,
       kind,
-      emphasis: flags.isPrimary || press2.action === "done" || press2.action === "address" ? "primary" : press2.action === "discuss" || press2.action === "explain" || press2.action === "compare" || press2.action === "dismiss" || press2.action === "discard" ? "quiet" : "normal",
+      emphasis: flags.isPrimary || press2.action === "done" || press2.action === "address" || press2.action === "send-edits" ? "primary" : press2.action === "discuss" || press2.action === "explain" || press2.action === "compare" || press2.action === "dismiss" || press2.action === "discard" ? "quiet" : "normal",
       ...press2.action === "done" ? { icon: "done" } : press2.action === "step" && stepIconKind(steps2[press2.step]) ? { icon: stepIconKind(steps2[press2.step]) } : {},
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
@@ -4957,6 +5095,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
     ];
   const sendAnswers = heldAnswers > 0 ? [action({ action: "send-answers", id }, ROW_COPY.sendAnswers, "handoff")] : [];
   const stepActions = steps2.map((s, n) => action({ action: "step", id, step: n, label: s.label }, s.label, stepKind(s)));
+  const sendEdits = (kind) => isEdited ? [action({ action: "send-edits", id }, SEND_EDITS_LABEL, kind)] : [];
   if (!item)
     return [
       action({ action: "address", id }, row.finding ? fixLabel(row.finding) : "Fix", "handoff"),
@@ -4968,6 +5107,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
     ];
   if (item.kind === "task")
     return [
+      ...sendEdits("handoff"),
       ...stepActions,
       action({ action: "done", id }, "Done", "mark"),
       action({ action: "type", id, text: "" }, "Reply", "handoff"),
@@ -4978,6 +5118,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
   const isFolding = item.options.length > OPTIONS_FOLD_AT;
   const options = item.rec && item.options.includes(item.rec) ? [item.rec, ...item.options.filter((o) => o !== item.rec)] : item.options;
   return [
+    ...sendEdits("mark"),
     ...options.map(
       (option, n) => action({ action: "answer", id, option }, clipLabel(option, OPTION_LABEL_CHARS), "mark", {
         isPrimary: option === item.rec,
@@ -5107,7 +5248,8 @@ function inboxView({
   listInput,
   undoShown,
   undoOut = [],
-  collapsed = []
+  collapsed = [],
+  edited = {}
 }) {
   const isFindingId = (id) => ledger.findings.some((f) => f.id === id) || ledger.closedFindings.some((f) => f.id === id);
   const isItemId = (id) => ledger.items.some((i) => i.id === id) || ledger.closed.some((c) => c.id === id);
@@ -5223,14 +5365,20 @@ function inboxView({
   const rowOf = (row) => {
     const state = stateOf(row.id);
     const last = lastActions[row.id];
-    const feedback = feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt);
+    const names = edited[row.id] ?? [];
+    const feedback = withEdited(
+      feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt),
+      state,
+      names
+    );
     const actions = actionsOf(
       row,
       last,
       state,
       pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt),
       undoOut.includes(row.id),
-      heldAnswers
+      heldAnswers,
+      names.length > 0
     );
     const held3 = state.is === "open" ? heldSubjectsOf(ledger.overview, row.id) : [];
     return {
@@ -5613,7 +5761,8 @@ function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}) {
     now,
     ...holds,
     lastTypedMessageAt: s.presence.lastTypedMessageAt,
-    collapsed: collapsedRows(s)
+    collapsed: collapsedRows(s),
+    edited: editedNames(s)
   });
   return {
     ...inbox,
@@ -5692,7 +5841,8 @@ function pressOn(s, p, at, drawn, texts, localPressId) {
     comparePage: texts.comparePage,
     compareInBackground: texts.compareInBackground,
     holdsTypedAnswers: texts.holdsTypedAnswers,
-    answerHold: texts.answerHold
+    answerHold: texts.answerHold,
+    edited: editedFiles(s, p.id)
   });
   if ("stale" in r) return r;
   return {
@@ -6855,6 +7005,7 @@ var PRESS_TARGETS = {
   "restore-goal": "id",
   "take-goal": "id",
   "send-answers": "id",
+  "send-edits": "id",
   "thread-address": "ref",
   "thread-draft": "ref",
   "thread-discuss": "ref",
@@ -7479,7 +7630,7 @@ async function startPress(host, p, isStale, holds) {
       lastActions: withLasts(s.lastActions, pressLasts, r2.drop),
       told: r2.reopenedId ? { ...s.told, closed: s.told.closed.filter((id) => id !== r2.reopenedId) } : s.told
     };
-    Object.assign(pressed2, { r: r2, at: at2, deliveryId });
+    Object.assign(pressed2, { r: r2, at: at2, deliveryId, edits: editedFiles(s, rowId) });
     if (!firstSend || !deliveryId) return next;
     return {
       ...next,
@@ -7509,9 +7660,12 @@ async function startPress(host, p, isStale, holds) {
       effects: null,
       finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakeAt: null })
     };
+  const isStep = !isPrPress(p) && p.action === "step";
+  const isSendEdits = !isPrPress(p) && p.action === "send-edits";
   return {
     effects: r.effects,
     finish: async () => {
+      let isSent = false;
       try {
         const failed = await runSends(effectHost, r.effects, rowId, Object.keys(r.lasts), at);
         if (failed?.state === "rejected") {
@@ -7519,10 +7673,14 @@ async function startPress(host, p, isStale, holds) {
           isRowFailed = failed.isRowFailed;
         }
         if (failed?.state === "unconfirmed") isUnconfirmed = true;
+        isSent = failed === null && r.effects.some((e) => e.kind === "send");
       } catch {
         isUnconfirmed = true;
       }
-      await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result);
+      if (isSendEdits && isSent) await host.update((s) => withEditsSent(s, rowId, pressed2.edits ?? []));
+      const stamps = isStep ? await stampOpens(host, r.effects) : [];
+      const local = await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result);
+      await recordOpened(host, rowId, stamps, local);
       await releaseHeldSends(host);
       const isDone = !isPrPress(p) && p.action === "done";
       const isHeld = Object.values(r.lasts).some(isHeldSend);
@@ -7675,12 +7833,19 @@ async function applyHerdrFile(host, file) {
     return LOOK_OUTCOME;
   }
   const { result } = file;
-  const outcome = await press(
-    result ? { ...host, perform: async () => result.error } : host,
-    file.press,
-    false,
-    file.holds
-  );
+  const stamp = host.stamp;
+  const openedAt = file.pressedAt;
+  const ranHere = result && {
+    perform: async () => result.error,
+    ...stamp && {
+      stamp: async (s, target) => {
+        const [f, now] = await Promise.all([stamp(s, target), host.now()]);
+        const isSavedSince = f !== null && f.mtimeMs > openedAt && f.mtimeMs <= now;
+        return f && (isSavedSince ? { ...f, mtimeMs: openedAt } : f);
+      }
+    }
+  };
+  const outcome = await press(ranHere ? { ...host, ...ranHere } : host, file.press, false, file.holds);
   const lastHerdrPress = { id: file.id, outcome: outcome.note === "stale" ? "stale" : "applied" };
   await host.update((s) => ({ ...s, lastHerdrPress }));
   return outcome;
@@ -9346,6 +9511,11 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
   });
   let isGhMissing = false;
   let prShared = NO_PR_SHARED;
+  const watchFiles = openedFilesWatch((ms, fn) => {
+    const timer = setInterval(fn, ms);
+    timer.unref();
+    return () => clearInterval(timer);
+  });
   async function queueMessage(s, message2, resolvedCli) {
     let cli;
     try {
@@ -9377,13 +9547,21 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
   }
   const hostFor = (id) => {
     let preparedCli;
-    return {
-      ...codexStore(dir, id, now, deps.onWrite),
+    const store = codexStore(dir, id, now, deps.onWrite);
+    const host = {
+      ...store,
+      // A press that opens a file saves through here, so the file is checked whichever look shows the chat.
+      update: async (fn) => {
+        const s = await store.update(fn);
+        if (isWatchingFiles(s)) watchFiles(id, host);
+        return s;
+      },
       prepare: async (s) => {
         preparedCli = s.cliPath ?? await deps.fallbackCli();
       },
       deliver: (s, message2) => sendMessage(s, message2, preparedCli),
       perform: async (s, e) => e.kind === "copy" ? null : open2(s, e.target),
+      stamp: (s, target) => fileStamp((path) => stat7(path), target, s.root, s.home),
       refreshPrs: () => prFetches.fetchNow(id, () => fetchPrs(hostFor(id), true, true)),
       gh: {
         shared: {
@@ -9408,6 +9586,7 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
       comparePage: deps.comparePage,
       compareInBackground: isCompareInBackground("codex")
     };
+    return host;
   };
   const rolloutLookups = /* @__PURE__ */ new Map();
   const currentRollout = async (s) => {
@@ -9439,6 +9618,7 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
   const served = async (s, id, isDemo = false, holds = NO_HOLDS) => {
     const loadError = deps.loadError?.();
     const current = !isDemo && s.presence.isUpdating ? await reconcileUpdateStatus2(dir, id) : s;
+    if (!isDemo && isWatchingFiles(current)) watchFiles(id, hostFor(id));
     const view = viewOf(current, now(), holds);
     const trust = isDemo ? null : hooksTrustNow(current, id);
     const herdrAsk = isDemo ? null : await deps.herdrAsk?.view().catch(() => null);

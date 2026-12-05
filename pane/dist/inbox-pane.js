@@ -9,6 +9,7 @@ function capitalized(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 var ISSUE_LABEL = "File issue";
+var SEND_EDITS_LABEL = "Send edits";
 
 // ../hooks/tabs.ts
 var TAB_NAMES = [
@@ -1051,6 +1052,7 @@ var MARK_LEGEND = [
   }
 ];
 var SEND_ANSWERS_KEY = "s";
+var SEND_EDITS_KEY = "y";
 
 // ../hooks/fold-chevron.ts
 var FOLD_CLOSED_CHEVRON = "›";
@@ -1582,6 +1584,10 @@ function feedbackIn(id, state, last, note, turns, now, reportedAt) {
   const isFailedReply = f?.is === "notSent" && last?.action === "type" && last.at >= state.at;
   return f?.is === "note" || isFailedReply ? f : { is: "closed", label: state.label, at: state.at };
 }
+function withEdited(f, state, names) {
+  const isOpen = state.is === "open" || state.is === "handedOff";
+  return names.length === 0 || !isOpen || isPressOut(f) || isFailure(f) ? f : { is: "edited", names: [...names] };
+}
 function pressFeedbackIn(id, state, last, turns, now, reportedAt) {
   return feedbackIn(id, state, last, undefined, turns, now, reportedAt);
 }
@@ -1614,7 +1620,8 @@ var DONE_LABELS = {
   "pr-merge": () => "Asked to merge",
   "pr-address-all": (text) => text.replace(/^Address\b/, "Addressed"),
   "check-fix": () => "Asked to fix",
-  "pr-rank-again": () => "Ranked"
+  "pr-rank-again": () => "Ranked",
+  "send-edits": () => "Sent edits"
 };
 function doneLabel(last) {
   return DONE_LABELS[last.action]?.(last.text) ?? last.text;
@@ -1680,6 +1687,8 @@ function feedbackText(f, look) {
       return "No comparison came back";
     case "closed":
       return f.label;
+    case "edited":
+      return `✎ Edited ${f.names.join(", ")}`;
   }
 }
 
@@ -1906,7 +1915,8 @@ function emptySession() {
     overviewTurn: 0,
     hostTasks: [],
     dialogQuestions: [],
-    toolFields: null
+    toolFields: null,
+    openedFiles: {}
   };
 }
 var SESSION_ID = /^[\w-]{1,100}$/;
@@ -1978,7 +1988,8 @@ function sessionFields(saved, views) {
     overviewTurn: saved.overviewTurn ?? 0,
     hostTasks: upgradeHostTasks(saved.hostTasks),
     dialogQuestions: (saved.dialogQuestions ?? []).map((q) => ({ ...q, descriptions: q.descriptions ?? {} })),
-    toolFields: savedToolFields(saved.toolFields)
+    toolFields: savedToolFields(saved.toolFields),
+    openedFiles: saved.openedFiles ?? {}
   };
 }
 
@@ -2370,6 +2381,17 @@ function prOrderActions(row) {
   ]);
 }
 
+// ../hooks/opened-files.ts
+function editedFiles(s, rowId) {
+  return (s.openedFiles[rowId] ?? []).filter((f) => f.editedMs !== undefined);
+}
+function editedNames(s) {
+  return Object.fromEntries(Object.keys(s.openedFiles).flatMap((id) => {
+    const names = editedFiles(s, id).map((f) => f.name);
+    return names.length > 0 ? [[id, names]] : [];
+  }));
+}
+
 // ../hooks/pr-tab.ts
 function finishedTabPrs(prState, links) {
   return splitLinked(prState, links).tracked.filter((ref) => {
@@ -2418,9 +2440,10 @@ var ACTION_KEYS = {
   discuss: "d",
   dismiss: "x",
   discard: "x",
-  "send-answers": SEND_ANSWERS_KEY
+  "send-answers": SEND_ANSWERS_KEY,
+  "send-edits": SEND_EDITS_KEY
 };
-function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0) {
+function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0, isEdited = false) {
   const { id, item, steps } = row;
   const pressing = pressOutAction(last, feedback);
   const out = outAction(last, feedback);
@@ -2430,7 +2453,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
       press,
       label: press.action !== "type" && isAgain(last, pressAction, pressing === pressAction) ? `${label} again` : label,
       kind,
-      emphasis: flags.isPrimary || press.action === "done" || press.action === "address" ? "primary" : press.action === "discuss" || press.action === "explain" || press.action === "compare" || press.action === "dismiss" || press.action === "discard" ? "quiet" : "normal",
+      emphasis: flags.isPrimary || press.action === "done" || press.action === "address" || press.action === "send-edits" ? "primary" : press.action === "discuss" || press.action === "explain" || press.action === "compare" || press.action === "dismiss" || press.action === "discard" ? "quiet" : "normal",
       ...press.action === "done" ? { icon: "done" } : press.action === "step" && stepIconKind(steps[press.step]) ? { icon: stepIconKind(steps[press.step]) } : {},
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
@@ -2448,6 +2471,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
     ];
   const sendAnswers = heldAnswers > 0 ? [action({ action: "send-answers", id }, ROW_COPY.sendAnswers, "handoff")] : [];
   const stepActions = steps.map((s, n) => action({ action: "step", id, step: n, label: s.label }, s.label, stepKind(s)));
+  const sendEdits = (kind) => isEdited ? [action({ action: "send-edits", id }, SEND_EDITS_LABEL, kind)] : [];
   if (!item)
     return [
       action({ action: "address", id }, row.finding ? fixLabel(row.finding) : "Fix", "handoff"),
@@ -2459,6 +2483,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
     ];
   if (item.kind === "task")
     return [
+      ...sendEdits("handoff"),
       ...stepActions,
       action({ action: "done", id }, "Done", "mark"),
       action({ action: "type", id, text: "" }, "Reply", "handoff"),
@@ -2469,6 +2494,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
   const isFolding = item.options.length > OPTIONS_FOLD_AT;
   const options = item.rec && item.options.includes(item.rec) ? [item.rec, ...item.options.filter((o) => o !== item.rec)] : item.options;
   return [
+    ...sendEdits("mark"),
     ...options.map((option, n) => action({ action: "answer", id, option }, clipLabel(option, OPTION_LABEL_CHARS), "mark", {
       isPrimary: option === item.rec,
       isFolded: isFolding && n >= OPTIONS_FOLD_AT - 1
@@ -2571,7 +2597,8 @@ function inboxView({
   listInput,
   undoShown,
   undoOut = [],
-  collapsed = []
+  collapsed = [],
+  edited = {}
 }) {
   const isFindingId = (id) => ledger.findings.some((f) => f.id === id) || ledger.closedFindings.some((f) => f.id === id);
   const isItemId = (id) => ledger.items.some((i) => i.id === id) || ledger.closed.some((c) => c.id === id);
@@ -2665,8 +2692,9 @@ function inboxView({
   const rowOf = (row) => {
     const state = stateOf(row.id);
     const last = lastActions[row.id];
-    const feedback = feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt);
-    const actions = actionsOf(row, last, state, pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt), undoOut.includes(row.id), heldAnswers);
+    const names = edited[row.id] ?? [];
+    const feedback = withEdited(feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt), state, names);
+    const actions = actionsOf(row, last, state, pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt), undoOut.includes(row.id), heldAnswers, names.length > 0);
     const held = state.is === "open" ? heldSubjectsOf(ledger.overview, row.id) : [];
     return {
       ...row,
@@ -2991,7 +3019,8 @@ function sessionView(s, now, settleWindowMs, holds = NO_HOLDS, notes = {}) {
     now,
     ...holds,
     lastTypedMessageAt: s.presence.lastTypedMessageAt,
-    collapsed: collapsedRows(s)
+    collapsed: collapsedRows(s),
+    edited: editedNames(s)
   });
   return {
     ...inbox,

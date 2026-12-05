@@ -7,6 +7,7 @@ import { comparePagePath } from './mod-plugin-files'
 import { prSharedStore } from './mod-pr-shared'
 import { readSettled, type SaveEngine } from './mod-saves'
 import { isCurrent, updating, type ModSession, type Owner } from './mod-sessions'
+import { fileStamp } from './open-targets'
 import { COPY_FAILURES } from './pane-keys'
 import { isCompareInBackground } from './press-messages'
 import type { Effect } from './press-reducer'
@@ -58,6 +59,15 @@ export function sessionHost(
     deliver: (_s, text, deliveryId) => engine.deliver(text, deliveryId),
     isDeliveryHeldUntilRun: true,
     perform: async (_s, effect) => (surface ? engine.perform(effect, surface) : COPY_FAILURES['no-surface']),
+    stamp: async (_s, target) => {
+      const [folder, home] = await Promise.all([sessionFolder(calls), calls.home()])
+      const stat = async (path: string) => {
+        const info = await calls.stat(path)
+        return { isFile: () => info.kind === 'file', mtimeMs: info.mtimeMs }
+      }
+
+      return fileStamp(stat, target, folder ?? '', home ?? '')
+    },
     refreshPrs: engine.refreshPrs,
     gh: {
       shared: prSharedStore(engine.saves),

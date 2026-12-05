@@ -85,7 +85,7 @@ export function describePanel(
     ? shownFooter(selected, ui).map((b, n): NativeButton => ({
         label: b.label,
         keys: b.key ? [b.key] : [],
-        variant: 'quiet',
+        variant: b.isQuiet ? 'quiet' : 'default',
         isFocused: false,
         isOut: b.isOut === true,
         target: footerTarget(selected.id, n),

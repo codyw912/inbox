@@ -21,6 +21,7 @@ import { outAction, pressFeedbackIn } from './feedback'
 import type { Holds } from './timing'
 import type { RowState } from './rows'
 import type { PrFetchFailure, PrViews, Session, ToolFields } from '../types'
+import { editedFiles } from './opened-files'
 import { sessionView } from './session-view'
 
 export type Pressed = Exclude<Applied, { stale: true }>
@@ -70,6 +71,7 @@ export function pressOn(
     compareInBackground: texts.compareInBackground,
     holdsTypedAnswers: texts.holdsTypedAnswers,
     answerHold: texts.answerHold,
+    edited: editedFiles(s, p.id),
   })
   if ('stale' in r) return r
 

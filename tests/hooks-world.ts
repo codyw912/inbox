@@ -86,6 +86,8 @@ class World {
   paneOpens: PaneOpenArgs[] = []
   paneState: { isShown: boolean; isFocused: boolean } | null = null
   missingFiles: string[] = []
+  /** Each file's modification time `fs.stat` gives, by path; 1 for any other. */
+  fileTimes: Record<string, number> = {}
 }
 
 export const w = new World()
@@ -315,6 +317,7 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
   w.paneOpens = []
   w.paneState = null
   w.missingFiles = []
+  w.fileTimes = {}
   on('store.get', async (_$, e) => {
     if (e.key.startsWith('s:')) await w.storeHold?.()
     if (w.storeRefusal && e.key.startsWith('s:')) return { deny: w.storeRefusal }
@@ -421,7 +424,7 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
           value: {
             kind: w.folders.includes(e.path) ? ('dir' as const) : ('file' as const),
             size: 1,
-            mtimeMs: 1,
+            mtimeMs: w.fileTimes[e.path] ?? 1,
             isLink: false,
           },
         },

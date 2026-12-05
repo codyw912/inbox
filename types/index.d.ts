@@ -799,10 +799,22 @@ export type Session = {
    * later build. Null when the session does not know them, as in a session saved before they were kept.
    */
   toolFields: ToolFields | null
+  /**
+   * The local files the person opened from a question's or task's Open step, by row id: each file's path and when it
+   * was last changed at the press, so the row offers Send edits once the person saves a change to it.
+   */
+  openedFiles: Record<string, OpenedFile[]>
 }
 
 /** The input fields of each inbox tool, by the tool's name. */
 export type ToolFields = { record: string[]; close: string[]; order_prs: string[] }
+
+/**
+ * A file opened from a row's Open step. `mtimeMs` is its modification time at the press, or when its edits were last
+ * sent. `editedMs` is a later modification time a host saw since, so the row reads "✎ Edited" with Send edits. The
+ * hosts compare times only and never read the file.
+ */
+export type OpenedFile = { path: string; name: string; mtimeMs: number; editedMs?: number }
 
 declare module 'claude-code' {
   interface PluginState {

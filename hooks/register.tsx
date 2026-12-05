@@ -62,6 +62,7 @@ import {
 import { CATCH_UP_CALL, runUpdates } from './session-host'
 import { heardCall } from './call-record'
 import { fetchPrs as fetchSessionPrs, isPrFetchDue, isPrPollDue, PR_POLL_MS } from './host-prs'
+import { checkOpenedFiles, OPENED_CHECK_MS } from './opened-files'
 import { tabPrs } from './pr-fetch'
 import type { FetchAsk } from './pr-fetch'
 import { sessionHost } from './mod-session-host'
@@ -2045,6 +2046,7 @@ async function initializeInbox($: EngineInterface) {
     $.clock.every(PR_POLL_MS, () => {
       void pollPrs($)
     }),
+    $.clock.every(OPENED_CHECK_MS, () => void checkOpenedFiles(hostOf($, currentOwner())).catch(() => undefined)),
   ]
   await loadConversation($, await $.session.id(), 'mod-start')
   void startInHerdr(herdrCalls($), () => redrawPane($))

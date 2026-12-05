@@ -46,6 +46,7 @@ export function emptySession(): Session {
     hostTasks: [],
     dialogQuestions: [],
     toolFields: null,
+    openedFiles: {},
   }
 }
 
@@ -174,5 +175,6 @@ function sessionFields(saved: SavedSession, views: Record<string, PrView>): Sess
     hostTasks: upgradeHostTasks(saved.hostTasks),
     dialogQuestions: (saved.dialogQuestions ?? []).map(q => ({ ...q, descriptions: q.descriptions ?? {} })),
     toolFields: savedToolFields(saved.toolFields),
+    openedFiles: saved.openedFiles ?? {},
   }
 }

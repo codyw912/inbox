@@ -100,6 +100,22 @@ test('a footer action’s key and click press the selected row, as its button di
   expect(native.actions[explain]!.target).toBe(footerTarget(finding.id, explain))
 })
 
+test('the footer draws Reply at normal weight and its quiet actions dim', () => {
+  const screen = screenOf()
+  const finding = screen.view.findings.rows.find(r => r.state.is === 'open')!
+  const onFinding: PanelUi = { ...onRow(finding), tab: 'findings' }
+  const native = describePanel(screen, onFinding, NOW, null)
+  expect(native.actions.map(a => [a.label, a.variant])).toEqual([
+    ['Reply', 'default'],
+    ['Explain', 'quiet'],
+    ['Discuss', 'quiet'],
+    ['Dismiss', 'quiet'],
+  ])
+  const foot = drawn(screen, onFinding).join('\n')
+  expect(foot).toContain(`${ESC}2m e Explain ${ESC}22m`)
+  expect(foot).not.toContain(`${ESC}2m t Reply `)
+})
+
 test('a question opens with its recommended option focused and underlined', () => {
   const screen = screenOf()
   const row = firstQuestion(screen)

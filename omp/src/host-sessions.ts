@@ -22,8 +22,9 @@ import { wakeAfterSettle } from '../../hooks/host-press'
 import type { StatusRecords, RecordFiles } from '../../hooks/status-records'
 import { screenTabOf } from '../../hooks/tabs'
 import { version } from '../package.json'
-import { openTarget } from './commands'
+import { openTarget, stampOf } from './commands'
 import { SYSTEM_PLACE } from '../../hooks/open-targets'
+import { isWatchingFiles, openedFilesWatch } from '../../hooks/opened-files'
 import { exclusiveRun, pruneSessions, readState, updateState } from './state'
 import type { OmpState } from './state'
 import { OMP } from './texts'
@@ -101,7 +102,14 @@ export function sessionCalls(context: HostContext) {
     reportCounts(id)
   }
 
-  const change = async (id: string, fn: Parameters<typeof updateState>[2]) => {
+  /** Checks a session's watched files on a timer that does not keep omp running, while it watches any. */
+  const watchFiles = openedFilesWatch((ms, fn) => {
+    const timer = setInterval(fn, ms)
+    timer.unref()
+    return () => clearInterval(timer)
+  })
+
+  const change = async (id: string, fn: Parameters<typeof updateState>[2]): Promise<OmpState> => {
     let isChanged = false
     const saved = await updateState(dir, id, async current => {
       const changed = await fn(current)
@@ -110,6 +118,14 @@ export function sessionCalls(context: HostContext) {
       return changed
     })
     if (isChanged) notifyChanged(id)
+    // Every press and update saves through here, so a file opened from a row, or one watched before omp restarted, is
+    // checked whichever look shows the session, Herdr's too.
+    if (isChanged && isWatchingFiles(saved))
+      watchFiles(id, {
+        read: () => readState(dir, id),
+        update: f => change(id, f),
+        stamp: (_s, path) => stampOf(path, '/', deps.home),
+      })
 
     return saved
   }
@@ -236,6 +252,7 @@ export function sessionCalls(context: HostContext) {
         effect.kind === 'copy'
           ? deps.copy(effect.text)
           : openTarget(run, effect.target, ctx.cwd, deps.home, (await deps.openPlace?.()) ?? SYSTEM_PLACE),
+      stamp: (_s, target) => stampOf(target, ctx.cwd, deps.home),
       refreshPrs: () => prFetches.fetchNow(id, () => fetchPrs(hostFor(ctx), true, true)),
       gh: {
         shared: {

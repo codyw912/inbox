@@ -3,6 +3,7 @@ import { systemText, buildPrompt } from './ledger-prompt'
 import { transcriptCatchUpPrompt } from './catch-up-text'
 import type { Host } from './model-text'
 import type { GhRun, PrShared } from './pr-fetch'
+import type { FileStamp } from './open-targets'
 import type { Effect } from './press-reducer'
 import type { AnswerMessage } from './press-messages'
 import type { AnswerSettings } from './answers-setting'
@@ -103,6 +104,12 @@ export type SessionHost<S extends Session> = {
   prepare?(s: S): Promise<void>
   /** Opens a link or path, or copies text. Returns why it could not, or null. */
   perform(s: S, effect: Extract<Effect, { kind: 'open' | 'copy' }>): Promise<string | null>
+  /**
+   * The local file `target` names, as `perform` opens it, with when it last changed, from the file's stat alone. Null
+   * for a link, a folder or a file that is gone. Absent where the host cannot read a file's stat, so no row offers
+   * Send edits there.
+   */
+  stamp?(s: S, target: string): Promise<FileStamp | null>
   /**
    * Fetches the session's PRs as a press asks, and resolves once that fetch ends. A failed fetch resolves too: the
    * session's `prViews` then says why, which the press's result reads.

@@ -58,6 +58,7 @@ const PRESS_TARGETS: Record<RowPress['action'] | PrPress['action'], 'id' | 'ref'
   'restore-goal': 'id',
   'take-goal': 'id',
   'send-answers': 'id',
+  'send-edits': 'id',
   'thread-address': 'ref',
   'thread-draft': 'ref',
   'thread-discuss': 'ref',

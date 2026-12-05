@@ -127,6 +127,7 @@ export const CLIENTS: Record<ClientId, Client> = {
         reason:
           'The terminal draws the selected row’s Reply, Explain, Discuss, Dismiss and Send answers in a footer line at the end of the tab. Desktop keeps them on the selected row: it takes no keys, and its pane scrolls as a whole, so a footer at the end of a long list would scroll out of reach.',
       },
+      'send-edits': { kind: 'full' },
     },
   },
   codex: {
@@ -312,6 +313,7 @@ export const CLIENTS: Record<ClientId, Client> = {
           'Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type.',
       },
       'footer-actions': { kind: 'full' },
+      'send-edits': { kind: 'full' },
     },
   },
   omp: { support: OMP_SUPPORT },

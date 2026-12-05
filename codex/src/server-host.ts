@@ -6,7 +6,8 @@ import { ghFinder, ghIn } from '../../hooks/gh'
 import { isCompareInBackground } from '../../hooks/press-messages'
 import { isPrPress } from '../../hooks/pr-press'
 import type { PrPress } from '../../hooks/pr-press'
-import { openTarget, SYSTEM_PLACE } from '../../hooks/open-targets'
+import { fileStamp, openTarget, SYSTEM_PLACE } from '../../hooks/open-targets'
+import { isWatchingFiles, openedFilesWatch } from '../../hooks/opened-files'
 import type { PathProbe } from '../../hooks/open-targets'
 import type { RowPress } from '../../hooks/presses'
 import { turnEnded, turnStarted } from '../../hooks/session-turns'
@@ -58,6 +59,13 @@ export function makeSessionHost(
   let isGhMissing = false
   let prShared: PrShared = NO_PR_SHARED
 
+  /** Checks a chat's watched files on a timer that does not keep the server running, while it watches any. */
+  const watchFiles = openedFilesWatch((ms, fn) => {
+    const timer = setInterval(fn, ms)
+    timer.unref()
+    return () => clearInterval(timer)
+  })
+
   async function queueMessage(s: SessionState, message: string, resolvedCli?: string): Promise<SendOutcome> {
     let cli: string
     try {
@@ -97,13 +105,21 @@ export function makeSessionHost(
 
   const hostFor = (id: string): Omit<SessionHost<SessionState>, 'ask'> => {
     let preparedCli: string | undefined
-    return {
-      ...codexStore(dir, id, now, deps.onWrite),
+    const store = codexStore(dir, id, now, deps.onWrite)
+    const host: Omit<SessionHost<SessionState>, 'ask'> = {
+      ...store,
+      // A press that opens a file saves through here, so the file is checked whichever look shows the chat.
+      update: async fn => {
+        const s = await store.update(fn)
+        if (isWatchingFiles(s)) watchFiles(id, host)
+        return s
+      },
       prepare: async s => {
         preparedCli = s.cliPath ?? (await deps.fallbackCli())
       },
       deliver: (s, message) => sendMessage(s, message, preparedCli),
       perform: async (s, e) => (e.kind === 'copy' ? null : open(s, e.target)),
+      stamp: (s, target) => fileStamp(path => stat(path), target, s.root, s.home),
       refreshPrs: () => prFetches.fetchNow(id, () => fetchPrs(hostFor(id), true, true)),
       gh: {
         shared: {
@@ -128,6 +144,7 @@ export function makeSessionHost(
       comparePage: deps.comparePage,
       compareInBackground: isCompareInBackground('codex'),
     }
+    return host
   }
 
   /** When each chat last looked for a rollout Codex moved. A miss walks every day folder, and the tab polls often. */
@@ -172,6 +189,8 @@ export function makeSessionHost(
   const served = async (s: SessionState, id: string, isDemo = false, holds: Holds = NO_HOLDS): Promise<TabView> => {
     const loadError = deps.loadError?.()
     const current = !isDemo && s.presence.isUpdating ? await reconcileUpdateStatus(dir, id) : s
+    // A chat that watched files before this server started is checked again once it shows.
+    if (!isDemo && isWatchingFiles(current)) watchFiles(id, hostFor(id))
     const view = viewOf(current, now(), holds)
     const trust = isDemo ? null : hooksTrustNow(current, id)
     const herdrAsk = isDemo ? null : await deps.herdrAsk?.view().catch(() => null)

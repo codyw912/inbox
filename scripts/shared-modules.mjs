@@ -92,6 +92,7 @@ export const SHARED = [
   'host-press',
   'held-sends',
   'answers-setting',
+  'opened-files',
   'host-prs',
   'session-version',
   'text',

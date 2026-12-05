@@ -7,7 +7,7 @@ import { placed } from './session-turns'
 export type CommandCalls = {
   root: () => Promise<string>
   exists: (path: string) => Promise<boolean>
-  stat: (path: string) => Promise<{ kind: string }>
+  stat: (path: string) => Promise<{ kind: string; mtimeMs: number }>
   run: (
     argv: string[],
     init?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },

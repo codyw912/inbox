@@ -142,6 +142,8 @@ export const COLLAPSE_KEY = 'z'
 export const FOLD_ALL_KEY = 'w'
 /** Sends the answers that wait to go together now, from the footer while an open row of Asks is selected: `hooks/action-plan.ts:footerActions`. */
 export const SEND_ANSWERS_KEY = 's'
+/** Tells the agent about the files the person edited since they opened them from the selected question or task. */
+export const SEND_EDITS_KEY = 'y'
 
 /** The PRs tab's own keys, which `hooks/pr-order.ts:prOrderActions` and `hooks/pr-tab.ts:prClearActions` bind from any row of the tab. */
 const PR_TAB_HELP_KEYS: HelpKey[] = [
@@ -165,6 +167,10 @@ export function helpKeys(look: Look): HelpKey[] {
     keys: `t e d x ${SEND_ANSWERS_KEY}`,
     does: 'Reply, Explain, Discuss, Dismiss or Send answers on the selected row, as the footer lists them',
   }
+  const sendEditsKey = {
+    keys: SEND_EDITS_KEY,
+    does: 'Send edits: tell the agent about the files you changed since you opened them from the selected row',
+  }
   switch (look) {
     case 'desktop':
       return []
@@ -173,6 +179,7 @@ export function helpKeys(look: Look): HelpKey[] {
         switchTabs,
         { keys: 'j k', does: 'Select the next or previous row' },
         footerKey,
+        sendEditsKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -184,6 +191,7 @@ export function helpKeys(look: Look): HelpKey[] {
         switchTabs,
         { keys: 'j k ↑ ↓', does: 'Select the next or previous row' },
         footerKey,
+        sendEditsKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -198,6 +206,7 @@ export function helpKeys(look: Look): HelpKey[] {
         { keys: '← →', does: 'Pick a button' },
         { keys: '↵', does: 'Press the picked button' },
         footerKey,
+        sendEditsKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -210,6 +219,7 @@ export function helpKeys(look: Look): HelpKey[] {
         { keys: '← →', does: 'Switch tabs' },
         { keys: 'j k', does: 'Select the next or previous row' },
         footerKey,
+        sendEditsKey,
         collapseKey,
         foldAllKey,
         undoKey,

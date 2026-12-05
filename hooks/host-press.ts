@@ -31,7 +31,8 @@ import { completedAttempt, isRepeatWhileOut, withHolds, pressOn } from './sessio
 import type { Pressed, SendOutcome } from './session-presses'
 import { earliestOf } from './timing'
 import type { Holds } from './timing'
-import type { Session, RowNote, LastAction } from '../types'
+import type { Session, RowNote, LastAction, OpenedFile } from '../types'
+import { editedFiles, recordOpened, stampOpens, withEditsSent } from './opened-files'
 import type { SessionHost } from './session-host'
 
 type WakeHost<S extends Session> = Pick<
@@ -158,6 +159,7 @@ export type PressHost<S extends Session> = Pick<
   | 'settleWindowMs'
   | 'answers'
   | 'undoLagMs'
+  | 'stamp'
 >
 
 /** A read-first press's check of the PR: the row's last press before it, and when its "Refreshing" result began. */
@@ -306,7 +308,7 @@ export async function startPress<S extends Session>(
   let copy: PressOutcome['copy'] = null
   let error: string | null = null
   let note: PressOutcome['note'] = isStale ? 'stale' : null
-  const pressed: { r?: Pressed; at?: number; deliveryId?: string } = {}
+  const pressed: { r?: Pressed; at?: number; deliveryId?: string; edits?: OpenedFile[] } = {}
   const effectHost: EffectHost = {
     now: host.now,
     deliveryId: () => pressed.deliveryId ?? host.newId(),
@@ -411,7 +413,7 @@ export async function startPress<S extends Session>(
         lastActions: withLasts(s.lastActions, pressLasts, r.drop),
         told: r.reopenedId ? { ...s.told, closed: s.told.closed.filter(id => id !== r.reopenedId) } : s.told,
       }
-      Object.assign(pressed, { r, at, deliveryId })
+      Object.assign(pressed, { r, at, deliveryId, edits: editedFiles(s, rowId) })
       if (!firstSend || !deliveryId) return next
 
       return {
@@ -446,9 +448,13 @@ export async function startPress<S extends Session>(
       finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakeAt: null }),
     }
 
+  const isStep = !isPrPress(p) && p.action === 'step'
+  const isSendEdits = !isPrPress(p) && p.action === 'send-edits'
+
   return {
     effects: r.effects,
     finish: async () => {
+      let isSent = false
       try {
         const failed = await runSends(effectHost, r.effects, rowId, Object.keys(r.lasts), at)
         if (failed?.state === 'rejected') {
@@ -456,10 +462,15 @@ export async function startPress<S extends Session>(
           isRowFailed = failed.isRowFailed
         }
         if (failed?.state === 'unconfirmed') isUnconfirmed = true
+        isSent = failed === null && r.effects.some(e => e.kind === 'send')
       } catch {
         isUnconfirmed = true
       }
-      await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result)
+      // A task's edits count as read once they reached the agent. A question's wait with its answer, which Undo takes back.
+      if (isSendEdits && isSent) await host.update(s => withEditsSent(s, rowId, pressed.edits ?? []))
+      const stamps = isStep ? await stampOpens(host, r.effects) : []
+      const local = await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result)
+      await recordOpened(host, rowId, stamps, local)
       // A press that closed the last question or task left open sends the answers that waited for it.
       await releaseHeldSends(host)
 

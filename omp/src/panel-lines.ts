@@ -200,6 +200,7 @@ const footerButtons = (row: RowView): Button[] =>
     isRecommended: false,
     isFollowUp: false,
     isOut: k.action.isOut,
+    ...(k.action.emphasis === 'quiet' ? { isQuiet: true } : {}),
   }))
 
 export function prButtons(actions: PrAction[]): Button[] {

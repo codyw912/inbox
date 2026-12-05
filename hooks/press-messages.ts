@@ -69,6 +69,9 @@ export const messages = {
     `${compareRequest(texts)}\n${quotedAsk(item)}`,
   run: (item: Item, command: string) => `For "${item.ask}", run this:\n\`\`\`\n${command}\n\`\`\``,
   taskReply: (item: Item, words: string) => `Re the task you left for me, "${item.ask}": ${words}`,
+  /** What Send edits says, as an answer to a question or a reply to a task: the files the person changed for it. */
+  edits: (item: Item, paths: string[]) =>
+    `I edited ${paths.map(p => `\`${p}\``).join(' and ')} for this ${item.kind}. Please read my changes.`,
   done: (asks: string[]) => (asks.length === 1 ? `Done: ${asks[0]}` : `Done:\n${asks.map(a => `- ${a}`).join('\n')}`),
   /**
    * A close reason is cut at 80 characters, so filing asks for the issue's key there.

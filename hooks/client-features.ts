@@ -73,3 +73,4 @@ export type FeatureId =
   | 'send-answers'
   | 'open-files'
   | 'footer-actions'
+  | 'send-edits'

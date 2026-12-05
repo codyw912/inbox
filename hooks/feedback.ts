@@ -27,6 +27,8 @@ export type Feedback =
   | { is: 'local'; result: LocalResult }
   | { is: 'note'; note: RowNote['note']; at: number }
   | { is: 'closed'; label: string; at: number }
+  /** The person saved changes to files they opened from the row, by name, which Send edits tells the agent about. */
+  | { is: 'edited'; names: string[] }
 
 /** A press result's text on a row with no row view, as a PR row. A row whose mark says done shows a done result's bare label. */
 export function markedFeedbackText(f: Feedback, isMarkDone: boolean, look: Look): string {
@@ -132,6 +134,16 @@ export function feedbackIn(
 }
 
 /**
+ * A row's feedback once the person edited files they opened from an open question or task: "✎ Edited" takes a past
+ * status's place, but not a press under way's or a failure's.
+ */
+export function withEdited(f: Feedback | null, state: RowState, names: readonly string[]): Feedback | null {
+  const isOpen = state.is === 'open' || state.is === 'handedOff'
+
+  return names.length === 0 || !isOpen || isPressOut(f) || isFailure(f) ? f : { is: 'edited', names: [...names] }
+}
+
+/**
  * The feedback a row's buttons read their press from: the row's feedback without its note. A note, such as a stale
  * press's, does not end a press that is out, so its button stays out and ignores another press.
  */
@@ -178,6 +190,7 @@ const DONE_LABELS: Record<string, (text: string) => string> = {
   'pr-address-all': text => text.replace(/^Address\b/, 'Addressed'),
   'check-fix': () => 'Asked to fix',
   'pr-rank-again': () => 'Ranked',
+  'send-edits': () => 'Sent edits',
 }
 
 /** What a press reads once its message arrived, before a reply's words: "Replied", "Explained", or the label pressed. */
@@ -267,7 +280,7 @@ export function isStatusUnderActions(f: Feedback | null, isOpen: boolean): boole
  * do. A failure takes its own line above an open row's buttons, in the error color.
  */
 export function isAfterTitle(f: Feedback): boolean {
-  return hasAge(f) || (f.is === 'local' && f.result.state !== 'failed')
+  return hasAge(f) || f.is === 'edited' || (f.is === 'local' && f.result.state !== 'failed')
 }
 
 const runIt = (look: Look) =>
@@ -319,5 +332,7 @@ export function feedbackText(f: Feedback, look: Look): string {
       return 'No comparison came back'
     case 'closed':
       return f.label
+    case 'edited':
+      return `✎ Edited ${f.names.join(', ')}`
   }
 }

@@ -1,12 +1,12 @@
 import type { Item, PressKind, Finding, LastAction, Tab } from '../types'
 import { clipLabel } from './text'
-import { actionId, ISSUE_LABEL } from './press-labels'
+import { actionId, ISSUE_LABEL, SEND_EDITS_LABEL } from './press-labels'
 import { stepIconKind } from './help-steps'
 import type { HelpStep } from './help-steps'
 import type { RowPress } from './presses'
 import type { PrPress } from './pr-press'
 import type { DrawnPr } from './pr-views'
-import { FINDING_GROUPS, SEND_ANSWERS_KEY } from './help'
+import { FINDING_GROUPS, SEND_ANSWERS_KEY, SEND_EDITS_KEY } from './help'
 import { ROW_COPY, OPTIONS_FOLD_AT, OPTION_LABEL_CHARS, isWaitingRow } from './rows'
 import type { RowState, ActionView, RowView, SettledState } from './rows'
 import { pressOutAction, outAction, isAgain, fixLabel } from './feedback'
@@ -49,6 +49,7 @@ const ACTION_KEYS: Partial<Record<RowPress['action'], string>> = {
   dismiss: 'x',
   discard: 'x',
   'send-answers': SEND_ANSWERS_KEY,
+  'send-edits': SEND_EDITS_KEY,
 }
 
 /** A drawn Undo: its press, when its row settled, and how long its Undo lasts. */
@@ -88,6 +89,7 @@ export function actionsOf(
   feedback: Feedback | null,
   isUndoOut = false,
   heldAnswers = 0,
+  isEdited = false,
 ): ActionView[] {
   const { id, item, steps } = row
   const pressing = pressOutAction(last, feedback)
@@ -105,7 +107,7 @@ export function actionsOf(
       label: press.action !== 'type' && isAgain(last, pressAction, pressing === pressAction) ? `${label} again` : label,
       kind,
       emphasis:
-        flags.isPrimary || press.action === 'done' || press.action === 'address'
+        flags.isPrimary || press.action === 'done' || press.action === 'address' || press.action === 'send-edits'
           ? 'primary'
           : press.action === 'discuss' ||
               press.action === 'explain' ||
@@ -138,6 +140,9 @@ export function actionsOf(
   // While answers wait to go together, each open question and task can send them now.
   const sendAnswers = heldAnswers > 0 ? [action({ action: 'send-answers', id }, ROW_COPY.sendAnswers, 'handoff')] : []
   const stepActions = steps.map((s, n) => action({ action: 'step', id, step: n, label: s.label }, s.label, stepKind(s)))
+  // Once the person saved a file they opened from the row, telling the agent about it leads the row.
+  const sendEdits = (kind: PressKind) =>
+    isEdited ? [action({ action: 'send-edits', id }, SEND_EDITS_LABEL, kind)] : []
   if (!item)
     return [
       action({ action: 'address', id }, row.finding ? fixLabel(row.finding) : 'Fix', 'handoff'),
@@ -149,6 +154,7 @@ export function actionsOf(
     ]
   if (item.kind === 'task')
     return [
+      ...sendEdits('handoff'),
       ...stepActions,
       action({ action: 'done', id }, 'Done', 'mark'),
       action({ action: 'type', id, text: '' }, 'Reply', 'handoff'),
@@ -161,6 +167,7 @@ export function actionsOf(
     item.rec && item.options.includes(item.rec) ? [item.rec, ...item.options.filter(o => o !== item.rec)] : item.options
 
   return [
+    ...sendEdits('mark'),
     ...options.map((option, n) =>
       action({ action: 'answer', id, option }, clipLabel(option, OPTION_LABEL_CHARS), 'mark', {
         isPrimary: option === item.rec,

@@ -151,17 +151,17 @@ Answers go together once nothing else waits on you, or now with Send answers
 (`s`). `{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
 `{"undoSeconds": 5}` gives each answer 5 s of Undo.
 `{"openFiles": "auto"}` opens an Open step's file in a Tern block, else `$EDITOR`
-in tmux, else its app; `"tern"`, `"editor"` or `"system"` picks one. You can
-also type a reply, or press Explain to have the agent say more first.
+in tmux, else its app; `"tern"`, `"editor"` or `"system"` picks one. Once you
+save it, Send edits (`y`) tells the agent. You can also type a reply, or press
+Explain to have the agent say more first.
 
 When a question is a design choice, such as two layouts or two ways to build a
 feature, Compare has the agent try each answer against your code and make a
 page that shows them side by side, which opens from the question. The page
 leads with the agent's pick, and the agent's reply gives the pick, its reason
-and the page's path. Where the agent can run a subagent in the background, the
-comparison runs there, so you can keep working. The question reads
-"Comparing…" until the agent reports back. After 30 minutes with no report, it
-reads "No comparison came back", and you can press Compare again.
+and the page's path. Where the agent can, the comparison runs in a background
+subagent, so you can keep working. The question reads "Comparing…" until the
+agent reports back, or for 30 minutes, after which you can press Compare again.
 
 A task is something like signing in or adding an API key. It comes with
 buttons for its steps, such as copying a command or opening a file. In Claude

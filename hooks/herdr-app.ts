@@ -354,12 +354,21 @@ export async function applyHerdrFile<S extends Session>(host: PressHost<S>, file
     return LOOK_OUTCOME
   }
   const { result } = file
-  const outcome = await press(
-    result ? { ...host, perform: async () => result.error } : host,
-    file.press,
-    false,
-    file.holds,
-  )
+  // The look opened the files when it was pressed, so a file saved between that press and now counts as edited. A
+  // time outside that window, such as a file dated ahead, is the file's own and stays its baseline.
+  const stamp = host.stamp
+  const openedAt = file.pressedAt
+  const ranHere = result && {
+    perform: async () => result.error,
+    ...(stamp && {
+      stamp: async (s: S, target: string) => {
+        const [f, now] = await Promise.all([stamp(s, target), host.now()])
+        const isSavedSince = f !== null && f.mtimeMs > openedAt && f.mtimeMs <= now
+        return f && (isSavedSince ? { ...f, mtimeMs: openedAt } : f)
+      },
+    }),
+  }
+  const outcome = await press(ranHere ? { ...host, ...ranHere } : host, file.press, false, file.holds)
   const lastHerdrPress = { id: file.id, outcome: outcome.note === 'stale' ? 'stale' : 'applied' } as const
   await host.update(s => ({ ...s, lastHerdrPress }))
 

@@ -1,4 +1,4 @@
-import type { Closed, LastAction, Ledger, LocalResult, Press } from '../types'
+import type { Closed, LastAction, Ledger, LocalResult, OpenedFile, Press } from '../types'
 import { stepEffects, stepsOf } from './help-steps'
 import type { HelpStep } from './help-steps'
 import { closeFinding, closeItem, reopenFinding, reopenItem } from './ledger-close'
@@ -112,6 +112,8 @@ export type PressContext = PressTexts & {
   /** How an answer waits before it sends, from the person's settings. Absent, it waits as a Fix does. */
   answerHold?: AnswerHold
   localPressId?: string
+  /** The pressed row's files the person edited since they opened them, which Send edits names. */
+  edited?: readonly Pick<OpenedFile, 'path' | 'name'>[]
 }
 
 /** How long Undo can take an answer back, from the person's `undoSeconds`, and how long its message waits to leave. */
@@ -226,11 +228,11 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
 
   const item = ledger.items.find(i => i.id === p.id)
   if (!item) return p.action === 'type' ? replyToClosed(ledger, p, record('handoff'), answerMessage) : stale
-  const answered = (answer: string): PressResult => ({
-    ledger: closeItem(ledger, item.id, { how: 'answered', outcome: answer }, ctx.now),
+  const answered = (outcome: string, message = answerMessage(item, outcome), text?: string): PressResult => ({
+    ledger: closeItem(ledger, item.id, { how: 'answered', outcome }, ctx.now),
     last: held(
-      record('mark'),
-      answerMessage(item, answer),
+      text === undefined ? record('mark') : { ...record('mark'), text },
+      message,
       { id: item.id, action: 'answer' },
       ctx.now,
       ctx.answerHold ?? ctx,
@@ -261,6 +263,21 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
         last: record('talk'),
         effects: [{ kind: 'send', text: messages.compare(item, ctx), by: { id: item.id, action: 'compare' } }],
       }
+    case 'send-edits': {
+      const edited = ctx.edited ?? []
+      if (edited.length === 0) return stale
+      const words = messages.edits(
+        item,
+        edited.map(f => f.path),
+      )
+      // Edits answer a question, so they wait with the person's other answers. A task stays open for the agent to close.
+      if (item.kind === 'question') {
+        const outcome = `Edited ${edited.map(f => f.name).join(', ')}`
+        return answered(outcome, answerMessage(item, words), outcome)
+      }
+      const text = messages.taskReply(item, words)
+      return { ledger, last: record('handoff'), effects: [{ kind: 'send', text, by: null }] }
+    }
     case 'done':
       return { ledger: closeItem(ledger, item.id, { how: 'done', outcome: 'done' }, ctx.now), last: null, effects: [] }
     case 'dismiss':

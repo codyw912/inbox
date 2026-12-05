@@ -105,4 +105,5 @@ export const OMP_SUPPORT: Record<FeatureId, Support> = {
   'send-answers': { kind: 'full' },
   'open-files': { kind: 'full' },
   'footer-actions': { kind: 'full' },
+  'send-edits': { kind: 'full' },
 }

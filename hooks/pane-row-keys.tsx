@@ -65,11 +65,17 @@ export function paneRowKeys(
 
     return icon + actionLabel({ label: a.label, isPrimary: a.variant === 'primary' }, fits)
   }
+  /**
+   * `isQuietDim` dims a quiet action's label, as the footer draws it: `action-plan.ts:footerActions`. The Button's own
+   * `dimColor` stays the mark of a press that is out or guarded.
+   */
   const keyedButton =
-    (rowId: string, isFollowUp = false) =>
+    (rowId: string, isFollowUp = false, isQuietDim = false) =>
     ({ hotkey, kind: _kind, emphasis, icon, isOut = false, ...action }: KeyAction) => {
       const { label: _label, ...unlabeled } = action
       const isDim = isOpenGuarded || isOut
+      const label = shownLabel(action)
+      const isQuiet = isQuietDim && emphasis === 'quiet'
 
       return look === 'desktop' ? (
         <Button
@@ -93,7 +99,12 @@ export function paneRowKeys(
                 {hotkey}
               </Text>
             ) : null}
-            {hotkey ? `: ${shownLabel(action)}` : shownLabel(action)}
+            {isQuiet ? (hotkey ? ': ' : null) : hotkey ? `: ${label}` : label}
+            {isQuiet ? (
+              <Text dimColor hover={{ color: pal.muted, inverse: true }}>
+                {label}
+              </Text>
+            ) : null}
           </Button>
         </Box>
       )
@@ -130,7 +141,7 @@ export function paneRowKeys(
       </Box>
     )
   }
-  const keyRow = (rowId: string, keys: KeyAction[], more: KeyAction[] = []) => {
+  const keyRow = (rowId: string, keys: KeyAction[], more: KeyAction[] = [], isQuietDim = false) => {
     // A click on a Client gives that Client the keys, so a field opened from one never gets the typing.
     const reply = hasClient && look === 'desktop' && more[0]?.key.startsWith('typekey-') ? more[0] : null
     const links = reply ? more.slice(1) : more
@@ -143,7 +154,7 @@ export function paneRowKeys(
         columnGap={space.buttonGap}
         rowGap={look === 'desktop' ? 1 : 0}
       >
-        {keys.map(keyedButton(rowId))}
+        {keys.map(keyedButton(rowId, false, isQuietDim))}
         {look === 'terminal' && keys.length > 0 && more.length > 0 ? <Text color={pal.muted}>·</Text> : null}
         {reply ? keyedButton(rowId, true)(reply) : null}
         {links.length > 0 ? (followUpLinks(rowId, links) ?? links.map(keyedButton(rowId, true))) : null}
@@ -191,12 +202,12 @@ export function paneRowKeys(
   /** The lines `footerLine` takes: its gap, its rule and its keys. */
   const footerRows = (footer: KeyAction[]) =>
     footer.length === 0 ? 0 : blankLine + 1 + keyLines(footer, [], listColumns)
-  /** The selected row's footer actions, under a rule at the end of the tab body. */
+  /** The selected row's footer actions, under a rule at the end of the tab body. Quiet actions draw dim. */
   const footerLine = (rowId: string, footer: KeyAction[]) =>
     footer.length === 0 ? null : (
       <Box key="row-footer" flexDirection="column" flexShrink={0} marginTop={blankLine}>
         <Text color={pal.divider}>{'─'.repeat(listColumns)}</Text>
-        {keyRow(rowId, footer)}
+        {keyRow(rowId, footer, [], true)}
       </Box>
     )
   const fieldActions = (row: Row): KeyAction[] => [

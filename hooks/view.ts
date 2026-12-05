@@ -24,7 +24,15 @@ import { isSettledInPlace, canUndoClose, isUndoLeft, pendingDeliveryAt, earliest
 import type { ListInput } from './timing'
 import { closedRowState, optionDescriptionsOf, isWaitingRow, outcomeLabel, closedMark } from './rows'
 import type { AnswerUndo, RowView, ClosedDelivery, ResultMark, RowState } from './rows'
-import { doneLabel, feedbackOf, fixLabel, feedbackIn, pressUnderWaySince, pressFeedbackIn } from './feedback'
+import {
+  doneLabel,
+  feedbackOf,
+  fixLabel,
+  feedbackIn,
+  pressUnderWaySince,
+  pressFeedbackIn,
+  withEdited,
+} from './feedback'
 import type { ShownTab } from './tabs'
 import { actionsOf } from './action-plan'
 import { earlierLineOf } from './earlier-answers'
@@ -64,6 +72,8 @@ export type ViewInput = {
   undoOut?: string[]
   /** The rows that draw collapsed, from `hooks/collapse.ts:collapsedRows`. */
   collapsed?: string[]
+  /** The names of the files the person edited since they opened them from a question or task, by row id. */
+  edited?: Record<string, string[]>
 }
 
 export type InboxView = {
@@ -120,6 +130,7 @@ export function inboxView({
   undoShown,
   undoOut = [],
   collapsed = [],
+  edited = {},
 }: ViewInput): InboxView {
   const isFindingId = (id: string) =>
     ledger.findings.some(f => f.id === id) || ledger.closedFindings.some(f => f.id === id)
@@ -268,7 +279,12 @@ export function inboxView({
   ): RowView => {
     const state = stateOf(row.id)
     const last = lastActions[row.id]
-    const feedback = feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt)
+    const names = edited[row.id] ?? []
+    const feedback = withEdited(
+      feedbackIn(row.id, state, last, notes[row.id], turns, now, row.item?.reportedAt),
+      state,
+      names,
+    )
     // A button must keep its width while its press is out, or the buttons after it can move to another line.
     const actions = actionsOf(
       row,
@@ -277,6 +293,7 @@ export function inboxView({
       pressFeedbackIn(row.id, state, last, turns, now, row.item?.reportedAt),
       undoOut.includes(row.id),
       heldAnswers,
+      names.length > 0,
     )
 
     const held = state.is === 'open' ? heldSubjectsOf(ledger.overview, row.id) : []

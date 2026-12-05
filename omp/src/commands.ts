@@ -2,8 +2,13 @@ import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 
 import type { Run } from '../../hooks/gh'
-import { openTarget as openWith } from '../../hooks/open-targets'
-import type { OpenPlace } from '../../hooks/open-targets'
+import { fileStamp, openTarget as openWith } from '../../hooks/open-targets'
+import type { FileStamp, OpenPlace } from '../../hooks/open-targets'
+
+/** The local file `target` names, as `openTarget` opens it, with when it last changed, from its stat alone. */
+export function stampOf(target: string, root: string, home: string): Promise<FileStamp | null> {
+  return fileStamp(path => stat(path), target, root, home)
+}
 
 /** Opens a link, or a path as `openWith` decides for `place`. Returns why it could not, or null. */
 export function openTarget(

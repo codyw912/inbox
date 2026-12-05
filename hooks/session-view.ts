@@ -7,6 +7,7 @@ import type { DrawnPr } from './pr-views'
 import type { PrOrderView } from './pr-order'
 import { prRefreshView } from './pr-refresh'
 import type { PrRefreshView } from './pr-refresh'
+import { editedNames } from './opened-files'
 import { prClearActions } from './pr-tab'
 import type { PrAction } from './pr-press'
 import { prNeedsYou } from './prs'
@@ -105,6 +106,7 @@ export function sessionView(
     ...holds,
     lastTypedMessageAt: s.presence.lastTypedMessageAt,
     collapsed: collapsedRows(s),
+    edited: editedNames(s),
   })
 
   return {

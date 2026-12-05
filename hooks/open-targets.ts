@@ -83,6 +83,26 @@ export type PathProbe = {
   isExecutable(path: string): Promise<boolean>
 }
 
+/** A local file, and when it last changed. */
+export type FileStamp = { path: string; mtimeMs: number }
+
+/**
+ * The local file `target` names, as `openTarget` would open it, with when it last changed. Null for a link, a folder
+ * or a path that is gone. It reads the file's stat only, never its contents.
+ */
+export async function fileStamp(
+  stat: (path: string) => Promise<{ isFile(): boolean; mtimeMs: number } | null>,
+  target: string,
+  root: string,
+  home: string,
+): Promise<FileStamp | null> {
+  if (/^https?:\/\//.test(target)) return null
+  const path = localPath(target, root || '/', home)
+  const info = await stat(path).catch(() => null)
+
+  return info?.isFile() ? { path, mtimeMs: info.mtimeMs } : null
+}
+
 const OPEN_TIMEOUT_MS = 10_000
 
 /**

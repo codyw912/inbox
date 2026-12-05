@@ -21,6 +21,8 @@ export function pressText(p: RowPress): string {
       return 'Undo'
     case 'take-goal':
       return 'Set this goal'
+    case 'send-edits':
+      return SEND_EDITS_LABEL
     case 'send-answers':
       return 'Send answers'
     default:
@@ -33,3 +35,6 @@ export function capitalized(text: string): string {
 }
 
 export const ISSUE_LABEL = 'File issue'
+
+/** The button a question or task gains once the person edits a file they opened from it. */
+export const SEND_EDITS_LABEL = 'Send edits'
