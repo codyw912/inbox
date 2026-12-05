@@ -5,10 +5,28 @@ import type { Effect } from './press-reducer'
 import { namedPrs, parseRef } from './prs'
 import { clipLabel } from './text'
 
-function helpLabel(help: Help): string {
+const trimmed = (path: string) => path.replace(/\/+$/, '')
+
+/** The name each step shows for a file: its base name, or as many folders before it as tell it apart from another file with that name. */
+function fileNames(helps: Help[]): Map<string, string> {
+  const paths = [...new Set(helps.flatMap(h => (h.kind === 'open' ? [trimmed(h.path)] : [])))]
+  const tail = (path: string, n: number) => path.split('/').slice(-n).join('/')
+
+  return new Map(
+    paths.map(path => {
+      const others = paths.filter(p => p !== path && baseName(p) === baseName(path))
+      const depth = path.split('/').length
+      let n = 1
+      while (n < depth && others.some(o => tail(o, n) === tail(path, n))) n++
+      return [path, tail(path, n)]
+    }),
+  )
+}
+
+function helpLabel(help: Help, files: Map<string, string>): string {
   const label =
     help.kind === 'open'
-      ? `Open ${baseName(help.path)}`
+      ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}`
       : help.kind === 'copy'
         ? `Copy ${help.name ?? 'snippet'}`
         : help.kind === 'run'
@@ -22,18 +40,25 @@ function helpLabel(help: Help): string {
 
 export type HelpStep = { label: string; step: Help[] }
 
-function steps(helps: Help[]): HelpStep[] {
+/** One step for each help, with a help the agent gave twice shown once. */
+function steps(given: Help[]): HelpStep[] {
+  const keys = given.map(h => JSON.stringify(h.kind === 'open' ? { kind: h.kind, path: trimmed(h.path) } : h))
+  const helps = given.filter((_, n) => keys.indexOf(keys[n]!) === n)
+  const files = fileNames(helps)
   const copy = helps.find(h => h.kind === 'copy')
   const open = helps.find(h => h.kind === 'open')
   if (!copy || !open || copy.kind !== 'copy' || open.kind !== 'open')
-    return helps.map(h => ({ label: helpLabel(h), step: [h] }))
+    return helps.map(h => ({ label: helpLabel(h, files), step: [h] }))
 
   return helps
     .filter(h => h !== copy)
     .map(h =>
       h === open
-        ? { label: clipLabel(`Copy ${copy.name ?? 'snippet'} and open ${baseName(open.path)}`, 48), step: [copy, open] }
-        : { label: helpLabel(h), step: [h] },
+        ? {
+            label: clipLabel(`Copy ${copy.name ?? 'snippet'} and open ${files.get(trimmed(open.path))}`, 48),
+            step: [copy, open],
+          }
+        : { label: helpLabel(h, files), step: [h] },
     )
 }
 
@@ -51,7 +76,7 @@ export function prSteps(item: Item, tracked: TrackedPr[]): HelpStep[] {
 
   return links.length === 0
     ? []
-    : [{ label: links.length === 1 ? helpLabel(links[0]!) : `Open ${links.length} PRs`, step: links }]
+    : [{ label: links.length === 1 ? helpLabel(links[0]!, new Map()) : `Open ${links.length} PRs`, step: links }]
 }
 
 export function stepsOf(item: Item, extraSteps: HelpStep[]): HelpStep[] {
