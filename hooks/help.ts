@@ -140,7 +140,7 @@ export const COLLAPSE_KEY = 'z'
  * ignores Shift, so the terminal cannot tell the two apart.
  */
 export const FOLD_ALL_KEY = 'w'
-/** Sends the answers that wait to go together now, from an open row of Asks: `hooks/action-plan.ts:actionsOf`. */
+/** Sends the answers that wait to go together now, from the footer while an open row of Asks is selected: `hooks/action-plan.ts:footerActions`. */
 export const SEND_ANSWERS_KEY = 's'
 
 /** The PRs tab's own keys, which `hooks/pr-order.ts:prOrderActions` and `hooks/pr-tab.ts:prClearActions` bind from any row of the tab. */
@@ -161,6 +161,10 @@ export function helpKeys(look: Look): HelpKey[] {
   const undoKey = { keys: UNDO_KEY, does: 'Undo the last close' }
   const collapseKey = { keys: COLLAPSE_KEY, does: 'Collapse or expand the selected row' }
   const foldAllKey = { keys: FOLD_ALL_KEY, does: 'Fold every fold on the tab, or open them all' }
+  const footerKey = {
+    keys: `t e d x ${SEND_ANSWERS_KEY}`,
+    does: 'Reply, Explain, Discuss, Dismiss or Send answers on the selected row, as the footer lists them',
+  }
   switch (look) {
     case 'desktop':
       return []
@@ -168,6 +172,7 @@ export function helpKeys(look: Look): HelpKey[] {
       return [
         switchTabs,
         { keys: 'j k', does: 'Select the next or previous row' },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -178,6 +183,7 @@ export function helpKeys(look: Look): HelpKey[] {
       return [
         switchTabs,
         { keys: 'j k ↑ ↓', does: 'Select the next or previous row' },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -191,7 +197,7 @@ export function helpKeys(look: Look): HelpKey[] {
         { keys: '↑ ↓ j k', does: 'Move between rows, or scroll a page' },
         { keys: '← →', does: 'Pick a button' },
         { keys: '↵', does: 'Press the picked button' },
-        { keys: 't', does: 'Reply to the selected row' },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -203,6 +209,7 @@ export function helpKeys(look: Look): HelpKey[] {
       return [
         { keys: '← →', does: 'Switch tabs' },
         { keys: 'j k', does: 'Select the next or previous row' },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,

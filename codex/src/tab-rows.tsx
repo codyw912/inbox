@@ -224,8 +224,8 @@ function sendReply(id: string, text: string) {
   })
 }
 
-function rowKeys(r: RowView): { keys: Key[]; more: Key[] } {
-  const actions = ledgerActions(r, optionsShown.has(r.id), sending.get(r.id)?.action ?? null, {
+function rowKeys(r: RowView): { keys: Key[]; more: Key[]; footer: Key[] } {
+  const { keys, footer } = ledgerActions(r, optionsShown.has(r.id), sending.get(r.id)?.action ?? null, {
     press: p => {
       const step = p.action === 'step' ? r.steps[p.step] : undefined
       const action = r.actions.find(a => a.press.action === 'step' && p.action === 'step' && a.press.step === p.step)
@@ -242,7 +242,7 @@ function rowKeys(r: RowView): { keys: Key[]; more: Key[] } {
       tabState.draw()
     },
   })
-  return actions
+  return { keys, more: [], footer }
 }
 
 function itemRow(v: View, r: RowView): Row {

@@ -72,3 +72,4 @@ export type FeatureId =
   | 'answers-together'
   | 'send-answers'
   | 'open-files'
+  | 'footer-actions'

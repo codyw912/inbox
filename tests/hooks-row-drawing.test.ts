@@ -5,11 +5,11 @@ import type { TabsProps } from '../hooks/tabs-client'
 import { demoView } from '../hooks/demo'
 import { PRESS_GUARD_MS, SETTLED_MS } from '../hooks/timing'
 import { inboxView, perTurnStatus } from '../hooks/view'
-import { rowKeyPlan } from '../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../hooks/action-plan'
 import { w, world, ANSWERS_EACH_HOME, answersEachAlone } from './hooks-world'
 import { PANE, selectRow, leaveAndReturn, replyKey } from './hooks-helpers'
 
-test('in the terminal and desktop looks, an open row’s follow-ups are never split between rows: the terminal gives them a row of their own when they do not fit after its buttons, and desktop draws Reply as a Button and its links box asks for the width of the rest', async ($, on) => {
+test('in the terminal and desktop looks, an open row’s follow-ups are never split between rows: the terminal draws them in the tab’s footer line, apart from the row’s buttons, and desktop draws Reply as a Button and its links box asks for the width of the rest', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   world($, on, [])
   await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
@@ -31,7 +31,7 @@ test('in the terminal and desktop looks, an open row’s follow-ups are never sp
     listInput: null,
   })
   const row = view.findings.rows.find(r => r.state.is === 'open')!
-  const plan = rowKeyPlan(row, false)
+  const plan = { keys: rowKeyPlan(row, false), more: footerActions(row) }
   const labelsOf = (planned: typeof plan.keys) =>
     planned.flatMap(k => (k.slot === 'action' || k.slot === 'choice' ? [k.action.label] : []))
   const buttonLabels = labelsOf(plan.keys)
@@ -86,6 +86,13 @@ test('in the terminal and desktop looks, an open row’s follow-ups are never sp
         followUpLabels.every(l => holds(rows[0]!, l)),
         `${look} at ${columns} columns: ${rows[0]!.join(', ')}`,
       ).toBe(true)
+      if (look === 'terminal') {
+        const footer = shownLabels(await pane.find({ key: 'row-footer' }))
+        expect(
+          followUpLabels.every(l => holds(footer, l)),
+          `terminal at ${columns} columns: ${footer.join(', ')}`,
+        ).toBe(true)
+      }
       if (look === 'desktop') {
         const followUpButtons = (await pane.findAll({ type: 'Button' })).filter(b =>
           followUpLabels.some(l => holds(shownLabels(b), l)),
@@ -105,7 +112,7 @@ test('in the terminal and desktop looks, an open row’s follow-ups are never sp
       }
       forms.add(buttonLabels.some(l => holds(rows[0]!, l)) ? 'shared' : 'own')
     }
-    expect([...forms].sort(), look).toEqual(look === 'terminal' ? ['own', 'shared'] : ['shared'])
+    expect([...forms].sort(), look).toEqual(look === 'terminal' ? ['own'] : ['shared'])
     await pane.unmount()
   }
 })

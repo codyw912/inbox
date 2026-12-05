@@ -8,12 +8,13 @@ import { isRowTab, shownTabs, tabBadge } from '../../hooks/tabs'
 import type { ShownTab } from '../../hooks/tabs'
 import { footerError } from '../../hooks/view'
 import { entriesOf } from './panel-entries'
-import { CLOSE_TARGET, tabTarget } from './panel-keys'
+import { CLOSE_TARGET, footerTarget, resolveSelected, tabTarget } from './panel-keys'
+import { linesOf } from './panel-lines'
 import { pageBlocksOf } from './panel-native-page'
 import { BANNER_TONES, blocksOf } from './panel-native-rows'
 import type { NativeBlock, NativeButton, NativeTone } from './panel-native-rows'
 import { TONE_TOKENS } from './panel-spans'
-import { footerHints, modelText } from './panel-tabs'
+import { footerHints, modelText, shownFooter } from './panel-tabs'
 import type { PanelScreen, PanelUi } from './panel'
 
 /** A tab: its name, the count after it in its tone's token, and what a click on it reaches. */
@@ -30,6 +31,8 @@ export type NativePanel = {
   close: NativeButton | null
   banners: NativeBanner[]
   body: NativeBlock[]
+  /** The selected row's footer actions, before the hints: each presses that row, as its key does. */
+  actions: NativeButton[]
   hints: NativeHint[]
   /** The model that runs the inbox update. */
   model: string
@@ -77,6 +80,17 @@ export function describePanel(
   const entries = entriesOf(screen, ui, ui.tab, now)
   const room = size && { width: size.width, rows: size.height - CHROME_ROWS - BANNER_ROWS * banners.length }
   const page = ui.tab === 'overview' && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now, room) : null
+  const selected = page ? null : resolveSelected(linesOf(entries), ui.selectedId)
+  const actions = selected
+    ? shownFooter(selected, ui).map((b, n): NativeButton => ({
+        label: b.label,
+        keys: b.key ? [b.key] : [],
+        variant: 'quiet',
+        isFocused: false,
+        isOut: b.isOut === true,
+        target: footerTarget(selected.id, n),
+      }))
+    : []
 
   return {
     tabs,
@@ -86,6 +100,7 @@ export function describePanel(
       : { label: 'Close', keys: ['esc'], variant: 'quiet', isFocused: false, isOut: false, target: CLOSE_TARGET },
     banners: banners.map(b => ({ tone: BANNER_TONES[b.tone], lead: b.lead, body: b.body })),
     body: page ? page.blocks : blocksOf(entries, { screen, ui, now }),
+    actions,
     hints: footerHints(screen, ui, false).map(h => ({
       keys: keycaps(h.key),
       label: h.label,

@@ -1810,7 +1810,8 @@ var OMP_SUPPORT = {
   "all-sessions": { kind: "full" },
   "answers-together": { kind: "full" },
   "send-answers": { kind: "full" },
-  "open-files": { kind: "full" }
+  "open-files": { kind: "full" },
+  "footer-actions": { kind: "full" }
 };
 
 // ../hooks/clients.ts
@@ -1912,6 +1913,10 @@ var CLIENTS = {
       "open-files": {
         kind: "different",
         reason: "The desktop app runs no terminal, so its Claude Code has no Tern block or tmux pane to open a file beside, and a file opens in the app macOS assigns to its type."
+      },
+      "footer-actions": {
+        kind: "different",
+        reason: "The terminal draws the selected row\u2019s Reply, Explain, Discuss, Dismiss and Send answers in a footer line at the end of the tab. Desktop keeps them on the selected row: it takes no keys, and its pane scrolls as a whole, so a footer at the end of a long list would scroll out of reach."
       }
     }
   },
@@ -2072,7 +2077,8 @@ var CLIENTS = {
       "open-files": {
         kind: "different",
         reason: "Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type."
-      }
+      },
+      "footer-actions": { kind: "full" }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -4903,14 +4909,14 @@ function showsCompare(item) {
 function stepKind(step) {
   return step.step.some((h) => h.kind === "run") ? "handoff" : "local";
 }
-var FOLLOW_UPS = /* @__PURE__ */ new Set([
+var FOOTER_ACTIONS = [
   "type",
   "explain",
-  "compare",
   "discuss",
   "dismiss",
-  "discard"
-]);
+  "discard",
+  "send-answers"
+];
 var ACTION_KEYS = {
   done: "d",
   address: "a",
@@ -4937,7 +4943,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
       ...press2.action === "done" ? { icon: "done" } : press2.action === "step" && stepIconKind(steps2[press2.step]) ? { icon: stepIconKind(steps2[press2.step]) } : {},
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
-      isFollowUp: FOLLOW_UPS.has(press2.action),
+      isFooter: FOOTER_ACTIONS.includes(press2.action),
       ...ACTION_KEYS[press2.action] ? { hotkey: ACTION_KEYS[press2.action] } : {},
       isOut: out === pressAction || press2.action === "undo" && isUndoOut
     };

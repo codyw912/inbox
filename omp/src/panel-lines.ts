@@ -19,7 +19,7 @@ import {
 } from '../../hooks/rows'
 import { feedbackOf, markedFeedbackText, isFailure, rowFeedbackText } from '../../hooks/feedback'
 import { groupEmptyText } from '../../hooks/banners'
-import { rowKeyPlan } from '../../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../../hooks/action-plan'
 import type { BannerView } from '../../hooks/banners'
 import type { ClosedDelivery, RowView, ResultMark } from '../../hooks/rows'
 import type { Feedback } from '../../hooks/feedback'
@@ -81,6 +81,8 @@ export type Line = {
     at: number
   } | null
   buttons: Button[]
+  /** The row's footer actions, which the footer draws while the row is selected: `action-plan.ts:footerActions`. */
+  footer: Button[]
   row: RowView | null
   /** The group a Closed line folds. Enter unfolds or folds it. */
   fold: FoldKind | null
@@ -137,6 +139,7 @@ export const blankLine = (id: string): Line => ({
   feedback: null,
   settled: null,
   buttons: [],
+  footer: [],
   row: null,
   fold: null,
   earlierOf: null,
@@ -156,10 +159,9 @@ function feedbackTone(f: Feedback): Tone | null {
 }
 
 function rowButtons(row: RowView, isAllShown: boolean): Button[] {
-  const { keys, more } = rowKeyPlan(row, isAllShown)
   const recommended = row.item?.rec
 
-  return [...keys, ...more].flatMap((k): Button[] => {
+  return rowKeyPlan(row, isAllShown).flatMap((k): Button[] => {
     if (k.slot === 'allOptions')
       return [
         {
@@ -182,12 +184,23 @@ function rowButtons(row: RowView, isAllShown: boolean): Button[] {
         key,
         press,
         isRecommended: k.slot === 'choice' && press.action === 'answer' && press.option === recommended,
-        isFollowUp: k.slot === 'action' && k.action.isFollowUp,
+        isFollowUp: false,
         isOut: k.action.isOut,
+        ...(k.action.emphasis === 'quiet' ? { isQuiet: true } : {}),
       },
     ]
   })
 }
+
+const footerButtons = (row: RowView): Button[] =>
+  footerActions(row).map(k => ({
+    label: k.action.label,
+    key: k.hotkey,
+    press: k.action.press,
+    isRecommended: false,
+    isFollowUp: false,
+    isOut: k.action.isOut,
+  }))
 
 export function prButtons(actions: PrAction[]): Button[] {
   return actions.map(a => ({
@@ -234,6 +247,7 @@ function lineOfRow(row: RowView, isAllShown: boolean): Line {
         : null,
     buttons: state.is === 'settled' ? [] : rowButtons(row, isAllShown),
     row,
+    footer: state.is === 'settled' ? [] : footerButtons(row),
     isWaiting: isWaitingRow(row),
     isFolded: state.is === 'handedOff',
   }

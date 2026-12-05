@@ -67,6 +67,7 @@ export function paneRows(
     branch,
     desktopHairline,
     rowActions,
+    footerRows,
     desktopRowTextPt,
     keyLines,
     keyRow,
@@ -114,7 +115,10 @@ export function paneRows(
       | 'branch'
       | 'desktopHairline'
     > &
-    Pick<PaneRowKeys, 'rowActions' | 'desktopRowTextPt' | 'keyLines' | 'keyRow' | 'fieldActions' | 'actionRows'> &
+    Pick<
+      PaneRowKeys,
+      'rowActions' | 'footerRows' | 'desktopRowTextPt' | 'keyLines' | 'keyRow' | 'fieldActions' | 'actionRows'
+    > &
     Pick<PaneRowFrame, 'desktopFrame'>,
   { updateDrafts, sendTyped, pressTitle }: Pick<PaneHandlers, 'updateDrafts' | 'sendTyped' | 'pressTitle'>,
 ) {
@@ -174,7 +178,7 @@ export function paneRows(
         </Box>
       )
     }
-    const { keys, more } = isSelected ? rowActions(row) : { keys: [], more: [] }
+    const { keys, more, footer } = isSelected ? rowActions(row) : { keys: [], more: [], footer: [] }
     const handleText =
       row.handle && !row.isHandleRunning ? (
         <Text color={handleTint(row) ?? pal.muted}>{row.handle}</Text>
@@ -233,6 +237,8 @@ export function paneRows(
           lineCount(`${row.title}${shownAfter}`, titleWidth) -
           status.length -
           keyLines(keys, more, textWidth) -
+          // The tab's footer line, which draws this row's footer actions under the list.
+          footerRows(footer) -
           (isStatusUnder ? lineCount(f.text, textWidth) : 0)
         : null
     const body =

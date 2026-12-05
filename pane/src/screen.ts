@@ -1,4 +1,5 @@
-import { rowKeyPlan } from '../../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../../hooks/action-plan'
+import type { PlannedKey } from '../../hooks/action-plan'
 import type { SessionRef } from '../../hooks/all-sessions'
 import { CLIENT_NAMES } from '../../hooks/client-names'
 import type { EarlierLine } from '../../hooks/earlier-answers'
@@ -144,37 +145,34 @@ export type PaneScreen = {
   picked: number
   /** The open reply field, or null once its row is gone. */
   field: Field | null
+  /** The selected row's footer actions, which a front end draws in its footer, not on the row: none while a field is open. */
+  footer: PaneButton[]
 }
 
-/** A row's buttons in `rowKeyPlan`'s order, then Open session on an ended session's row. */
-function buttonsOf(r: OthersRow, isAllShown: boolean, agent: string): PaneButton[] {
-  const { row } = r
-  const { keys, more } = rowKeyPlan(row, isAllShown)
-  const planned = [...keys, ...more].map((k): PaneButton => {
-    if (k.slot === 'allOptions')
-      return { label: k.label, hotkey: null, emphasis: k.emphasis, isOut: false, does: { is: 'all-options' } }
-    if (k.slot === 'retry')
-      return {
-        label: k.label,
-        hotkey: null,
-        emphasis: k.emphasis,
-        isOut: false,
-        does: { is: 'press', press: k.press, label: k.label, kind: k.kind },
-      }
-    const { action } = k
-    const does: Does =
-      action.press.action === 'type'
-        ? { is: 'reply', hint: replyHint(row, agent) }
-        : { is: 'press', press: action.press, label: action.label, kind: action.kind }
-
+/** A planned key as a pane button. */
+function plannedButton(row: RowView, k: PlannedKey, agent: string): PaneButton {
+  if (k.slot === 'allOptions')
+    return { label: k.label, hotkey: null, emphasis: k.emphasis, isOut: false, does: { is: 'all-options' } }
+  if (k.slot === 'retry')
     return {
-      label: actionLabel(action),
-      hotkey: k.hotkey ?? null,
-      emphasis: action.emphasis,
-      isOut: action.isOut,
-      does,
+      label: k.label,
+      hotkey: null,
+      emphasis: k.emphasis,
+      isOut: false,
+      does: { is: 'press', press: k.press, label: k.label, kind: k.kind },
     }
-  })
+  const { action } = k
+  const does: Does =
+    action.press.action === 'type'
+      ? { is: 'reply', hint: replyHint(row, agent) }
+      : { is: 'press', press: action.press, label: action.label, kind: action.kind }
+
+  return { label: actionLabel(action), hotkey: k.hotkey ?? null, emphasis: action.emphasis, isOut: action.isOut, does }
+}
+
+/** A row's own buttons in `rowKeyPlan`'s order, then Open session on an ended session's row. */
+function buttonsOf(r: OthersRow, isAllShown: boolean, agent: string): PaneButton[] {
+  const planned = rowKeyPlan(r.row, isAllShown).map(k => plannedButton(r.row, k, agent))
   const open: PaneButton[] = r.openSession
     ? [
         {
@@ -259,11 +257,15 @@ export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef
   const firstWaiting = tab.running.flatMap(g => split(g).asks).find(r => r.row.state.is === 'open')?.id
   const selected = selectionIn(order, ui, firstWaiting)
   let buttons: PaneButton[] = []
+  let footer: PaneButton[] = []
   const lines: PaneLine[] = []
   const addRow = (r: OthersRow) => {
     const isSelected = r.id === selected
     const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r))
-    if (isSelected) buttons = rowButtons
+    if (isSelected) {
+      buttons = rowButtons
+      footer = footerActions(r.row).map(k => plannedButton(r.row, k, agentOf(r)))
+    }
     const { row } = r
     lines.push({
       is: 'row',
@@ -311,5 +313,6 @@ export function paneScreen(tab: OthersTab, ui: PaneUi, agentOf: (ref: SessionRef
     buttons,
     picked: Math.max(0, Math.min(ui.picked, buttons.length - 1)),
     field,
+    footer: field ? [] : footer,
   }
 }

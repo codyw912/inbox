@@ -65,13 +65,20 @@ export const THREE_SESSIONS = (): HerdrEnvelope[] => [
   }),
 ]
 
-/** The screen as plain text, 80 columns wide, with no colors and no blank lines at the end. */
+/** The screen as plain text, 80 columns wide, with no colors and no blank lines between the body and the footer. */
 export function textOf(screen: PaneScreen, rows = 40): string[] {
-  const lines = paint(screen, { columns: 80, rows }, null, 0).lines.map(l => l.replace(/\x1b\[[\d;]*m/g, ''))
+  const plain = (s: PaneScreen) =>
+    paint(s, { columns: 80, rows }, null, 0).lines.map(l => l.replace(/\x1b\[[\d;]*m/g, ''))
+  const lines = plain(screen)
   const help = lines.pop()!
+  // The footer's lines sit between the body's blank fill and the help: painted with no body, they are the only text.
+  const footerLines = plain({ ...screen, lines: [], empty: null })
+    .slice(2, -1)
+    .filter(l => l !== '').length
+  const footer = lines.splice(lines.length - footerLines)
   while (lines.at(-1) === '') lines.pop()
 
-  return [...lines, help]
+  return [...lines, ...footer, help]
 }
 
 /** The pane on a fake machine: sessions shown by hand, a clock the test sets, and every screen and copy kept. */

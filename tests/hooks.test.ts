@@ -11,7 +11,7 @@ import { waitingThreads } from '../hooks/prs'
 import { PRESS_GUARD_MS, SETTLED_MS } from '../hooks/timing'
 import { inboxView, perTurnStatus } from '../hooks/view'
 import { statusPage } from '../hooks/status-page'
-import { rowKeyPlan } from '../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../hooks/action-plan'
 import { statusKeyPlan, statusKeyRows } from '../hooks/status-keys'
 import { shownTabs } from '../hooks/tabs'
 import { world } from './hooks-world'
@@ -45,7 +45,7 @@ test('no two buttons on a row share a hotkey, for every row kind in the demo', a
     now: 1_000_000,
   })
   const itemRows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows].map(row => {
-    const { keys, more } = rowKeyPlan(row, true)
+    const [keys, more] = [rowKeyPlan(row, true), footerActions(row)]
     return {
       id: row.id,
       type: row.type,
@@ -92,7 +92,7 @@ test('every row in the demo, on every tab, draws its plan’s buttons in the pla
   })
   const TITLE_START = 20
   const expectedLabels = (row: (typeof view.findings.rows)[number]) => {
-    const { keys, more } = rowKeyPlan(row, true)
+    const [keys, more] = [rowKeyPlan(row, true), footerActions(row)]
     return [...keys, ...more].flatMap(k => {
       if (k.slot === 'retry') return ['Try again']
       if (k.slot === 'allOptions') return []

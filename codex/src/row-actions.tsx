@@ -2,7 +2,7 @@ import type { ActionEmphasis, ActionIcon, RowView } from '../../hooks/rows'
 import { actionId } from '../../hooks/press-labels'
 import type { RowPress } from '../../hooks/presses'
 import { actionLabel, ROW_COPY } from '../../hooks/rows'
-import { rowKeyPlan } from '../../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../../hooks/action-plan'
 
 const ICONS = {
   check: 'M20 6 9 17l-5-5',
@@ -52,7 +52,10 @@ type RowAction = {
 
 type LedgerAction = RowAction & { hotkey?: string }
 
-/** `pressing` is the action of a press on its way to the server, which the row's view does not show yet. */
+/**
+ * A row's own buttons, `keys`, and its common actions, `footer`, which the tab's footer draws while the row is selected.
+ * `pressing` is the action of a press on its way to the server, which the row's view does not show yet.
+ */
 export function ledgerActions(
   row: RowView,
   allOptions: boolean,
@@ -63,9 +66,9 @@ export function ledgerActions(
     discard: () => void
     showOptions: () => void
   },
-): { keys: LedgerAction[]; more: LedgerAction[] } {
+): { keys: LedgerAction[]; footer: LedgerAction[] } {
   const planned = rowKeyPlan(row, allOptions)
-  const draw = (k: (typeof planned.keys)[number]): LedgerAction => {
+  const draw = (k: (typeof planned)[number]): LedgerAction => {
     if (k.slot === 'retry') return { label: k.label, emphasis: k.emphasis, icon: k.icon, run: () => on.press(k.press) }
     if (k.slot === 'allOptions') return { label: k.label, emphasis: k.emphasis, run: on.showOptions }
     const a = k.action
@@ -79,7 +82,7 @@ export function ledgerActions(
       run: a.press.action === 'type' ? on.reply : a.press.action === 'discard' ? on.discard : () => on.press(a.press),
     }
   }
-  return { keys: planned.keys.map(draw), more: planned.more.map(draw) }
+  return { keys: planned.map(draw), footer: footerActions(row).map(draw) }
 }
 
 type Reply = {

@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { h, render } from 'preact'
+import { Fragment, h, render } from 'preact'
 import { act } from 'preact/test-utils'
 import { EMPTY } from '../../hooks/ledger'
 import type { Ledger } from '../../types'
 import { applyPress } from '../../hooks/press-reducer'
 import type { PressResult } from '../../hooks/press-reducer'
 import { inboxView } from '../../hooks/view'
-import { ledgerActions, RowActions } from '../src/row-actions'
+import { ActionButton, ledgerActions, RowActions } from '../src/row-actions'
 import { recordItem } from '../../hooks/tools'
 import { CODEX } from '../src/texts'
 import { buttons, named, task } from './row-actions-fixtures'
 import { TOOL_FIELDS } from '../../hooks/tool-schemas'
 
-test('the Codex renderer preserves retry, folded-option and finding action order, keeps a row’s follow-ups in one group that wraps as a unit, maps emphasis, and guards presses', async () => {
+test('the Codex renderer preserves retry, folded-option and finding action order, draws a row’s common actions in the footer apart from its own buttons, maps emphasis, and guards presses', async () => {
   const { row, ledger } = task()
   let state = ledger
   let retried: PressResult | null = null
@@ -50,13 +50,26 @@ test('the Codex renderer preserves retry, folded-option and finding action order
   const root = document.createElement('div')
   document.body.append(root)
   let guarded = true
-  const draw = () =>
-    render(h(RowActions, { keys: actions.keys, more: actions.more, reply: null, isBlocked: () => guarded }), root)
+  const drawActions = (drawn: typeof actions, isBlocked: () => boolean) =>
+    render(
+      h(
+        Fragment,
+        null,
+        h(RowActions, { keys: drawn.keys, more: [], reply: null, isBlocked }),
+        h(
+          'footer',
+          null,
+          drawn.footer.map(action => h(ActionButton, { action, isBlocked })),
+        ),
+      ),
+      root,
+    )
+  const rowLabels = () => buttons(root.querySelector<HTMLElement>('.actions')!).map(b => b.textContent)
+  const footerLabels = () => buttons(root.querySelector<HTMLElement>('footer')!).map(b => b.textContent)
+  const draw = () => drawActions(actions, () => guarded)
   await act(draw)
-  assert.deepEqual(
-    buttons(root).map(b => b.textContent),
-    ['Try again', 'Run tests', 'Done', 'Reply', 'Explain', 'Dismiss'],
-  )
+  assert.deepEqual(rowLabels(), ['Try again', 'Run tests', 'Done'])
+  assert.deepEqual(footerLabels(), ['Reply', 'Explain', 'Dismiss'])
   assert.equal(named(root, 'Done').classList.contains('primary'), true)
   assert.equal(named(root, 'Run tests').classList.contains('primary'), false)
   await act(() => named(root, 'Done').click())
@@ -117,13 +130,11 @@ test('the Codex renderer preserves retry, folded-option and finding action order
         drawQuestion()
       },
     })
-    render(h(RowActions, { keys: choices.keys, more: choices.more, reply: null, isBlocked: () => false }), root)
+    drawActions(choices, () => false)
   }
   await act(drawQuestion)
-  assert.deepEqual(
-    buttons(root).map(b => b.textContent),
-    ['A (recommended)', 'B', 'C', 'D', 'All 6 options', 'Run tests', 'Reply', 'Explain', 'Compare', 'Dismiss'],
-  )
+  assert.deepEqual(rowLabels(), ['A (recommended)', 'B', 'C', 'D', 'All 6 options', 'Run tests', 'Compare'])
+  assert.deepEqual(footerLabels(), ['Reply', 'Explain', 'Dismiss'])
   await act(() => named(root, 'All 6 options').click())
   assert.ok(named(root, 'F'))
   await act(() => named(root, 'F').click())
@@ -168,17 +179,9 @@ test('the Codex renderer preserves retry, folded-option and finding action order
     discard: () => {},
     showOptions: () => {},
   })
-  await act(() =>
-    render(h(RowActions, { keys: followUps.keys, more: followUps.more, reply: null, isBlocked: () => false }), root),
-  )
-  assert.deepEqual(
-    buttons(root).map(b => b.textContent),
-    ['Fix', 'File issue', 'Reply', 'Explain', 'Discuss', 'Dismiss'],
-  )
-  assert.deepEqual(
-    buttons(named(root, 'Explain').parentElement!).map(b => b.textContent),
-    ['Reply', 'Explain', 'Discuss', 'Dismiss'],
-  )
+  await act(() => drawActions(followUps, () => false))
+  assert.deepEqual(rowLabels(), ['Fix', 'File issue'])
+  assert.deepEqual(footerLabels(), ['Reply', 'Explain', 'Discuss', 'Dismiss'])
   await act(() => named(root, 'Discuss').click())
   const discussed = discussion as PressResult | null
   assert.ok(discussed && !('stale' in discussed))

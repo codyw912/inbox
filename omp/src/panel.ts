@@ -304,8 +304,8 @@ export function drawPanel(
   const roomBeside = (foot: string[]) =>
     height === undefined ? Infinity : Math.max(6, height - head.length - foot.length)
   const isPage = ui.isHelpShown || !isRowTab(ui.tab)
-  const isPageTaller = isPage && body.length > roomBeside(footer(d, false))
-  const foot = footer(d, isPageTaller)
+  const isPageTaller = isPage && body.length > roomBeside(footer(d, false, selected))
+  const foot = footer(d, isPageTaller, selected)
   const room = roomBeside(foot)
   const blanks = (shown: string[]) =>
     Array<string>(Math.max(0, minHeight - head.length - shown.length - foot.length)).fill('')

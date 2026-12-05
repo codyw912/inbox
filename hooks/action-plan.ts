@@ -25,14 +25,19 @@ function stepKind(step: HelpStep): PressKind {
   return step.step.some(h => h.kind === 'run') ? 'handoff' : 'local'
 }
 
-const FOLLOW_UPS: ReadonlySet<RowPress['action']> = new Set([
+/**
+ * The actions every open row of its kind offers, in the order a footer draws them. No row draws them: each look draws
+ * the selected row's in its footer, beside its key hints, through `footerActions`. A held row's Discard takes
+ * Dismiss's place.
+ */
+const FOOTER_ACTIONS: readonly RowPress['action'][] = [
   'type',
   'explain',
-  'compare',
   'discuss',
   'dismiss',
   'discard',
-])
+  'send-answers',
+]
 const ACTION_KEYS: Partial<Record<RowPress['action'], string>> = {
   done: 'd',
   address: 'a',
@@ -116,7 +121,7 @@ export function actionsOf(
           : {}),
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
-      isFollowUp: FOLLOW_UPS.has(press.action),
+      isFooter: FOOTER_ACTIONS.includes(press.action),
       ...(ACTION_KEYS[press.action] ? { hotkey: ACTION_KEYS[press.action] } : {}),
       isOut: out === pressAction || (press.action === 'undo' && isUndoOut),
     }
@@ -286,6 +291,7 @@ export function settledIn(entries: DrawnEntry<unknown>[]): Set<string> {
   return new Set(entries.flatMap(x => ('settled' in x ? [x.settled.id] : [])))
 }
 
+/** A keyed action: one of a row's own, or one its footer draws. */
 type ActionKey = { slot: 'action'; action: ActionView; hotkey: string }
 
 export type PlannedKey =
@@ -298,12 +304,12 @@ export type PlannedKey =
   | { slot: 'allOptions'; count: number; label: string; emphasis: 'quiet' }
   | ActionKey
 
-export function rowKeyPlan(r: RowView, isAllShown: boolean): { keys: PlannedKey[]; more: ActionKey[] } {
+/** A row's own buttons, in order: its answers, steps, Done, Compare, Fix and File issue. The footer draws the rest. */
+export function rowKeyPlan(r: RowView, isAllShown: boolean): PlannedKey[] {
   const shown = r.actions.filter(a => isAllShown || !a.isFolded)
   const folded = r.actions.length - shown.length
   const lastOption = shown.map(a => a.press.action).lastIndexOf('answer')
   const keys: PlannedKey[] = []
-  const more: ActionKey[] = []
   const retry = r.feedback?.is === 'notSent' ? r.feedback.retry : null
   if (retry) {
     const kind = r.actions.find(a => actionId(a.press) === actionId(retry))?.kind ?? 'talk'
@@ -322,15 +328,21 @@ export function rowKeyPlan(r: RowView, isAllShown: boolean): { keys: PlannedKey[
           label: ROW_COPY.allOptions(r.actions.filter(x => x.press.action === 'answer').length),
           emphasis: 'quiet',
         })
-    } else if (a.hotkey)
-      (a.isFollowUp ? more : keys).push({
-        slot: 'action',
-        action: a,
-        hotkey: a.hotkey,
-      })
+    } else if (a.hotkey && !a.isFooter) keys.push({ slot: 'action', action: a, hotkey: a.hotkey })
   }
 
-  return { keys, more }
+  return keys
+}
+
+/**
+ * The selected row's footer actions, in `FOOTER_ACTIONS` order: Reply, Explain, Discuss, Dismiss or Discard, and Send
+ * answers while answers wait. Each look draws them beside its key hints, and their keys and clicks press this row.
+ */
+export function footerActions(r: RowView): ActionKey[] {
+  return r.actions
+    .filter(a => a.isFooter && a.hotkey)
+    .sort((a, b) => FOOTER_ACTIONS.indexOf(a.press.action) - FOOTER_ACTIONS.indexOf(b.press.action))
+    .map(a => ({ slot: 'action', action: a, hotkey: a.hotkey! }))
 }
 
 /** Widths in a look's own unit. `separator` is the extra room a look draws between the buttons and the follow-ups when they share a line. */

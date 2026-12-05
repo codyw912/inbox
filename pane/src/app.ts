@@ -27,7 +27,7 @@ type FrontEnd = { draw: (screen: PaneScreen) => void; quit: () => void }
  */
 export type Pane = {
   key: (key: PaneKey) => void
-  press: (rowId: string, index: number) => void
+  press: (rowId: string, index: number, isFooter?: boolean) => void
   select: (rowId: string) => void
   toggleWhy: (rowId: string) => void
   fold: (id: string) => void
@@ -65,7 +65,7 @@ export function startPane(home: string, io: PaneIo, front: FrontEnd): Pane {
 
   return {
     key: key => apply(paneKey(ui, screen, key)),
-    press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
+    press: (rowId, index, isFooter) => apply(buttonPress(ui, screen, rowId, index, isFooter)),
     select(rowId) {
       const at = screen.order.indexOf(rowId)
       if (at >= 0) apply({ ui: selectedAt({ ...ui, field: screen.field }, rowId, at), effect: null })

@@ -29,17 +29,19 @@ const node = (k: string, p: Record<string, unknown>, c?: TernNode[]): TernNode =
 
 /** What a click on button `index` of row `rowId` sends, which `ternEvent` reads back. */
 export const pressAct = (index: number, rowId: string) => `press:${index}:${rowId}`
+/** What a click on footer action `index` of the selected row `rowId` sends. */
+export const footerAct = (index: number, rowId: string) => `footer:${index}:${rowId}`
 
-function button(b: PaneButton, index: number, rowId: string, isSelected: boolean, isPicked: boolean): TernNode {
+function button(b: PaneButton, index: number, click: string, isPicked: boolean): TernNode {
   return node('button', {
     key: `b${index}`,
     text: b.label,
     size: 'sm',
     variant: VARIANT[b.emphasis],
-    ...(isSelected && b.hotkey && { keys: [b.hotkey] }),
+    ...(b.hotkey && { keys: [b.hotkey] }),
     ...(isPicked && { on: true }),
     ...(b.isOut && { disabled: 'Sending…' }),
-    actions: { click: pressAct(index, rowId) },
+    actions: { click },
   })
 }
 
@@ -141,7 +143,7 @@ function rowCard(l: Extract<PaneLine, { is: 'row' }>): TernNode {
     node(
       'row',
       { key: 'buttons', gap: 'sm', wrap: true },
-      l.buttons.map((b, i) => button(b, i, l.id, true, i === l.picked)),
+      l.buttons.map((b, i) => button(b, i, pressAct(i, l.id), i === l.picked)),
     ),
     ...(l.field ? field(l.field) : []),
   ]
@@ -215,5 +217,17 @@ export function ternView(screen: PaneScreen): TernNode {
       ]),
     ])
 
-  return node('col', { gap: 'md' }, [head, ...linesOf(screen.lines)])
+  const selected = screen.selected
+  const footer =
+    selected && screen.footer.length > 0
+      ? [
+          node(
+            'row',
+            { key: 'footer', gap: 'sm', wrap: true },
+            screen.footer.map((b, i) => button(b, i, footerAct(i, selected), false)),
+          ),
+        ]
+      : []
+
+  return node('col', { gap: 'md' }, [head, ...linesOf(screen.lines), ...footer])
 }

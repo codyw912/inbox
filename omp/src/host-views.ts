@@ -331,6 +331,7 @@ function nativeNodes<Node>(tui: Tui<Node>, view: NativePanel, reach: Reach<Node>
       align: 'center',
       wrap: true,
       children: [
+        ...view.actions.map((b, n) => buttonNode(tui, b, `action${n}`)),
         ...hints,
         jsx('spacer', { key: 'gap', grow: 1 }),
         jsx('text', { key: 'model', spans: [{ t: view.model, s: 'muted' }], truncate: 'end' }),

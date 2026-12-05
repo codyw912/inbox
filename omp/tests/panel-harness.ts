@@ -43,10 +43,9 @@ export const firstQuestion = (screen: PanelScreen) =>
   screen.view.needsYou.questions.find(r => r.state.is === 'open' && r.item?.rec)!
 export const onRow = (row: RowView): PanelUi => ({ ...INITIAL_UI, selectedId: row.id })
 
+/** The row's own buttons, in the plan's order. The footer draws its footer actions. */
 export function plannedLabels(row: RowView): string[] {
-  const { keys: planned, more } = rowKeyPlan(row, true)
-
-  return [...planned, ...more].flatMap(k =>
+  return rowKeyPlan(row, true).flatMap(k =>
     k.slot === 'allOptions' ? [] : [k.slot === 'retry' ? k.label : k.action.label],
   )
 }

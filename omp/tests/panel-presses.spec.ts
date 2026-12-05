@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { footerActions } from '../../hooks/action-plan'
 import { closeItem } from '../../hooks/ledger-close'
 import { SETTLED_MS, NO_HOLDS } from '../../hooks/timing'
 import type { RowView } from '../../hooks/rows'
@@ -77,7 +78,8 @@ test('Discard on a held row drops the draft and records the discard', () => {
   const held = { ...screenOf(), view: sessionView(state, NOW, SETTLED_MS, holds) }
   const heldRow = waiting(held, 'd11')
   expect(heldRow.state.is).toBe('held')
-  expect(plannedLabels(heldRow)).toEqual(['Reply', 'Discard'])
+  expect(plannedLabels(heldRow)).toEqual([])
+  expect(footerActions(heldRow).map(k => k.action.label)).toEqual(['Reply', 'Discard'])
   const result = handleKey(held, onRow(heldRow), 'x', NOW)
   expect(result.press).toBeUndefined()
   expect(result.ui.discarded.d11).toBe(NOW)

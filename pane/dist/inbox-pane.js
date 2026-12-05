@@ -2400,14 +2400,14 @@ function showsCompare(item) {
 function stepKind(step) {
   return step.step.some((h) => h.kind === "run") ? "handoff" : "local";
 }
-var FOLLOW_UPS = new Set([
+var FOOTER_ACTIONS = [
   "type",
   "explain",
-  "compare",
   "discuss",
   "dismiss",
-  "discard"
-]);
+  "discard",
+  "send-answers"
+];
 var ACTION_KEYS = {
   done: "d",
   address: "a",
@@ -2434,7 +2434,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
       ...press.action === "done" ? { icon: "done" } : press.action === "step" && stepIconKind(steps[press.step]) ? { icon: stepIconKind(steps[press.step]) } : {},
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
-      isFollowUp: FOLLOW_UPS.has(press.action),
+      isFooter: FOOTER_ACTIONS.includes(press.action),
       ...ACTION_KEYS[press.action] ? { hotkey: ACTION_KEYS[press.action] } : {},
       isOut: out === pressAction || press.action === "undo" && isUndoOut
     };
@@ -2486,7 +2486,6 @@ function rowKeyPlan(r, isAllShown) {
   const folded = r.actions.length - shown.length;
   const lastOption = shown.map((a) => a.press.action).lastIndexOf("answer");
   const keys = [];
-  const more = [];
   const retry = r.feedback?.is === "notSent" ? r.feedback.retry : null;
   if (retry) {
     const kind = r.actions.find((a) => actionId(a.press) === actionId(retry))?.kind ?? "talk";
@@ -2505,14 +2504,13 @@ function rowKeyPlan(r, isAllShown) {
           label: ROW_COPY.allOptions(r.actions.filter((x) => x.press.action === "answer").length),
           emphasis: "quiet"
         });
-    } else if (a.hotkey)
-      (a.isFollowUp ? more : keys).push({
-        slot: "action",
-        action: a,
-        hotkey: a.hotkey
-      });
+    } else if (a.hotkey && !a.isFooter)
+      keys.push({ slot: "action", action: a, hotkey: a.hotkey });
   }
-  return { keys, more };
+  return keys;
+}
+function footerActions(r) {
+  return r.actions.filter((a) => a.isFooter && a.hotkey).sort((a, b) => FOOTER_ACTIONS.indexOf(a.press.action) - FOOTER_ACTIONS.indexOf(b.press.action)).map((a) => ({ slot: "action", action: a, hotkey: a.hotkey }));
 }
 
 // ../hooks/earlier-answers.ts
@@ -3247,30 +3245,23 @@ function foldToggled(ui, id) {
   const isOpen = ui.openFolds.includes(id);
   return { ...ui, openFolds: isOpen ? ui.openFolds.filter((f) => f !== id) : [...ui.openFolds, id] };
 }
-function buttonsOf(r, isAllShown, agent) {
-  const { row } = r;
-  const { keys, more } = rowKeyPlan(row, isAllShown);
-  const planned = [...keys, ...more].map((k) => {
-    if (k.slot === "allOptions")
-      return { label: k.label, hotkey: null, emphasis: k.emphasis, isOut: false, does: { is: "all-options" } };
-    if (k.slot === "retry")
-      return {
-        label: k.label,
-        hotkey: null,
-        emphasis: k.emphasis,
-        isOut: false,
-        does: { is: "press", press: k.press, label: k.label, kind: k.kind }
-      };
-    const { action } = k;
-    const does = action.press.action === "type" ? { is: "reply", hint: replyHint(row, agent) } : { is: "press", press: action.press, label: action.label, kind: action.kind };
+function plannedButton(row, k, agent) {
+  if (k.slot === "allOptions")
+    return { label: k.label, hotkey: null, emphasis: k.emphasis, isOut: false, does: { is: "all-options" } };
+  if (k.slot === "retry")
     return {
-      label: actionLabel(action),
-      hotkey: k.hotkey ?? null,
-      emphasis: action.emphasis,
-      isOut: action.isOut,
-      does
+      label: k.label,
+      hotkey: null,
+      emphasis: k.emphasis,
+      isOut: false,
+      does: { is: "press", press: k.press, label: k.label, kind: k.kind }
     };
-  });
+  const { action } = k;
+  const does = action.press.action === "type" ? { is: "reply", hint: replyHint(row, agent) } : { is: "press", press: action.press, label: action.label, kind: action.kind };
+  return { label: actionLabel(action), hotkey: k.hotkey ?? null, emphasis: action.emphasis, isOut: action.isOut, does };
+}
+function buttonsOf(r, isAllShown, agent) {
+  const planned = rowKeyPlan(r.row, isAllShown).map((k) => plannedButton(r.row, k, agent));
   const open = r.openSession ? [
     {
       label: OPEN_SESSION.label,
@@ -3335,12 +3326,15 @@ function paneScreen(tab, ui, agentOf, now) {
   const firstWaiting = tab.running.flatMap((g) => split(g).asks).find((r) => r.row.state.is === "open")?.id;
   const selected = selectionIn(order, ui, firstWaiting);
   let buttons = [];
+  let footer = [];
   const lines = [];
   const addRow = (r) => {
     const isSelected = r.id === selected;
     const rowButtons = buttonsOf(r, ui.optionsShown.includes(r.id), agentOf(r));
-    if (isSelected)
+    if (isSelected) {
       buttons = rowButtons;
+      footer = footerActions(r.row).map((k) => plannedButton(r.row, k, agentOf(r)));
+    }
     const { row } = r;
     lines.push({
       is: "row",
@@ -3389,7 +3383,8 @@ function paneScreen(tab, ui, agentOf, now) {
     selected,
     buttons,
     picked: Math.max(0, Math.min(ui.picked, buttons.length - 1)),
-    field
+    field,
+    footer: field ? [] : footer
   };
 }
 
@@ -3436,6 +3431,9 @@ function paneKey(ui, screen, key) {
     ui: { ...now, picked: Math.max(0, Math.min(buttons.length - 1, now.picked + step)) },
     effect: null
   });
+  const footerKeyed = key.text === key.name ? screen.footer.find((b) => b.hotkey === key.text) : undefined;
+  if (selected !== null && footerKeyed)
+    return pressed2(now, selected, footerKeyed);
   const hotkeyed = key.text === key.name ? buttons.findIndex((b) => b.hotkey === key.text) : -1;
   if (selected !== null && hotkeyed >= 0)
     return pressed2({ ...now, picked: hotkeyed }, selected, buttons[hotkeyed]);
@@ -3472,13 +3470,14 @@ function whyToggled(ui, rowId) {
   const isShown = ui.whyShown.includes(rowId);
   return { ...ui, whyShown: isShown ? ui.whyShown.filter((id) => id !== rowId) : [...ui.whyShown, rowId] };
 }
-function buttonPress(ui, screen, rowId, index) {
+function buttonPress(ui, screen, rowId, index, isFooter = false) {
   const line = screen.lines.find((l) => l.is === "row" && l.id === rowId);
-  const b = line?.is === "row" ? line.buttons[index] : undefined;
+  const own = line?.is === "row" ? line.buttons : [];
+  const b = isFooter ? rowId === screen.selected ? screen.footer[index] : undefined : own[index];
   if (!b)
     return { ui, effect: null };
   const at = screen.order.indexOf(rowId);
-  return pressed2({ ...ui, selected: rowId, at, picked: index, field: screen.field }, rowId, b);
+  return pressed2({ ...ui, selected: rowId, at, picked: isFooter ? ui.picked : index, field: screen.field }, rowId, b);
 }
 
 // src/app.ts
@@ -3512,7 +3511,7 @@ function startPane(home, io, front) {
   const tick = setInterval(redraw, TICK_MS);
   return {
     key: (key) => apply(paneKey(ui, screen, key)),
-    press: (rowId, index) => apply(buttonPress(ui, screen, rowId, index)),
+    press: (rowId, index, isFooter) => apply(buttonPress(ui, screen, rowId, index, isFooter)),
     select(rowId) {
       const at = screen.order.indexOf(rowId);
       if (at >= 0)
@@ -3644,16 +3643,17 @@ var span = (t, s) => s ? { t, s } : { t };
 var text2 = (...spans) => ({ k: "text", p: { spans } });
 var node = (k, p, c) => c ? { k, p, c } : { k, p };
 var pressAct = (index, rowId) => `press:${index}:${rowId}`;
-function button(b, index, rowId, isSelected, isPicked) {
+var footerAct = (index, rowId) => `footer:${index}:${rowId}`;
+function button(b, index, click, isPicked) {
   return node("button", {
     key: `b${index}`,
     text: b.label,
     size: "sm",
     variant: VARIANT[b.emphasis],
-    ...isSelected && b.hotkey && { keys: [b.hotkey] },
+    ...b.hotkey && { keys: [b.hotkey] },
     ...isPicked && { on: true },
     ...b.isOut && { disabled: "Sending…" },
-    actions: { click: pressAct(index, rowId) }
+    actions: { click }
   });
 }
 function field(f) {
@@ -3727,7 +3727,7 @@ function rowCard(l) {
   const body = [
     ...rowBody(l),
     ...status,
-    node("row", { key: "buttons", gap: "sm", wrap: true }, l.buttons.map((b, i) => button(b, i, l.id, true, i === l.picked))),
+    node("row", { key: "buttons", gap: "sm", wrap: true }, l.buttons.map((b, i) => button(b, i, pressAct(i, l.id), i === l.picked))),
     ...l.field ? field(l.field) : []
   ];
   return node("card", { key: l.id, head: [span(l.title, "strong")], meta, tone: "accent" }, body);
@@ -3777,7 +3777,11 @@ function ternView(screen) {
         text2(span(screen.empty.hint, "muted"))
       ])
     ]);
-  return node("col", { gap: "md" }, [head, ...linesOf(screen.lines)]);
+  const selected = screen.selected;
+  const footer = selected && screen.footer.length > 0 ? [
+    node("row", { key: "footer", gap: "sm", wrap: true }, screen.footer.map((b, i) => button(b, i, footerAct(i, selected), false)))
+  ] : [];
+  return node("col", { gap: "md" }, [head, ...linesOf(screen.lines), ...footer]);
 }
 
 // src/tern.ts
@@ -3790,9 +3794,9 @@ function ternEvent(pane, ev) {
       return;
     }
     case "action": {
-      const pressed = /^press:(\d+):(.+)$/.exec(ev.act ?? "");
+      const pressed = /^(press|footer):(\d+):(.+)$/.exec(ev.act ?? "");
       if (pressed)
-        pane.press(pressed[2], Number(pressed[1]));
+        pane.press(pressed[3], Number(pressed[2]), pressed[1] === "footer");
       else if (ev.act === "send")
         pane.key({ name: "enter" });
       else if (ev.act === "cancel")
@@ -4140,13 +4144,14 @@ function linesOf2(l, width) {
   }
 }
 var WHY_LINES = 4;
-var HELP = "j k move · ← → pick · Enter or a letter press · t reply · Space more · q quit";
+var HELP = "j k move · ← → pick · Enter or a letter press · Space more · q quit";
 var FIELD_HELP = "Enter send · Esc cancel · ← → move the caret";
 var CONTROLS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 function paint(screen, size, bg, top) {
   const palette = paletteOf(bg);
   const { columns: width } = size;
-  const height = Math.max(1, size.rows - 3);
+  const footer = buttonLines(screen.footer, -1, width);
+  const height = Math.max(1, size.rows - 3 - footer.length);
   const count = screen.count > 0 ? [[`  ${screen.count} waiting`, "count"]] : [];
   const head = [[[screen.title, "bold"], ...count], [["─".repeat(width), "muted"]]];
   const body = [];
@@ -4176,7 +4181,7 @@ function paint(screen, size, bg, top) {
   }
   const shown = body.slice(start, start + height);
   const help = [[screen.field ? FIELD_HELP : HELP, "muted"]];
-  const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, () => []), help];
+  const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, () => []), ...footer, help];
   const safe = (line) => line.map(([text, style]) => [text.replace(CONTROLS, "").replace(/\s/g, " "), style]);
   const ansi = (line) => clipped(safe(line), width).map(([text, style]) => palette[style] ? `\x1B[${palette[style]}m${text}\x1B[0m` : text).join("");
   return { lines: frame.map(ansi), top: start };

@@ -6,14 +6,15 @@ import { blockingChecks } from '../../hooks/pr-checks'
 import { waitingThreads } from '../../hooks/prs'
 import { SETTLED_MS } from '../../hooks/timing'
 import { shownTabs } from '../../hooks/tabs'
-import { rowKeyPlan } from '../../hooks/action-plan'
+import { actionsOf, footerActions, rowKeyPlan } from '../../hooks/action-plan'
 import { answeringOf, herdrAskOf } from '../../hooks/herdr-ask'
 import type { RowView } from '../../hooks/rows'
 import { sessionView } from '../../hooks/session-view'
 import { demoState } from '../src/demo'
 import { INITIAL_UI } from '../src/panel'
 import type { PanelUi } from '../src/panel'
-import { handleKey } from '../src/panel-keys'
+import { footerTarget, handleClick, handleKey } from '../src/panel-keys'
+import { describePanel } from '../src/panel-native'
 import { HERDR_ASK_ID } from '../src/panel-lines'
 import {
   buttonLine,
@@ -48,28 +49,55 @@ test('a selected row draws its buttons in the shared key plan order', () => {
   }
 })
 
-test('a row’s follow-ups share its buttons’ last line only when all of them fit there, and otherwise start a line of their own together', () => {
+test('a row draws only its own buttons, and the footer draws its Reply, Explain, Discuss, Dismiss and Send answers in that order', () => {
   const screen = screenOf()
-  const row = screen.view.findings.rows.find(r => r.state.is === 'open')!
-  const ui: PanelUi = { ...onRow(row), tab: 'findings', opened: row.id }
-  const { keys, more } = rowKeyPlan(row, true)
-  const labelsOf = (planned: typeof keys) =>
-    planned.flatMap(k => (k.slot === 'action' || k.slot === 'choice' ? [k.action.label] : []))
-  const buttons = labelsOf(keys)
-  const followUps = labelsOf(more)
-  const lineOf = (lines: string[], label: string) => lines.findIndex(l => new RegExp(`(↵|\\w) ${label} `).test(l))
-  const forms = new Set<string>()
-  for (let width = 30; width <= 120; width++) {
-    const lines = text(screen, ui, width).split('\n')
-    const lastButton = lineOf(lines, buttons.at(-1)!)
-    const followUpLines = followUps.map(label => lineOf(lines, label))
-    expect(lastButton, `at ${width} columns`).toBeGreaterThan(0)
-    if (followUpLines[0] === lastButton) {
-      expect(followUpLines, `at ${width} columns`).toEqual(followUps.map(() => lastButton))
-      forms.add('shared')
-    } else forms.add('own')
-  }
-  expect([...forms].sort()).toEqual(['own', 'shared'])
+  const question = firstQuestion(screen)
+  const task = screen.view.needsYou.tasks.find(r => r.state.is === 'open')!
+  const finding = screen.view.findings.rows.find(r => r.state.is === 'open')!
+  const common = ['type', 'explain', 'discuss', 'dismiss', 'discard', 'send-answers']
+  for (const row of [question, task, finding])
+    expect(rowKeyPlan(row, true).filter(k => k.slot === 'action' && common.includes(k.action.press.action))).toEqual([])
+  const footer = (row: RowView) => footerActions(row).map(k => `${k.hotkey} ${k.action.label}`)
+  expect(footer(question)).toEqual(['t Reply', 'e Explain', 'x Dismiss'])
+  expect(footer(task)).toEqual(['t Reply', 'e Explain', 'x Dismiss'])
+  expect(footer(finding)).toEqual(['t Reply', 'e Explain', 'd Discuss', 'x Dismiss'])
+  const waiting = (row: RowView) => ({
+    ...row,
+    actions: actionsOf(
+      { id: row.id, item: row.item, finding: row.finding, steps: row.steps },
+      undefined,
+      row.state,
+      null,
+      false,
+      2,
+    ),
+  })
+  expect(footer(waiting(question))).toEqual(['t Reply', 'e Explain', 'x Dismiss', 's Send answers'])
+  expect(footer(waiting(task))).toEqual(['t Reply', 'e Explain', 'x Dismiss', 's Send answers'])
+  const ui: PanelUi = { ...onRow(task), opened: task.id }
+  const lines = text(screen, ui).split('\n')
+  const foot = lines.slice(lines.findLastIndex(l => /^─+$/.test(l)))
+  expect(foot.join('\n')).toMatch(/t Reply +e Explain +x Dismiss .*←→ pick/s)
+  expect(buttonLine(screen, ui)).not.toContain('Reply')
+})
+
+test('a footer action’s key and click press the selected row, as its button did', () => {
+  const screen = screenOf()
+  const task = screen.view.needsYou.tasks.find(r => r.state.is === 'open')!
+  const finding = screen.view.findings.rows.find(r => r.state.is === 'open')!
+  expect(handleKey(screen, onRow(task), 'e', NOW).press).toEqual({ action: 'explain', id: task.id })
+  expect(handleKey(screen, onRow(task), 'x', NOW).press).toEqual({ action: 'dismiss', id: task.id })
+  expect(handleKey(screen, onRow(task), 't', NOW).ui.typing).toBe(task.id)
+  const onFinding: PanelUi = { ...onRow(finding), tab: 'findings' }
+  expect(handleKey(screen, onFinding, 'd', NOW).press).toEqual({ action: 'discuss', id: finding.id })
+  const explain = footerActions(finding).findIndex(k => k.action.press.action === 'explain')
+  expect(handleClick(screen, onFinding, footerTarget(finding.id, explain), NOW).press).toEqual({
+    action: 'explain',
+    id: finding.id,
+  })
+  const native = describePanel(screen, onFinding, NOW, null)
+  expect(native.actions.map(a => a.label)).toEqual(['Reply', 'Explain', 'Discuss', 'Dismiss'])
+  expect(native.actions[explain]!.target).toBe(footerTarget(finding.id, explain))
 })
 
 test('a question opens with its recommended option focused and underlined', () => {

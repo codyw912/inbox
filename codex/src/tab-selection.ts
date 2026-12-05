@@ -96,8 +96,17 @@ export function isOpenGuarded(): boolean {
   return isRowTab(t) && isGuarded(selection[t]?.openedAt ?? 0, Date.now())
 }
 
-export function rowActions(row: Row): { keys: Key[]; more: Key[] } {
-  if (row.typing && tabState.typing === row.id) return { keys: [], more: [] }
+/** A row's buttons, its follow-ups and its footer actions. None while its reply field is open. */
+export function rowActions(row: Row): { keys: Key[]; more: Key[]; footer: Key[] } {
+  if (row.typing && tabState.typing === row.id) return { keys: [], more: [], footer: [] }
 
-  return { keys: row.keys, more: row.more }
+  return { keys: row.keys, more: row.more, footer: row.footer ?? [] }
+}
+
+/** The footer actions of the row drawn open on tab `t`, which the tab's footer draws. */
+export function openRowFooter(rows: Row[], t: Tab, v: View): Key[] {
+  const id = openRowId(rows, t, v)
+  const row = id === undefined ? undefined : rows.find(r => r.id === id)
+
+  return row ? rowActions(row).footer : []
 }

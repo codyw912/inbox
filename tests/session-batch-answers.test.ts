@@ -5,7 +5,7 @@ import { CLAUDE_CODE } from '../hooks/model-text'
 import { recorded } from '../hooks/session-presses'
 import { sessionView } from '../hooks/session-view'
 import { press, wakeAfterSettle } from '../hooks/host-press'
-import { rowKeyPlan } from '../hooks/action-plan'
+import { footerActions, rowKeyPlan } from '../hooks/action-plan'
 import { heldAnswersText } from '../hooks/band'
 import { messageTyped, notePrompt, startContext } from '../hooks/session-turns'
 import { readAnswerSettings } from '../hooks/answers-setting'
@@ -71,9 +71,10 @@ test('two answers wait for minutes while a third question is open, then go as on
   ])
   expect(heldAnswersText(v)).toBe('2 answers to send')
   const open = v.needsYou.questions.find(r => r.id === ids[2])!
-  expect(
-    rowKeyPlan(open, false).keys.flatMap(k => (k.slot === 'action' ? [[k.action.label, k.hotkey]] : [])),
-  ).toContainEqual(['Send answers', 's'])
+  expect(footerActions(open).flatMap(k => [[k.action.label, k.hotkey]])).toContainEqual(['Send answers', 's'])
+  expect(rowKeyPlan(open, false).flatMap(k => (k.slot === 'action' ? [k.action.label] : []))).not.toContain(
+    'Send answers',
+  )
 
   await answer(2)
   clock.now += host.settleWindowMs

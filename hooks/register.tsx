@@ -121,6 +121,7 @@ import { comparePagePath, nextBuildMarkPath } from './mod-plugin-files'
 import { bandCounts, heldAnswersText, isMaybeStale, noCountsText } from './band'
 import {
   drawnLists,
+  footerActions,
   rowKeyPlan,
   rowsIn,
   firstWaiting,
@@ -1915,9 +1916,7 @@ function rowKeyActions($: EngineInterface, r: RowView, isAllShown: boolean): { k
       }
     }
   }
-  const { keys, more } = rowKeyPlan(r, isAllShown)
-
-  return { keys: keys.map(keyAction), more: more.map(keyAction) }
+  return { keys: rowKeyPlan(r, isAllShown).map(keyAction), more: footerActions(r).map(keyAction) }
 }
 
 async function drawnState(
@@ -3095,9 +3094,11 @@ export const register: Register = on => {
       terminalKeyCells,
       actionRows,
       rowActions,
+      footerRows,
+      footerLine,
       fieldActions,
     } = paneRowKeys(
-      { ...client, listColumns, isOpenGuarded, look, Button, Box, pal, Text, space, Input, typing },
+      { ...client, listColumns, isOpenGuarded, look, Button, Box, pal, Text, space, blankLine, Input, typing },
       handlers,
     )
     const {
@@ -3175,6 +3176,7 @@ export const register: Register = on => {
       branch,
       desktopHairline,
       rowActions,
+      footerRows,
       desktopRowTextPt,
       keyLines,
       keyRow,
@@ -3436,10 +3438,13 @@ export const register: Register = on => {
 
     const selectedRow = isStatusShown || isHelpShown ? undefined : rows[tab][at]
     const selectedActions = selectedRow && !view.collapsed.includes(selectedRow.id) ? rowActions(selectedRow) : null
+    const rowFooter = selectedRow && selectedActions ? footerLine(selectedRow.id, selectedActions.footer) : null
     const statusRowKeys = statusKeyRow && !isHelpShown ? statusKeys(statusKeyRow) : []
     const rowKeys = [
       ...statusRowKeys,
-      ...(selectedActions ? [...selectedActions.keys, ...selectedActions.more] : closeKeysWithoutRow(statusRowKeys)),
+      ...(selectedActions
+        ? [...selectedActions.keys, ...selectedActions.more, ...selectedActions.footer]
+        : closeKeysWithoutRow(statusRowKeys)),
       ...(tab === 'prs' && !isHelpShown ? [...prOrderKeys, ...prClearKeys] : []),
       // The goal's Undo takes the undo key on the Status, where no list row closes.
       ...(statusRowKeys.some(k => k.hotkey === UNDO_KEY)
@@ -3498,6 +3503,7 @@ export const register: Register = on => {
               {statusBlock}
               <Box flexDirection="column" paddingRight={1} flexGrow={1}>
                 {tabView}
+                {rowFooter}
               </Box>
             </Box>
           </Box>
@@ -3507,6 +3513,7 @@ export const register: Register = on => {
             statusBlock,
             <Box flexDirection="column" paddingX={1} paddingTop={blankLine} flexGrow={1}>
               {tabView}
+              {rowFooter}
             </Box>,
           ]
         )}

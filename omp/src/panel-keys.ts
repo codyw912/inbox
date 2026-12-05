@@ -189,7 +189,10 @@ export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: nu
     return { ui: { ...base, closedAll: [...base.closedAll, selected.earlierOf] } }
   if (selected && isShut(selected, base))
     return key === 'enter' ? { ui: { ...base, opened: selected.id } } : { ui: base }
-  if (!selected || selected.buttons.length === 0 || isGuarded(base.openedAt, now)) return { ui: base }
+  if (!selected || isGuarded(base.openedAt, now)) return { ui: base }
+  const footerButton = selected.footer.find(b => b.key === key)
+  if (footerButton) return activate(screen, base, selected, footerButton, now)
+  if (selected.buttons.length === 0) return { ui: base }
   if (key === 'left' || key === 'right') {
     const index = steppedIndex(focusOf(selected, base), key === 'left' ? -1 : 1, selected.buttons.length)
 
@@ -200,17 +203,23 @@ export function handleKey(screen: PanelScreen, ui: PanelUi, key: string, now: nu
   return button ? activate(screen, base, selected, button, now) : { ui: base }
 }
 
+/** The footer actions the selected line offers now: none while it is collapsed or shut, since its keys then do nothing. */
+export const footerOf = (line: Line | null, ui: PanelUi): Button[] =>
+  line && !line.isCollapsed && !isShut(line, ui) ? line.footer : []
+
 /** What a click on a tab, a row's title, a row's button, a settled row's Undo or the close button reaches, as `Style.click` marks it. */
 export const tabTarget = (hotkey: string) => `tab:${hotkey}`
 export const rowTarget = (id: string) => `row:${encodeURIComponent(id)}`
 export const buttonTarget = (id: string, index: number) => `button:${encodeURIComponent(id)}:${index}`
+export const footerTarget = (id: string, index: number) => `footer:${encodeURIComponent(id)}:${index}`
 export const undoTarget = (id: string) => `undo:${encodeURIComponent(id)}`
 export const CLOSE_TARGET = 'close'
 
 /**
  * Applies a click on a mark `target`. A tab click shows the tab, as its key does. A click on a fold opens or shuts it.
  * A click on a row's title selects the row, and on the selected row opens it while it is shut, as Enter does. A click
- * on a button presses it, as focusing it and pressing Enter does. A click on a settled row's Undo undoes that row, as
+ * on a button presses it, as focusing it and pressing Enter does, and a click on a footer action presses it on its row,
+ * as its key does. A click on a settled row's Undo undoes that row, as
  * the Undo key does for the latest one, and the close button closes the panel, as Esc does. A click on the row whose
  * field takes the keys leaves it open. The Status page's clicks are `pageClick`'s.
  */
@@ -233,10 +242,12 @@ export function handleClick(screen: PanelScreen, ui: PanelUi, target: string, no
       : { ui: withSelection(selected, line.id) }
   }
   const button = kind === 'button' ? line.buttons[Number(index)] : undefined
-  if (!button || isGuarded(ui.openedAt, now)) return { ui }
+  const footerButton = kind === 'footer' ? footerOf(line, ui)[Number(index)] : undefined
+  if ((!button && !footerButton) || isGuarded(ui.openedAt, now)) return { ui }
+  if (footerButton) return activate(screen, { ...selected, selectedId: line.id }, line, footerButton, now)
   const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } }
 
-  return activate(screen, focused, line, button, now)
+  return activate(screen, focused, line, button!, now)
 }
 
 /**

@@ -213,7 +213,7 @@ function linesOf(l: PaneLine, width: number): { lines: Line[]; isSelected: boole
 
 /** How many lines of why a row was asked show until the person opens the rest. */
 const WHY_LINES = 4
-const HELP = 'j k move · ← → pick · Enter or a letter press · t reply · Space more · q quit'
+const HELP = 'j k move · ← → pick · Enter or a letter press · Space more · q quit'
 const FIELD_HELP = 'Enter send · Esc cancel · ← → move the caret'
 
 /** Escape sequences (CSI, OSC and two-byte ones) and other control bytes, which a terminal would act on. */
@@ -231,7 +231,9 @@ export function paint(
 ): { lines: string[]; top: number } {
   const palette = paletteOf(bg)
   const { columns: width } = size
-  const height = Math.max(1, size.rows - 3)
+  // The selected row's footer actions sit above the key hints, so the body is that much shorter.
+  const footer = buttonLines(screen.footer, -1, width)
+  const height = Math.max(1, size.rows - 3 - footer.length)
   const count: Seg[] = screen.count > 0 ? [[`  ${screen.count} waiting`, 'count']] : []
   const head: Line[] = [[[screen.title, 'bold'], ...count], [['─'.repeat(width), 'muted']]]
   const body: Line[] = []
@@ -262,7 +264,7 @@ export function paint(
   }
   const shown = body.slice(start, start + height)
   const help: Line = [[screen.field ? FIELD_HELP : HELP, 'muted']]
-  const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, (): Line => []), help]
+  const frame = [...head, ...shown, ...Array.from({ length: height - shown.length }, (): Line => []), ...footer, help]
   // Text comes from other processes' files, so an escape or control byte in it is shown as nothing, never run.
   const safe = (line: Line): Line =>
     line.map(([text, style]) => [text.replace(CONTROLS, '').replace(/\s/g, ' '), style])

@@ -130,7 +130,8 @@ export type ActionView = {
   icon?: ActionIcon
   isPrimary: boolean
   isFolded: boolean
-  isFollowUp: boolean
+  /** One of the actions a look draws in its footer for the selected row, not on the row: `action-plan.ts:footerActions`. */
+  isFooter: boolean
   hotkey?: string
   /** Its press is out, so it draws dim and ignores another press until the press settles. */
   isOut: boolean

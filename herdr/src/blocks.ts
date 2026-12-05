@@ -114,6 +114,8 @@ export type RowBlock = {
    */
   body: { text: string; tone: Tone; tree?: 'trunk' | 'tee' | 'last' }[]
   buttons: Button[]
+  /** The open row's footer actions, which the look draws in the bar pinned under its list, not on the row. */
+  footer?: Button[]
   /** The open reply field, in place of the buttons, or null. */
   field: Field | null
   /** The line the row had above its buttons, kept while a press puts its status under them. See `holdLinesAbove`. */

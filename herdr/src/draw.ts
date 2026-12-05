@@ -25,8 +25,8 @@ import {
   shownOptionDescriptions,
   waitingCount,
 } from '../../hooks/rows'
-import { firstWaiting, rowAfterClose, rowKeyPlan } from '../../hooks/action-plan'
-import type { RowWait } from '../../hooks/action-plan'
+import { firstWaiting, footerActions, rowAfterClose, rowKeyPlan } from '../../hooks/action-plan'
+import type { PlannedKey, RowWait } from '../../hooks/action-plan'
 import { stepEffects } from '../../hooks/help-steps'
 import { groupEmptyText, tabBarBanners } from '../../hooks/banners'
 import type { BannerView } from '../../hooks/banners'
@@ -109,20 +109,23 @@ function rowDoes(row: RowView, press: RowPress, kind: PressKind, agent: string):
   return { is: 'press', press, effects }
 }
 
-/** The row's buttons in the plan's order: its keys, then its follow-ups. */
-function rowButtons(row: RowView, isAllShown: boolean, agent: string): Button[] {
-  const { keys, more } = rowKeyPlan(row, isAllShown)
+/** A planned key as the button `id`. */
+function plannedButton(row: RowView, k: PlannedKey, id: string, agent: string): Button {
+  if (k.slot === 'allOptions') return button(id, k.label, k.emphasis, { is: 'view', change: { showOptions: row.id } })
+  if (k.slot === 'retry') return button(id, k.label, k.emphasis, rowDoes(row, k.press, k.kind, agent))
+  const { action } = k
+  const does = rowDoes(row, action.press, action.kind, agent)
 
-  return [...keys, ...more].map((k, n): Button => {
-    const id = `${row.id} ${n}`
-    if (k.slot === 'allOptions') return button(id, k.label, k.emphasis, { is: 'view', change: { showOptions: row.id } })
-    if (k.slot === 'retry') return button(id, k.label, k.emphasis, rowDoes(row, k.press, k.kind, agent))
-    const { action } = k
-    const does = rowDoes(row, action.press, action.kind, agent)
-
-    return { ...button(id, actionLabel(action), action.emphasis, does, k.hotkey ?? null), isOut: action.isOut }
-  })
+  return { ...button(id, actionLabel(action), action.emphasis, does, k.hotkey ?? null), isOut: action.isOut }
 }
+
+/** The row's own buttons in the plan's order. Its footer actions draw in the footer bar: `footerButtons`. */
+const rowButtons = (row: RowView, isAllShown: boolean, agent: string): Button[] =>
+  rowKeyPlan(row, isAllShown).map((k, n) => plannedButton(row, k, `${row.id} ${n}`, agent))
+
+/** The open row's footer actions, which the look draws in the bar pinned under its list. */
+const footerButtons = (row: RowView, agent: string): Button[] =>
+  footerActions(row).map((k, n) => plannedButton(row, k, `${row.id} footer ${n}`, agent))
 
 /**
  * When a settled row's spent Undo stops keeping its place, if its message is still queued then. The host sends an
@@ -242,6 +245,7 @@ function rowBlock(row: RowView, ui: LookUi, selected: string | null, screen: Loo
       : isOpen && !isTyping
         ? rowButtons(row, isAllShown, screen.agent)
         : [],
+    ...(isOpen && !isTyping && { footer: footerButtons(row, screen.agent) }),
     field: isOpen && isTyping ? fieldOf(row.id, fieldExit(row) === 'discard') : null,
   }
 }

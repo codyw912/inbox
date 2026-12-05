@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 
 import { ternEvent } from '../src/tern'
 import type { TernEvent } from '../src/tern'
-import { pressAct, ternView } from '../src/tern-view'
+import { footerAct, pressAct, ternView } from '../src/tern-view'
 import type { TernNode } from '../src/tern-view'
 import { NOW, THREE_SESSIONS, envelope, harness, question, settled } from './fixtures'
 
@@ -21,20 +21,23 @@ function shown() {
 const nodes = (n: TernNode): TernNode[] => [n, ...(n.c ?? []).flatMap(nodes)]
 const cardOf = (view: TernNode, rowId: string) => nodes(view).find(n => n.k === 'card' && n.p?.key === rowId)!
 const buttonsOf = (card: TernNode) => nodes(card).filter(n => n.k === 'button')
+const footerOf = (view: TernNode) => nodes(view).find(n => n.k === 'row' && n.p?.key === 'footer')
 
 test("only the selected row's card opens, its buttons in plan order with their keys; a click on another card's head selects it", () => {
   const h = shown()
   const web = cardOf(h.view(), 'omp:web/q2')
   expect([buttonsOf(web), web.p?.actions, web.p?.meta]).toEqual([[], { click: 'select:omp:web/q2' }, '→ Keep it · 1m'])
   const selected = buttonsOf(cardOf(h.view(), 'omp:api/q1'))
-  expect(selected.map(b => b.p?.keys)).toEqual([['a'], ['b'], ['t'], ['e'], ['x']])
+  expect(selected.map(b => b.p?.keys)).toEqual([['a'], ['b']])
   h.send({ ev: 'action', act: 'select:omp:web/q2' })
   expect(buttonsOf(cardOf(h.view(), 'omp:web/q2')).map(b => [b.p?.text, b.p?.actions])).toEqual([
     ['Keep it (recommended)', { click: pressAct(0, 'omp:web/q2') }],
     ['Swap it', { click: pressAct(1, 'omp:web/q2') }],
-    ['Reply', { click: pressAct(2, 'omp:web/q2') }],
-    ['Explain', { click: pressAct(3, 'omp:web/q2') }],
-    ['Dismiss', { click: pressAct(4, 'omp:web/q2') }],
+  ])
+  expect(buttonsOf(footerOf(h.view())!).map(b => [b.p?.text, b.p?.keys, b.p?.actions])).toEqual([
+    ['Reply', ['t'], { click: footerAct(0, 'omp:web/q2') }],
+    ['Explain', ['e'], { click: footerAct(1, 'omp:web/q2') }],
+    ['Dismiss', ['x'], { click: footerAct(2, 'omp:web/q2') }],
   ])
   expect(nodes(h.view()).find(n => n.k === 'text' && JSON.stringify(n.p?.spans).includes('web · main'))).toBeDefined()
 })
@@ -50,8 +53,28 @@ test('a click presses that row and button at once, and the ended sessions fold a
   expect(ended()).toBeUndefined()
   h.send({ ev: 'action', act: 'fold:ended sessions' })
   h.send({ ev: 'action', act: 'select:omp:old/q3' })
-  expect(buttonsOf(ended()).map(b => b.p?.text)).toEqual(['Dismiss', 'Open session'])
+  expect(buttonsOf(ended()).map(b => b.p?.text)).toEqual(['Open session'])
+  expect(buttonsOf(footerOf(h.view())!).map(b => b.p?.text)).toEqual(['Dismiss'])
   await settled()
+})
+
+test('a footer click presses that action on the selected row at once, and one for a row no longer selected does nothing', async () => {
+  const writes: string[] = []
+  const h = harness('/state', {
+    files: { write: async (_, t) => void writes.push(t), move: async () => undefined, remove: async () => undefined },
+  })
+  stop = h.pane.stop
+  h.show(THREE_SESSIONS())
+  ternEvent(h.pane, { ev: 'action', act: footerAct(1, 'omp:web/q2') })
+  await settled()
+  expect([h.screen().selected, writes]).toEqual(['omp:api/q1', []])
+  ternEvent(h.pane, { ev: 'action', act: 'select:omp:web/q2' })
+  ternEvent(h.pane, { ev: 'action', act: footerAct(1, 'omp:web/q2') })
+  const view = ternView(h.screen())
+  expect(nodes(cardOf(view, 'omp:web/q2')).some(n => JSON.stringify(n.p?.spans ?? '').includes('Sending…'))).toBe(true)
+  expect(buttonsOf(footerOf(view)!)[1]?.p).toMatchObject({ text: 'Explain', disabled: 'Sending…' })
+  await settled()
+  expect(writes.map(w => JSON.parse(w).press)).toEqual([{ action: 'explain', id: 'q2' }])
 })
 
 test('the reply field is an editor whose clicks, keys and selection edit the reply that is sent', () => {
@@ -67,8 +90,9 @@ test('the reply field is an editor whose clicks, keys and selection edit the rep
   h.show(THREE_SESSIONS())
   const send = (ev: TernEvent) => ternEvent(h.pane, ev)
   const editor = () => nodes(ternView(h.screen())).find(n => n.k === 'editor')
-  send({ ev: 'action', act: pressAct(2, 'omp:api/q1') })
+  send({ ev: 'action', act: footerAct(0, 'omp:api/q1') })
   expect(editor()?.p).toMatchObject({ id: 'field', text: '', ghost: expect.any(String) })
+  expect(footerOf(ternView(h.screen()))).toBeUndefined()
   for (const c of 'Use JSON now') send({ ev: 'key', key: { name: c === ' ' ? 'space' : c.toLowerCase(), text: c } })
   send({ ev: 'edit', id: 'main.field', from: 8, to: 8, text: '', cursor: 8, len: 12 })
   for (const c of ' files') send({ ev: 'key', key: { name: c === ' ' ? 'space' : c, text: c } })

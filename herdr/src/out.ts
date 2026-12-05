@@ -184,7 +184,8 @@ export function drawOuts(blocks: Block[], outs: readonly Out[], lines: Record<st
   return blocks.map((b): Block => {
     if (b.kind === 'row' || b.kind === 'pr' || b.kind === 'line' || b.kind === 'banner') {
       const line = lineOf(b.id)
-      return { ...b, buttons: withOutButtons(b.buttons, outRows), ...(line ? { feedback: line } : {}) }
+      const footer = b.kind === 'row' && b.footer ? { footer: withOutButtons(b.footer, outRows) } : {}
+      return { ...b, buttons: withOutButtons(b.buttons, outRows), ...footer, ...(line ? { feedback: line } : {}) }
     }
     if (b.kind === 'empty' && b.under) {
       const line = lineOf(b.under.id)

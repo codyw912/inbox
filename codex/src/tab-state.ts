@@ -51,6 +51,8 @@ export type Row = {
   body?: JSX.Element | null
   keys: Key[]
   more: Key[]
+  /** An Asks or Findings row's common actions, which the tab's footer draws while the row is selected. */
+  footer?: Key[]
   fold?: { note?: string }
   typing?: { hint: string; send: (text: string) => void }
   feedback: Feedback | null

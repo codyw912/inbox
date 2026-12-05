@@ -479,7 +479,8 @@ var OMP_SUPPORT = {
   "all-sessions": { kind: "full" },
   "answers-together": { kind: "full" },
   "send-answers": { kind: "full" },
-  "open-files": { kind: "full" }
+  "open-files": { kind: "full" },
+  "footer-actions": { kind: "full" }
 };
 
 // ../hooks/clients.ts
@@ -581,6 +582,10 @@ var CLIENTS = {
       "open-files": {
         kind: "different",
         reason: "The desktop app runs no terminal, so its Claude Code has no Tern block or tmux pane to open a file beside, and a file opens in the app macOS assigns to its type."
+      },
+      "footer-actions": {
+        kind: "different",
+        reason: "The terminal draws the selected row\u2019s Reply, Explain, Discuss, Dismiss and Send answers in a footer line at the end of the tab. Desktop keeps them on the selected row: it takes no keys, and its pane scrolls as a whole, so a footer at the end of a long list would scroll out of reach."
       }
     }
   },
@@ -741,7 +746,8 @@ var CLIENTS = {
       "open-files": {
         kind: "different",
         reason: "Codex gives its MCP server only the variables `.mcp.json` names, so a Codex chat in a terminal opens a file in a Tern block or a tmux pane. The Codex app runs no terminal, so a file opens in the app macOS assigns to its type."
-      }
+      },
+      "footer-actions": { kind: "full" }
     }
   },
   omp: { support: OMP_SUPPORT }
@@ -3813,6 +3819,10 @@ function helpKeys(look) {
   const undoKey = { keys: UNDO_KEY, does: "Undo the last close" };
   const collapseKey = { keys: COLLAPSE_KEY, does: "Collapse or expand the selected row" };
   const foldAllKey = { keys: FOLD_ALL_KEY, does: "Fold every fold on the tab, or open them all" };
+  const footerKey = {
+    keys: `t e d x ${SEND_ANSWERS_KEY}`,
+    does: "Reply, Explain, Discuss, Dismiss or Send answers on the selected row, as the footer lists them"
+  };
   switch (look) {
     case "desktop":
       return [];
@@ -3820,6 +3830,7 @@ function helpKeys(look) {
       return [
         switchTabs,
         { keys: "j k", does: "Select the next or previous row" },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -3830,6 +3841,7 @@ function helpKeys(look) {
       return [
         switchTabs,
         { keys: "j k \u2191 \u2193", does: "Select the next or previous row" },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -3843,7 +3855,7 @@ function helpKeys(look) {
         { keys: "\u2191 \u2193 j k", does: "Move between rows, or scroll a page" },
         { keys: "\u2190 \u2192", does: "Pick a button" },
         { keys: "\u21B5", does: "Press the picked button" },
-        { keys: "t", does: "Reply to the selected row" },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -3855,6 +3867,7 @@ function helpKeys(look) {
       return [
         { keys: "\u2190 \u2192", does: "Switch tabs" },
         { keys: "j k", does: "Select the next or previous row" },
+        footerKey,
         collapseKey,
         foldAllKey,
         undoKey,
@@ -7161,14 +7174,14 @@ function showsCompare(item) {
 function stepKind(step) {
   return step.step.some((h) => h.kind === "run") ? "handoff" : "local";
 }
-var FOLLOW_UPS = new Set([
+var FOOTER_ACTIONS = [
   "type",
   "explain",
-  "compare",
   "discuss",
   "dismiss",
-  "discard"
-]);
+  "discard",
+  "send-answers"
+];
 var ACTION_KEYS = {
   done: "d",
   address: "a",
@@ -7198,7 +7211,7 @@ function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 
       ...press.action === "done" ? { icon: "done" } : press.action === "step" && stepIconKind(steps[press.step]) ? { icon: stepIconKind(steps[press.step]) } : {},
       isPrimary: flags.isPrimary ?? false,
       isFolded: flags.isFolded ?? false,
-      isFollowUp: FOLLOW_UPS.has(press.action),
+      isFooter: FOOTER_ACTIONS.includes(press.action),
       ...ACTION_KEYS[press.action] ? { hotkey: ACTION_KEYS[press.action] } : {},
       isOut: out === pressAction || press.action === "undo" && isUndoOut
     };
@@ -7311,7 +7324,6 @@ function rowKeyPlan(r, isAllShown) {
   const folded = r.actions.length - shown.length;
   const lastOption = shown.map((a) => a.press.action).lastIndexOf("answer");
   const keys = [];
-  const more = [];
   const retry = r.feedback?.is === "notSent" ? r.feedback.retry : null;
   if (retry) {
     const kind = r.actions.find((a) => actionId(a.press) === actionId(retry))?.kind ?? "talk";
@@ -7330,14 +7342,13 @@ function rowKeyPlan(r, isAllShown) {
           label: ROW_COPY.allOptions(r.actions.filter((x) => x.press.action === "answer").length),
           emphasis: "quiet"
         });
-    } else if (a.hotkey)
-      (a.isFollowUp ? more : keys).push({
-        slot: "action",
-        action: a,
-        hotkey: a.hotkey
-      });
+    } else if (a.hotkey && !a.isFooter)
+      keys.push({ slot: "action", action: a, hotkey: a.hotkey });
   }
-  return { keys, more };
+  return keys;
+}
+function footerActions(r) {
+  return r.actions.filter((a) => a.isFooter && a.hotkey).sort((a, b) => FOOTER_ACTIONS.indexOf(a.press.action) - FOOTER_ACTIONS.indexOf(b.press.action)).map((a) => ({ slot: "action", action: a, hotkey: a.hotkey }));
 }
 function actionLines(keys, more, { width, gap, separator }) {
   const lines = [];
@@ -8987,6 +8998,7 @@ var blankLine = (id) => ({
   feedback: null,
   settled: null,
   buttons: [],
+  footer: [],
   row: null,
   fold: null,
   earlierOf: null,
@@ -9005,9 +9017,8 @@ function feedbackTone(f) {
   return null;
 }
 function rowButtons(row, isAllShown) {
-  const { keys, more } = rowKeyPlan(row, isAllShown);
   const recommended = row.item?.rec;
-  return [...keys, ...more].flatMap((k) => {
+  return rowKeyPlan(row, isAllShown).flatMap((k) => {
     if (k.slot === "allOptions")
       return [
         {
@@ -9029,12 +9040,21 @@ function rowButtons(row, isAllShown) {
         key,
         press,
         isRecommended: k.slot === "choice" && press.action === "answer" && press.option === recommended,
-        isFollowUp: k.slot === "action" && k.action.isFollowUp,
-        isOut: k.action.isOut
+        isFollowUp: false,
+        isOut: k.action.isOut,
+        ...k.action.emphasis === "quiet" ? { isQuiet: true } : {}
       }
     ];
   });
 }
+var footerButtons = (row) => footerActions(row).map((k) => ({
+  label: k.action.label,
+  key: k.hotkey,
+  press: k.action.press,
+  isRecommended: false,
+  isFollowUp: false,
+  isOut: k.action.isOut
+}));
 function prButtons(actions) {
   return actions.map((a) => ({
     label: a.label,
@@ -9069,6 +9089,7 @@ function lineOfRow(row, isAllShown) {
     } : null,
     buttons: state.is === "settled" ? [] : rowButtons(row, isAllShown),
     row,
+    footer: state.is === "settled" ? [] : footerButtons(row),
     isWaiting: isWaitingRow(row),
     isFolded: state.is === "handedOff"
   };
@@ -9622,7 +9643,12 @@ function handleKey(screen, ui, key, now, text) {
     return { ui: { ...base, closedAll: [...base.closedAll, selected.earlierOf] } };
   if (selected && isShut(selected, base))
     return key === "enter" ? { ui: { ...base, opened: selected.id } } : { ui: base };
-  if (!selected || selected.buttons.length === 0 || isGuarded(base.openedAt, now))
+  if (!selected || isGuarded(base.openedAt, now))
+    return { ui: base };
+  const footerButton = selected.footer.find((b) => b.key === key);
+  if (footerButton)
+    return activate(screen, base, selected, footerButton, now);
+  if (selected.buttons.length === 0)
     return { ui: base };
   if (key === "left" || key === "right") {
     const index = steppedIndex(focusOf2(selected, base), key === "left" ? -1 : 1, selected.buttons.length);
@@ -9631,9 +9657,11 @@ function handleKey(screen, ui, key, now, text) {
   const button = key === "enter" ? selected.buttons[focusOf2(selected, base)] : selected.buttons.find((b) => b.key === key);
   return button ? activate(screen, base, selected, button, now) : { ui: base };
 }
+var footerOf = (line, ui) => line && !line.isCollapsed && !isShut(line, ui) ? line.footer : [];
 var tabTarget = (hotkey) => `tab:${hotkey}`;
 var rowTarget2 = (id) => `row:${encodeURIComponent(id)}`;
 var buttonTarget = (id, index) => `button:${encodeURIComponent(id)}:${index}`;
+var footerTarget = (id, index) => `footer:${encodeURIComponent(id)}:${index}`;
 var undoTarget = (id) => `undo:${encodeURIComponent(id)}`;
 var CLOSE_TARGET = "close";
 function handleClick(screen, ui, target, now) {
@@ -9659,8 +9687,11 @@ function handleClick(screen, ui, target, now) {
     return ui.selectedId === line.id && isShut(line, ui) ? handleKey(screen, selected, "enter", now) : { ui: withSelection(selected, line.id) };
   }
   const button = kind === "button" ? line.buttons[Number(index)] : undefined;
-  if (!button || isGuarded(ui.openedAt, now))
+  const footerButton = kind === "footer" ? footerOf(line, ui)[Number(index)] : undefined;
+  if (!button && !footerButton || isGuarded(ui.openedAt, now))
     return { ui };
+  if (footerButton)
+    return activate(screen, { ...selected, selectedId: line.id }, line, footerButton, now);
   const focused = { ...selected, selectedId: line.id, focus: { rowId: line.id, index: Number(index) } };
   return activate(screen, focused, line, button, now);
 }
@@ -9952,18 +9983,20 @@ function footerHints(screen, ui, isPageScrolling) {
   });
 }
 var modelText = (screen) => screen.modelName ? `inbox model ${screen.modelName}` : "no inbox model: set @inbox";
-function footer(d, isPageScrolling) {
+var shownFooter = (selected, ui) => ui.typing === null && !ui.isHelpShown && isRowTab(ui.tab) ? footerOf(selected, ui) : [];
+function footer(d, isPageScrolling, selected) {
   const { screen, ui, width, style: s } = d;
-  const out = [s.dim("\u2500".repeat(width))];
+  const actions = shownFooter(selected, ui);
   const hints = footerHints(screen, ui, isPageScrolling).map((h) => `${h.key} ${h.label}`);
   const model = `${modelText(screen)} `;
-  const hintLine = ` ${hints.map((h) => s.dim(h)).join(` ${s.tone("sep", "\xB7")} `)}`;
-  const fitsBesideHints = width - visibleLength(hintLine) - visibleLength(model) >= 2;
-  if (fitsBesideHints)
-    out.push(spread(hintLine, s.dim(model), width));
-  else
-    out.push(fit(hintLine, width), fit(` ${s.dim(model.trimEnd())}`, width));
-  return out;
+  const hintText = hints.map((h) => s.dim(h)).join(` ${s.tone("sep", "\xB7")} `);
+  const actionLines = selected && actions.length > 0 ? faceLines(actions, -1, 0, width, s, "", (i) => footerTarget(selected.id, i)) : [];
+  const isOneLine = actionLines.length === 1 && visibleLength(`${actionLines[0]} ${hintText} ${model}`) + 2 <= width;
+  const lines = isOneLine ? [`${actionLines[0]}${s.tone("sep", "\u2502")} ${hintText}`] : [...actionLines, ` ${hintText}`];
+  const room = lines.map((l) => width - visibleLength(l) - visibleLength(model) >= 2);
+  const at = room.at(-1) ? lines.length - 1 : room.at(-2) ? lines.length - 2 : -1;
+  const shown = lines.map((l, n) => n === at ? spread(l, s.dim(model), width) : fit(l, width));
+  return [s.dim("\u2500".repeat(width)), ...shown, ...at < 0 ? [fit(` ${s.dim(model.trimEnd())}`, width)] : []];
 }
 function pageWindowLines(lines, top, room) {
   const end = Math.min(lines, room - 1 + top);
@@ -10110,8 +10143,8 @@ function drawPanel(screen, ui, width, now, style, height, minHeight = 0) {
   }
   const roomBeside = (foot) => height === undefined ? Infinity : Math.max(6, height - head.length - foot.length);
   const isPage = ui.isHelpShown || !isRowTab(ui.tab);
-  const isPageTaller = isPage && body.length > roomBeside(footer(d, false));
-  const foot = footer(d, isPageTaller);
+  const isPageTaller = isPage && body.length > roomBeside(footer(d, false, selected));
+  const foot = footer(d, isPageTaller, selected);
   const room = roomBeside(foot);
   const blanks = (shown) => Array(Math.max(0, minHeight - head.length - shown.length - foot.length)).fill("");
   const isOverflowing = body.length > room;
@@ -10606,12 +10639,22 @@ function describePanel(screen, ui, now, size) {
   const entries = entriesOf(screen, ui, ui.tab, now);
   const room = size && { width: size.width, rows: size.height - CHROME_ROWS - BANNER_ROWS * banners.length };
   const page = ui.tab === "overview" && !ui.isHelpShown ? pageBlocksOf(entries, screen, ui, now, room) : null;
+  const selected = page ? null : resolveSelected(linesOf(entries), ui.selectedId);
+  const actions = selected ? shownFooter(selected, ui).map((b, n) => ({
+    label: b.label,
+    keys: b.key ? [b.key] : [],
+    variant: "quiet",
+    isFocused: false,
+    isOut: b.isOut === true,
+    target: footerTarget(selected.id, n)
+  })) : [];
   return {
     tabs,
     active: ui.tab,
     close: ui.isHelpShown ? null : { label: "Close", keys: ["esc"], variant: "quiet", isFocused: false, isOut: false, target: CLOSE_TARGET },
     banners: banners.map((b) => ({ tone: BANNER_TONES2[b.tone], lead: b.lead, body: b.body })),
     body: page ? page.blocks : blocksOf(entries, { screen, ui, now }),
+    actions,
     hints: footerHints(screen, ui, false).map((h) => ({
       keys: keycaps(h.key),
       label: h.label
@@ -13285,6 +13328,7 @@ function nativeNodes(tui, view, reach) {
       align: "center",
       wrap: true,
       children: [
+        ...view.actions.map((b, n) => buttonNode(tui, b, `action${n}`)),
         ...hints,
         jsx("spacer", { key: "gap", grow: 1 }),
         jsx("text", { key: "model", spans: [{ t: view.model, s: "muted" }], truncate: "end" })

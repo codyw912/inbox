@@ -12,7 +12,8 @@ import type { DrawnStatus } from './tab-status-steps'
 import { later, dispose, request, applyHost, READ_TIMEOUT_MS } from './tab-host'
 import type { HostContext } from './tab-host'
 import { measure, animateDraw, revealSelected, applyPageVariables, wakeForMoves } from './tab-motion'
-import { switchTab, drawnTab, selectedIndex, select, rowActions } from './tab-selection'
+import { switchTab, drawnTab, selectedIndex, select, rowActions, openRowFooter, isOpenGuarded } from './tab-selection'
+import { ActionButton } from './row-actions'
 import { restoreState } from './tab-swap'
 import { read, poll } from './tab-read'
 import { foldAllHere } from './tab-fold-all'
@@ -54,6 +55,10 @@ function App({
   const v = tabState.view
   const now = v.at
   const shown = drawnTab()
+  const footer =
+    !tabState.isHelpShown && (shown === 'needsYou' || shown === 'findings')
+      ? openRowFooter(lists.byTab[shown], shown, v)
+      : []
 
   return (
     <>
@@ -77,6 +82,13 @@ function App({
         <StatusTab v={v} drawn={status ?? { head: [], fold: [], goal: [], rows: [] }} />
       )}
       <footer>
+        {footer.length > 0 ? (
+          <div class="footer-keys">
+            {footer.map(action => (
+              <ActionButton action={action} isBlocked={isOpenGuarded} />
+            ))}
+          </div>
+        ) : null}
         {tabState.isDemo || !DEMO_BUTTON ? null : (
           <button type="button" class="demo-toggle" onClick={() => void toggleDemo()}>
             Show demo
@@ -207,8 +219,8 @@ document.addEventListener(
     }
     const row = rows[at]
     if (!row || tabState.view.collapsed.includes(row.id)) return
-    const { keys, more } = rowActions(row)
-    const k = [...keys, ...more].find(x => x.hotkey === e.key)
+    const { keys, more, footer } = rowActions(row)
+    const k = [...keys, ...more, ...footer].find(x => x.hotkey === e.key)
     if (k) {
       e.preventDefault()
       if (!k.isOut) k.run()

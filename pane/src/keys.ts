@@ -45,7 +45,7 @@ function fieldKeyResult(ui: PaneUi, key: PaneKey): KeyResult {
 /**
  * What a key does, for both front ends. j and k or the up and down arrows move the selection, and the left and right
  * arrows pick a button on the selected row. h and l pick too, unless a button on that row has the key, since the answer
- * keys include them. A button's own letter presses it, and Enter presses the picked one or opens and shuts the ended
+ * keys include them. A button's own letter presses it, as a footer action's does, and Enter presses the picked one or opens and shuts the ended
  * fold. Reply's `t` opens the row's field, which then takes every key. m shows the whole of why the selected row was
  * asked, or its first lines again. q and Ctrl+C quit.
  */
@@ -65,6 +65,8 @@ export function paneKey(ui: PaneUi, screen: PaneScreen, key: PaneKey): KeyResult
     ui: { ...now, picked: Math.max(0, Math.min(buttons.length - 1, now.picked + step)) },
     effect: null,
   })
+  const footerKeyed = key.text === key.name ? screen.footer.find(b => b.hotkey === key.text) : undefined
+  if (selected !== null && footerKeyed) return pressed(now, selected, footerKeyed)
   const hotkeyed = key.text === key.name ? buttons.findIndex(b => b.hotkey === key.text) : -1
   if (selected !== null && hotkeyed >= 0) return pressed({ ...now, picked: hotkeyed }, selected, buttons[hotkeyed]!)
   switch (key.name) {
@@ -109,11 +111,12 @@ export function whyToggled(ui: PaneUi, rowId: string | null): PaneUi {
  * Pressing button `index` of row `rowId` by a click, which selects the row and picks the button first, as its letter
  * would. Nothing changes for a row or button the screen no longer has.
  */
-export function buttonPress(ui: PaneUi, screen: PaneScreen, rowId: string, index: number): KeyResult {
+export function buttonPress(ui: PaneUi, screen: PaneScreen, rowId: string, index: number, isFooter = false): KeyResult {
   const line = screen.lines.find(l => l.is === 'row' && l.id === rowId)
-  const b = line?.is === 'row' ? line.buttons[index] : undefined
+  const own = line?.is === 'row' ? line.buttons : []
+  const b = isFooter ? (rowId === screen.selected ? screen.footer[index] : undefined) : own[index]
   if (!b) return { ui, effect: null }
   const at = screen.order.indexOf(rowId)
 
-  return pressed({ ...ui, selected: rowId, at, picked: index, field: screen.field }, rowId, b)
+  return pressed({ ...ui, selected: rowId, at, picked: isFooter ? ui.picked : index, field: screen.field }, rowId, b)
 }

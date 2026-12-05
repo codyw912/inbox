@@ -39,8 +39,8 @@ export function ternEvent(pane: Pane, ev: TernEvent): void {
       return
     }
     case 'action': {
-      const pressed = /^press:(\d+):(.+)$/.exec(ev.act ?? '')
-      if (pressed) pane.press(pressed[2]!, Number(pressed[1]))
+      const pressed = /^(press|footer):(\d+):(.+)$/.exec(ev.act ?? '')
+      if (pressed) pane.press(pressed[3]!, Number(pressed[2]), pressed[1] === 'footer')
       else if (ev.act === 'send') pane.key({ name: 'enter' })
       else if (ev.act === 'cancel') pane.key({ name: 'escape' })
       else if (ev.act?.startsWith('more:')) pane.toggleWhy(ev.act.slice('more:'.length))

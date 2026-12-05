@@ -20,10 +20,12 @@ import { GOAL_KEYS_ID, goalSubmitLabel, statusKeyRows, statusSelected } from '..
 import type { IsCollapsed } from '../../hooks/status-folds'
 import type { StatusPage } from '../../hooks/status-page'
 import type { ShownTab, TabNaming } from '../../hooks/tabs'
+import { faceLines } from './panel-draw'
 import type { Draw } from './panel-draw'
 import { entriesOf } from './panel-entries'
-import { drawnKeys, tabTarget, withTab } from './panel-keys'
+import { drawnKeys, footerOf, footerTarget, tabTarget, withTab } from './panel-keys'
 import { linesOf, waitsOf } from './panel-lines'
+import type { Button, Line } from './panel-lines'
 import { collapsedIn, fit, spread, visibleLength } from './panel-text'
 import type { PanelScreen, PanelUi, Style } from './panel'
 
@@ -162,17 +164,30 @@ export function footerHints(screen: PanelScreen, ui: PanelUi, isPageScrolling: b
 export const modelText = (screen: PanelScreen) =>
   screen.modelName ? `inbox model ${screen.modelName}` : 'no inbox model: set @inbox'
 
-export function footer(d: Draw, isPageScrolling: boolean): string[] {
+/** The selected row's footer actions while the footer shows them: not while a field takes the keys or Help shows. */
+export const shownFooter = (selected: Line | null, ui: PanelUi): Button[] =>
+  ui.typing === null && !ui.isHelpShown && isRowTab(ui.tab) ? footerOf(selected, ui) : []
+
+/**
+ * The footer: a rule, then the selected row's footer actions, the key hints and the model's name. They share one line
+ * when they fit. Else the actions take lines of their own above the hints, and the model sits at the end of the hints'
+ * line, else of the actions' last line, else on a line of its own.
+ */
+export function footer(d: Draw, isPageScrolling: boolean, selected: Line | null): string[] {
   const { screen, ui, width, style: s } = d
-  const out: string[] = [s.dim('─'.repeat(width))]
+  const actions = shownFooter(selected, ui)
   const hints = footerHints(screen, ui, isPageScrolling).map(h => `${h.key} ${h.label}`)
   const model = `${modelText(screen)} `
-  const hintLine = ` ${hints.map(h => s.dim(h)).join(` ${s.tone('sep', '·')} `)}`
-  const fitsBesideHints = width - visibleLength(hintLine) - visibleLength(model) >= 2
-  if (fitsBesideHints) out.push(spread(hintLine, s.dim(model), width))
-  else out.push(fit(hintLine, width), fit(` ${s.dim(model.trimEnd())}`, width))
+  const hintText = hints.map(h => s.dim(h)).join(` ${s.tone('sep', '·')} `)
+  const actionLines =
+    selected && actions.length > 0 ? faceLines(actions, -1, 0, width, s, '', i => footerTarget(selected.id, i)) : []
+  const isOneLine = actionLines.length === 1 && visibleLength(`${actionLines[0]} ${hintText} ${model}`) + 2 <= width
+  const lines = isOneLine ? [`${actionLines[0]}${s.tone('sep', '│')} ${hintText}`] : [...actionLines, ` ${hintText}`]
+  const room = lines.map(l => width - visibleLength(l) - visibleLength(model) >= 2)
+  const at = room.at(-1) ? lines.length - 1 : room.at(-2) ? lines.length - 2 : -1
+  const shown = lines.map((l, n) => (n === at ? spread(l, s.dim(model), width) : fit(l, width)))
 
-  return out
+  return [s.dim('─'.repeat(width)), ...shown, ...(at < 0 ? [fit(` ${s.dim(model.trimEnd())}`, width)] : [])]
 }
 
 /** The lines of a page `lines` long that `pageWindow` shows, from `start` up to `end`. */

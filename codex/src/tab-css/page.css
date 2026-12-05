@@ -18,25 +18,34 @@
 .empty .title {
   margin-bottom: var(--list-gap);
 }
+/* The footer holds the selected row's common actions at the body's size, then the demo toggle and the status in smaller, muted text. */
 footer {
   margin-top: auto;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: var(--list-gap) var(--edge);
   padding: var(--control-gap) var(--edge) var(--edge);
-  color: var(--muted);
-  font-size: 12px;
+}
+.footer-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--control-gap);
 }
 .footer-end {
   display: flex;
   gap: var(--edge);
   margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
 }
 .demo-toggle {
   padding: 0 var(--unit);
   border-radius: 5px;
   color: var(--muted);
+  font-size: 12px;
 }
 .help-icon text {
   font-size: 10px;

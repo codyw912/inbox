@@ -26,12 +26,23 @@ export function paneRowKeys(
     pal,
     Text,
     space,
+    blankLine,
     Input,
     typing,
   }: PaneClient &
     Pick<
       PaneBase,
-      'listColumns' | 'isOpenGuarded' | 'look' | 'Button' | 'Box' | 'pal' | 'Text' | 'space' | 'Input' | 'typing'
+      | 'listColumns'
+      | 'isOpenGuarded'
+      | 'look'
+      | 'Button'
+      | 'Box'
+      | 'pal'
+      | 'Text'
+      | 'space'
+      | 'blankLine'
+      | 'Input'
+      | 'typing'
     >,
   {
     unlessGuarded,
@@ -164,14 +175,30 @@ export function paneRowKeys(
       keyRow(rowId, keys, more)
     )
   const pressable = (keys: KeyAction[]) => keys.filter(k => Input || !k.key.startsWith('typekey-'))
-  const rowActions = (row: Row): { keys: KeyAction[]; more: KeyAction[] } => {
-    if (Input && row.typeHint && typing === row.id) return { keys: [], more: [] }
+  /**
+   * The row's own keys, its follow-ups, and its footer actions. The terminal draws an item's or finding's follow-ups,
+   * its `footerActions`, in the tab's footer line, `footerLine`. Desktop keeps them on the row: it takes no keys, and
+   * its pane scrolls as a whole, so a footer at the end of a long list would scroll out of reach. A PR row keeps its
+   * follow-ups on the row in every look.
+   */
+  const rowActions = (row: Row): { keys: KeyAction[]; more: KeyAction[]; footer: KeyAction[] } => {
+    if (Input && row.typeHint && typing === row.id) return { keys: [], more: [], footer: [] }
+    const keys = pressable(row.keys())
+    const more = pressable(row.moreKeys?.() ?? [])
 
-    return {
-      keys: pressable(row.keys()),
-      more: pressable(row.moreKeys?.() ?? []),
-    }
+    return look === 'terminal' && row.view ? { keys, more: [], footer: more } : { keys, more, footer: [] }
   }
+  /** The lines `footerLine` takes: its gap, its rule and its keys. */
+  const footerRows = (footer: KeyAction[]) =>
+    footer.length === 0 ? 0 : blankLine + 1 + keyLines(footer, [], listColumns)
+  /** The selected row's footer actions, under a rule at the end of the tab body. */
+  const footerLine = (rowId: string, footer: KeyAction[]) =>
+    footer.length === 0 ? null : (
+      <Box key="row-footer" flexDirection="column" flexShrink={0} marginTop={blankLine}>
+        <Text color={pal.divider}>{'─'.repeat(listColumns)}</Text>
+        {keyRow(rowId, footer)}
+      </Box>
+    )
   const fieldActions = (row: Row): KeyAction[] => [
     {
       key: `send-${row.id}`,
@@ -204,6 +231,8 @@ export function paneRowKeys(
     terminalKeyCells,
     actionRows,
     rowActions,
+    footerRows,
+    footerLine,
     fieldActions,
   }
 }

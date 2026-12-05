@@ -60,6 +60,7 @@ import { nextDrawAt } from './wake'
 import type { Tracks } from './motion'
 import { Heights, zoomOf } from './heights'
 import { blockEl } from './paint-blocks'
+import { footerEl } from './paint-button'
 import { timeLeftDraws } from './time-left'
 import type { SentText } from './out'
 import type { TimeLeft } from './time-left'
@@ -502,5 +503,6 @@ export default class Inbox extends View {
           .child(scrollFadeEl(t, 'bottom'))
           .child(Scrollbar.vertical('inbox-list').absolute().inset_0()),
       )
+      .child(footerEl(shown, paint))
   }
 }

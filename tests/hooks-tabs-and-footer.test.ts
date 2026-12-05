@@ -5,6 +5,7 @@ import { cellWidth } from '../hooks/text'
 import { shownTabs } from '../hooks/tabs'
 import { w, world } from './hooks-world'
 import { PANE } from './hooks-helpers'
+import { PRESS_GUARD_MS } from '../hooks/timing'
 
 test('the terminal draws Help as a question mark tab that opens and closes Help, and Help names the version from the plugin manifest', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
@@ -267,4 +268,49 @@ test('the desktop tabs and the Help tab fit one line at the narrowest dock, by t
   await pane.pointer({ type: 'down', x: 1, y: TAB_HEIGHT * (lines.length - 1) + 1, button: 'left', in: 'tabs' })
   await clock.settle()
   expect(((await tabBar())?.props.props as TabsProps).shown).toBe(last.id)
+})
+
+test('the terminal draws the selected task’s Reply, Explain and Dismiss in a footer line after the list, not on its row, and e presses Explain; desktop keeps them on the row', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  world($, on, [])
+  on('ui.focus', () => ({}))
+  w.paneState = { isShown: true, isFocused: true }
+  w.ledgerReply = ['NEW: do | - | Run the load script | - | -', 'HELP: new 1 | run | ./load.sh | load script'].join(
+    '\n',
+  )
+  await $.session.start({ cwd: '/tmp/project', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'load the data', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'load the data', turnId: 't1' })
+  await $.turn.complete({ answer: 'Run ./load.sh.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+  await clock.settle()
+  const textOf = (node: unknown): string =>
+    typeof node === 'string' ? node : ((node as { children?: unknown[] } | null)?.children ?? []).map(textOf).join('')
+  // Each Button's label, and each label a desktop links Client draws.
+  const labels = (node: unknown): string[] => {
+    if (typeof node !== 'object' || node === null) return []
+    const el = node as { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+    if (el.type === 'Client')
+      return ((el.props?.props as { links?: { label: string }[] }).links ?? []).map(l => l.label)
+    if (el.type === 'Button') return [typeof el.props?.label === 'string' ? el.props.label : textOf(el)]
+    return (el.children ?? []).flatMap(labels)
+  }
+  const common = ['Reply', 'Explain', 'Dismiss']
+  const commonIn = (shown: string[]) => common.filter(l => shown.some(s => s.endsWith(l)))
+
+  const desktop = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 120 } })
+  expect(commonIn(labels(await desktop.find({ key: 'row-i1' })))).toEqual(common)
+  expect(await desktop.find({ key: 'row-footer' })).toBeUndefined()
+  await desktop.unmount()
+
+  const pane = await $.ui.mount(PANE)
+  const row = labels(await pane.find({ key: 'row-i1' }))
+  expect(row.length).toBeGreaterThan(0)
+  expect(commonIn(row)).toEqual([])
+  expect(labels(await pane.find({ key: 'row-footer' }))).toEqual(['t: Reply', 'e: Explain', 'x: Dismiss'])
+  const explainKeys = (await pane.findAll({ type: 'Button' })).filter(b => b.props.hotkey === 'e')
+  expect(explainKeys.map(b => b.props.label)).toEqual(['Explain'])
+  await clock.advance(PRESS_GUARD_MS)
+  await pane.press({ key: explainKeys[0]!.key! })
+  await clock.settle()
+  expect(await pane.find({ text: /Explaining…/ })).toBeDefined()
 })

@@ -21,14 +21,14 @@ import { screenOf } from '../src/screen'
 import type { Followed } from '../src/follow'
 import { AGENT, NOW, demoEnvelopeText, demoScreen, finishedScreen, uiOn } from './fixtures'
 
-const plannedLabels = (row: RowView, isAllShown: boolean) => {
-  const { keys, more } = rowKeyPlan(row, isAllShown)
-  return [...keys, ...more].map(k => (k.slot === 'allOptions' || k.slot === 'retry' ? k.label : actionLabel(k.action)))
-}
+const plannedLabels = (row: RowView, isAllShown: boolean) =>
+  rowKeyPlan(row, isAllShown).map(k =>
+    k.slot === 'allOptions' || k.slot === 'retry' ? k.label : actionLabel(k.action),
+  )
 
 const rowsOf = (blocks: Block[]) => blocks.filter((b): b is RowBlock => b.kind === 'row')
 
-test('a selected row draws its buttons in the shared key plan order', () => {
+test('a selected row draws its own buttons in the shared key plan order', () => {
   const screen = demoScreen()
   const { view } = screen
   const rows = [...view.needsYou.questions, ...view.needsYou.tasks, ...view.findings.rows].filter(

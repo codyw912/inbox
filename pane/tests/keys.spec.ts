@@ -31,11 +31,23 @@ test('j, k and the up and down arrows move the selection through the rows and th
 
 test('the arrows pick a button, h and l too while no button has them, and Enter presses the picked one', () => {
   const h = shown()
-  h.keys('right', 'l', 'right', 'h')
-  expect(h.screen().picked).toBe(2)
-  expect(h.screen().buttons[2]?.label).toBe('Reply')
+  h.keys('right', 'l', 'h', 'right')
+  expect(h.screen().picked).toBe(1)
+  expect(h.screen().buttons[1]?.label).toBe('No')
   h.keys('enter')
-  expect(h.screen().field).toMatchObject({ rowId: 'omp:api/q1', text: '', hint: 'Your answer' })
+  expect(h.screen().buttons[1]?.isOut).toBe(true)
+})
+
+test("a footer action's letter presses it on the selected row, and t opens the reply field", () => {
+  const h = shown()
+  h.keys('j', 'e')
+  const row = h.screen().lines.find(l => l.is === 'row' && l.id === 'omp:web/q2')
+  expect([row?.is === 'row' && row.status?.text, h.screen().footer[1]]).toEqual([
+    'Sending…',
+    expect.objectContaining({ label: 'Explain', isOut: true }),
+  ])
+  h.keys('t')
+  expect(h.screen().field).toMatchObject({ rowId: 'omp:web/q2', text: '', hint: 'Your answer' })
 })
 
 test("a button's letter presses it, and the row reads its press at once", () => {
