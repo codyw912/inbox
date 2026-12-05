@@ -18,12 +18,12 @@ import { baseName } from './open-targets'
 import { stepsOf } from './help-steps'
 import type { HelpStep } from './help-steps'
 import { isFixSent, isHandedOff } from './last-actions'
-import { heldAnswerCount, isHeldSend, isUndoable } from './pressed'
+import { heldAnswerCount, isUndoable } from './pressed'
 import { FINDING_GROUPS } from './help'
-import { isSettledInPlace, canUndoClose, isUndoLeft, pendingDeliveryAt, earliestOf } from './timing'
+import { isSettledInPlace, canUndoClose, isUndoLeft, pendingDeliveryAt, earliestOf, SETTLED_MS } from './timing'
 import type { ListInput } from './timing'
 import { closedRowState, optionDescriptionsOf, isWaitingRow, outcomeLabel, closedMark } from './rows'
-import type { RowView, ClosedDelivery, ResultMark, RowState } from './rows'
+import type { AnswerUndo, RowView, ClosedDelivery, ResultMark, RowState } from './rows'
 import { doneLabel, feedbackOf, fixLabel, feedbackIn, pressUnderWaySince, pressFeedbackIn } from './feedback'
 import type { ShownTab } from './tabs'
 import { actionsOf } from './action-plan'
@@ -170,8 +170,13 @@ export function inboxView({
   const isPressedAnswer = (c: Closed | ClosedFinding) =>
     c.how === 'answered' && lastActions[c.id]?.kind === 'mark' && lastActions[c.id]?.at === closedAt(c)
   const isOwnClose = (c: Closed | ClosedFinding) => c.how === 'done' || c.how === 'dismissed' || isPressedAnswer(c)
-  const isAnswerHeld = (c: Closed | ClosedFinding) =>
-    isPressedAnswer(c) && isHeldSend(lastActions[c.id]) && isUndoLeft(closedAt(c), now, settleWindowMs)
+  // An answer's Undo lasts as long as its message is held for it, as the person's `undoSeconds` set at its press.
+  const answerUndo = (c: Closed | ClosedFinding): AnswerUndo | null => {
+    if (!isPressedAnswer(c)) return null
+    const last = lastActions[c.id]!
+
+    return { undoMs: last.undoMs ?? SETTLED_MS, canUndo: last.delivery?.state === 'held' && last.delivery.until > now }
+  }
   const isHeld = (c: Closed | ClosedFinding) => {
     const since = replies[c.id]
 
@@ -184,7 +189,13 @@ export function inboxView({
     return (
       replyAfter(c) !== null ||
       (!isDiscarded(c) &&
-        (isHeld(c) || isInPlace(c.id, at, isAnswerHeld(c) || canUndoClose(c, at, now, settleWindowMs), pressedSend(c))))
+        (isHeld(c) ||
+          isInPlace(
+            c.id,
+            at,
+            answerUndo(c)?.canUndo === true || canUndoClose(c, at, now, settleWindowMs),
+            pressedSend(c),
+          )))
     )
   }
   const placedItems = new Map(
@@ -213,6 +224,7 @@ export function inboxView({
           at: reply.at,
           canUndo: false,
           offersUndo: false,
+          undoMs: SETTLED_MS,
           delivery: pendingDeliveryAt(reply, now),
           closedAs: closedState(closed),
           ...(reply.reply !== undefined ? { reply: reply.reply } : {}),
@@ -227,7 +239,7 @@ export function inboxView({
         'doneNotification' in closed && closed.doneNotification?.error !== undefined
           ? { error: closed.doneNotification.error, canUndo: isUndoable(closed) }
           : pendingDeliveryAt(pressedSend(closed), now),
-        isPressedAnswer(closed),
+        answerUndo(closed),
       )
     }
 
@@ -240,6 +252,7 @@ export function inboxView({
         at: last.at,
         canUndo: isUndoLeft(last.at, now, settleWindowMs),
         offersUndo: true,
+        undoMs: SETTLED_MS,
         delivery: pendingDeliveryAt(last, now),
         closedAs: 'handled',
       }

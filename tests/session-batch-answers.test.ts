@@ -8,7 +8,7 @@ import { press, wakeAfterSettle } from '../hooks/host-press'
 import { rowKeyPlan } from '../hooks/action-plan'
 import { heldAnswersText } from '../hooks/band'
 import { messageTyped, notePrompt, startContext } from '../hooks/session-turns'
-import { readAnswersSetting } from '../hooks/answers-setting'
+import { readAnswerSettings } from '../hooks/answers-setting'
 import type { AnswersSetting } from '../hooks/answers-setting'
 import { settledLabel } from '../hooks/rows'
 import { NO_HOLDS } from '../hooks/timing'
@@ -18,13 +18,13 @@ import { TOOL_FIELDS } from '../hooks/tool-schemas'
 const ASKS = ['Which cache?', 'Which queue?', 'Which region?']
 
 /** A session with `asks` open, a clock the test moves, and every delivery it makes. */
-async function batchHost(asks: string[], answers: AnswersSetting = 'together', refuse = false) {
+async function batchHost(asks: string[], answers: AnswersSetting = 'together', refuse = false, undoMs = 1000) {
   const clock = { now: 1_000_000 }
   const sent: { text: string; deliveryId: string }[] = []
   const host = {
     ...fakeHost(async () => null).host,
     now: () => clock.now,
-    answers: async () => answers,
+    answers: async () => ({ answers, undoMs }),
     deliver: async (_s: unknown, text: string, deliveryId: string) => {
       sent.push({ text, deliveryId })
       return refuse
@@ -286,10 +286,84 @@ test('the answers setting reads "each" only from the settings file that says so'
     if (text === undefined) throw new Error('missing')
     return text
   }
-  expect(await readAnswersSetting({ XDG_CONFIG_HOME: '/x', HOME: '/home/me' }, read)).toBe('each')
-  expect(await readAnswersSetting({ HOME: '/home/me' }, read)).toBe('together')
-  expect(await readAnswersSetting({ HOME: '/nobody' }, read)).toBe('together')
-  expect(await readAnswersSetting({ XDG_CONFIG_HOME: '/bad', HOME: '/home/me' }, async () => '{not json')).toBe(
-    'together',
-  )
+  const answersIn = async (env: Record<string, string>, from = read) => (await readAnswerSettings(env, from)).answers
+  expect(await answersIn({ XDG_CONFIG_HOME: '/x', HOME: '/home/me' })).toBe('each')
+  expect(await answersIn({ HOME: '/home/me' })).toBe('together')
+  expect(await answersIn({ HOME: '/nobody' })).toBe('together')
+  expect(await answersIn({ XDG_CONFIG_HOME: '/bad', HOME: '/home/me' }, async () => '{not json')).toBe('together')
+})
+
+test('with no Undo, an answer sent each alone goes at its press with no wake, while a Fix still waits out its Undo', async () => {
+  const { host, clock, sent, ids, answer, view } = await batchHost(ASKS, 'each', false, 0)
+  await host.update(s => ({
+    ...s,
+    ledger: {
+      ...s.ledger,
+      findings: [{ id: 'f1', kind: 'issue', title: 'Leaks a handle', detail: 'Close it.', path: null, at: clock.now }],
+    },
+  }))
+  const answered = await answer(0)
+  expect(answered.wakeAt).toBeNull()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.text).toContain(ASKS[0])
+  const row = (await view()).needsYou.questions.find(r => r.id === ids[0])
+  expect(row?.state).toMatchObject({ is: 'settled', canUndo: false, offersUndo: false })
+  expect(row?.actions.map(a => a.press.action)).not.toContain('undo')
+
+  const fixed = await press(host, { action: 'address', id: 'f1' }, false, NO_HOLDS)
+  expect(fixed.wakeAt).toBe(clock.now + host.settleWindowMs)
+  expect(sent).toHaveLength(1)
+  clock.now += host.settleWindowMs - 1
+  await wakeAfterSettle(host)
+  expect(sent).toHaveLength(1)
+  await press(host, { action: 'undo', id: 'f1' }, false, NO_HOLDS)
+  clock.now += 1
+  await wakeAfterSettle(host)
+  expect(sent).toHaveLength(1)
+  expect((await host.read()).lastActions.f1).toBeUndefined()
+})
+
+test('with no Undo, together, each answer waits in the batch at once and the last one sends it in its own press', async () => {
+  const { host, sent, ids, answer, view } = await batchHost(ASKS.slice(0, 2), 'together', false, 0)
+  const first = await answer(0)
+  expect(first.wakeAt).toBeNull()
+  expect(sent).toEqual([])
+  const row = (await view()).needsYou.questions.find(r => r.id === ids[0])
+  expect(row?.state).toMatchObject({ is: 'settled', canUndo: false, delivery: 'batched' })
+  const last = await answer(1)
+  expect(last.wakeAt).toBeNull()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.text).toContain(ASKS[0])
+  expect(sent[0]!.text).toContain(ASKS[1])
+  expect((await host.read()).lastActions[ids[1]!]!.delivery?.state).not.toBe('held')
+})
+
+test('with a 5 second Undo, an answer waits out its Undo, which can take it back, then goes', async () => {
+  const { host, clock, sent, ids, answer, view } = await batchHost(ASKS.slice(0, 1), 'each', false, 5000)
+  const answered = await answer(0)
+  expect(answered.wakeAt).toBe(clock.now + 5000)
+  const row = (await view()).needsYou.questions.find(r => r.id === ids[0])
+  expect(row?.state).toMatchObject({ is: 'settled', canUndo: true, offersUndo: true, undoMs: 5000 })
+  clock.now += 4999
+  await wakeAfterSettle(host)
+  expect(sent).toEqual([])
+  clock.now += 1
+  await wakeAfterSettle(host)
+  expect(sent).toHaveLength(1)
+})
+
+test('undoSeconds reads 0 to 30 seconds, and 0 when it is missing, unreadable or out of range', async () => {
+  const undoIn = async (text: string) => (await readAnswerSettings({ HOME: '/home/me' }, async () => text)).undoMs
+  expect(await undoIn('{"undoSeconds":5}')).toBe(5000)
+  expect(await undoIn('{"undoSeconds":30}')).toBe(30000)
+  expect(await undoIn('{"undoSeconds":0.5}')).toBe(500)
+  expect(await undoIn('{"undoSeconds":31}')).toBe(0)
+  expect(await undoIn('{"undoSeconds":-1}')).toBe(0)
+  expect(await undoIn('{"undoSeconds":"5"}')).toBe(0)
+  expect(await undoIn('{}')).toBe(0)
+  expect(await undoIn('{not json')).toBe(0)
+  expect(await readAnswerSettings({ HOME: '/nobody' }, async () => Promise.reject(new Error('missing')))).toEqual({
+    answers: 'together',
+    undoMs: 0,
+  })
 })

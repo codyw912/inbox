@@ -8,7 +8,7 @@ import type { EarlierLine } from './earlier-answers'
 import type { RowPress } from './presses'
 import { offersUndo } from './pressed'
 import { RUNNING_MARK, SUBJECT_MARKS, CLOSED_MARKS, HELD_MARK, NEEDS_YOU_MARKS } from './help'
-import { canUndoClose, isUndoLeft } from './timing'
+import { canUndoClose, SETTLED_MS } from './timing'
 import type { Feedback } from './feedback'
 import type { InboxView } from './view'
 
@@ -46,6 +46,8 @@ export type RowState =
       canUndo: boolean
       /** Whether this kind of close offers Undo while Undo lasts. `canUndo` is whether Undo is on offer now. */
       offersUndo: boolean
+      /** How long the look counts Undo down from `at`: the settle window, or an answer's own Undo. */
+      undoMs: number
       delivery: ClosedDelivery
       closedAs: ClosedState
       /** The words of a reply sent after the close, which the label reads with. */
@@ -54,9 +56,12 @@ export type RowState =
 
 export type SettledState = Extract<RowState, { is: 'settled' }>
 
+/** A row's answer pressed in the inbox: how long its Undo lasts, and whether Undo can still take it back. */
+export type AnswerUndo = { undoMs: number; canUndo: boolean }
+
 /**
  * The state of a row closed at `at`, drawn in place with its outcome. Its close sets whether it offers Undo. An
- * answer pressed in the inbox offers it too, while its message waits for the settle window to pass.
+ * answer pressed in the inbox, `answer`, offers it too when its Undo lasts at all, while its message waits to leave.
  */
 export function closedRowState(
   closed: Pick<Closed, 'how' | 'outcome' | 'isSentToAgent'> & { askedAs?: string },
@@ -64,16 +69,15 @@ export function closedRowState(
   now: number,
   settleWindowMs: number,
   delivery: ClosedDelivery,
-  isPressedAnswer = false,
+  answer: AnswerUndo | null = null,
 ): SettledState {
-  const canUndoAnswer = isPressedAnswer && delivery === 'held' && isUndoLeft(at, now, settleWindowMs)
-
   return {
     is: 'settled',
     label: outcomeLabel(closed),
     at,
-    canUndo: canUndoAnswer || canUndoClose(closed, at, now, settleWindowMs),
-    offersUndo: isPressedAnswer || offersUndo(closed),
+    canUndo: answer?.canUndo === true || canUndoClose(closed, at, now, settleWindowMs),
+    offersUndo: (answer !== null && answer.undoMs > 0) || offersUndo(closed),
+    undoMs: answer?.undoMs ?? SETTLED_MS,
     closedAs: closedState(closed),
     delivery,
   }

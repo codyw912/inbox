@@ -103,23 +103,34 @@ export function recordPress(
   }
 }
 
-/** `holdMs` is how long an answer or a Fix waits before it sends, so Undo can take it back: the settle window. */
+/** `holdMs` is how long a Fix waits before it sends, so Undo can take it back: the settle window. */
 export type PressContext = PressTexts & {
   now: number
   turnsStarted: number
   extraSteps: HelpStep[]
   holdMs: number
+  /** How an answer waits before it sends, from the person's settings. Absent, it waits as a Fix does. */
+  answerHold?: AnswerHold
   localPressId?: string
 }
 
-/** `last` with its message held until Undo ends. Nothing leaves until the host releases it. */
+/** How long Undo can take an answer back, from the person's `undoSeconds`, and how long its message waits to leave. */
+export type AnswerHold = { undoMs: number; holdMs: number }
+
+/**
+ * `last` with its message held for `holdMs`, until Undo ends. Nothing leaves until the host releases it. An answer
+ * keeps how long its Undo lasts, which its delivery no longer says once it leaves.
+ */
 function held(
   last: LastAction,
   message: string,
   by: Press | null,
-  ctx: Pick<PressContext, 'now' | 'holdMs'>,
+  now: number,
+  hold: { holdMs: number; undoMs?: number },
 ): LastAction {
-  return { ...last, delivery: { state: 'held', message, until: ctx.now + ctx.holdMs, by } }
+  const undo = hold.undoMs === undefined ? {} : { undoMs: hold.undoMs }
+
+  return { ...last, ...undo, delivery: { state: 'held', message, until: now + hold.holdMs, by } }
 }
 
 /** How the question that asked for a finding closes when the person presses the finding's Fix. */
@@ -182,7 +193,7 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
     switch (p.action) {
       case 'address': {
         const text = messages.finding(finding, 'address')
-        const sent = { ledger, last: held(record('handoff'), text, null, ctx), effects: [] }
+        const sent = { ledger, last: held(record('handoff'), text, null, ctx.now, ctx), effects: [] }
         const asker = ledger.items.find(i => i.id === finding.askedAs)
 
         return asker
@@ -217,7 +228,13 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
   if (!item) return p.action === 'type' ? replyToClosed(ledger, p, record('handoff'), answerMessage) : stale
   const answered = (answer: string): PressResult => ({
     ledger: closeItem(ledger, item.id, { how: 'answered', outcome: answer }, ctx.now),
-    last: held(record('mark'), answerMessage(item, answer), { id: item.id, action: 'answer' }, ctx),
+    last: held(
+      record('mark'),
+      answerMessage(item, answer),
+      { id: item.id, action: 'answer' },
+      ctx.now,
+      ctx.answerHold ?? ctx,
+    ),
     effects: [],
   })
   switch (p.action) {

@@ -148,6 +148,7 @@ export const deps = (): HostDeps => ({
     return () => `id${++n}`
   })(),
   settleWindowMs: 1000,
+  answers: async () => ({ answers: 'together', undoMs: 1000 }),
   home: '/home/me',
   isNextBuild: false,
   comparePage: '/omp/dist/compare-page.html',

@@ -19,7 +19,7 @@ export function pressUndoKey(v: View, t: Tab): boolean {
   const shown = tabUndos(t, lists, prPlan(v).blocks).flatMap(u => {
     const id = pressRowId(u.press)
     const at = tabState.seen.get(id)
-    return at !== undefined && !undoing.has(id) && isUndoLeft(at, now) ? [{ ...u, at }] : []
+    return at !== undefined && !undoing.has(id) && isUndoLeft(at, now, u.undoMs) ? [{ ...u, at }] : []
   })
   const p = latestUndo(shown)?.press
   if (!p) return false

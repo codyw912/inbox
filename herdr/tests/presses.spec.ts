@@ -207,7 +207,7 @@ test('u presses the Undo of the row dismissed last, whose fill empties', () => {
   const [older, newer] = [undoOf(blocks, 'd8'), undoOf(blocks, 'd7')]
   expect([older?.isOut, newer?.isOut]).toEqual([false, false])
   expect(newer?.does).toMatchObject({ is: 'press', press: { action: 'undo', id: 'd7' } })
-  expect(newer?.runsOutAt).toBe(NOW - 500 + SETTLED_MS)
+  expect(newer?.timed?.runsOutAt).toBe(NOW - 500 + SETTLED_MS)
   const move = keyMove('u', ASKS, blocks, null, tabUndo(view, 'needsYou', NOW - 1000))
   expect(move?.is === 'press' && move.button).toBe(newer!)
   expect(timeLeftDraws(blocks, new Map(), NOW).get('d7 undo')).toEqual({ is: 'emptying' })
@@ -220,7 +220,7 @@ test('while the last Undo’s press is out, u does nothing and that Undo’s fil
   expect(keyMove('u', ASKS, out, null, tabUndo(view, 'needsYou', NOW - 1000))).toBeNull()
   const running = timeLeftDraws(blocks, new Map(), NOW)
   const paused = timeLeftDraws(out, running, NOW + 1000)
-  const share = timeLeftShare(NOW - 500 + SETTLED_MS, NOW + 1000)
+  const share = timeLeftShare({ runsOutAt: NOW - 500 + SETTLED_MS, lastsMs: SETTLED_MS }, NOW + 1000)
   expect(paused.get('d7 undo')).toEqual({ is: 'paused', share })
   expect(timeLeftDraws(out, paused, NOW + 3000).get('d7 undo')).toEqual({ is: 'paused', share })
 })
@@ -300,7 +300,7 @@ test('u presses a dismissed PR’s Undo, which runs out with the settle window',
   const ref = 'acme/visor#29'
   const { view, blocks } = dismissedPr(ref)
   const undo = undoOf(blocks, prMarkId(ref))
-  expect(undo?.runsOutAt).toBe(NOW - 500 + SETTLED_MS)
+  expect(undo?.timed?.runsOutAt).toBe(NOW - 500 + SETTLED_MS)
   const prs = [{ id: 'prs' as const, label: 'PRs', badge: null, isSelected: true }]
   const move = keyMove('u', prs, blocks, null, tabUndo(view, 'prs', NOW - 1000))
   expect(move?.is === 'press' && move.button.does).toMatchObject({ is: 'press', press: { action: 'pr-undo', ref } })
@@ -317,11 +317,12 @@ test('a dismissed PR’s Undo whose press is still out when its time ends stays 
 
 test('an Undo’s fill shows the whole of its time at the start, half in the middle, and none at the end or after', () => {
   const runsOutAt = NOW + SETTLED_MS
-  expect(timeLeftShare(runsOutAt, NOW)).toBe(1)
-  expect(timeLeftShare(runsOutAt, NOW + SETTLED_MS / 2)).toBe(0.5)
-  expect(timeLeftShare(runsOutAt, runsOutAt)).toBe(0)
-  expect(timeLeftShare(runsOutAt, runsOutAt + 1000)).toBe(0)
-  const undo = { ...button('d8 undo', 'Undo', 'quiet'), runsOutAt }
+  const timed = { runsOutAt, lastsMs: SETTLED_MS }
+  expect(timeLeftShare(timed, NOW)).toBe(1)
+  expect(timeLeftShare(timed, NOW + SETTLED_MS / 2)).toBe(0.5)
+  expect(timeLeftShare(timed, runsOutAt)).toBe(0)
+  expect(timeLeftShare(timed, runsOutAt + 1000)).toBe(0)
+  const undo = { ...button('d8 undo', 'Undo', 'quiet'), timed }
   expect(
     timeLeftDraws([{ ...rowsOf(tabBlocks(demoScreen(), uiOn('needsYou')))[0]!, buttons: [undo] }], new Map(), runsOutAt)
       .size,

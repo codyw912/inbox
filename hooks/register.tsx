@@ -411,8 +411,7 @@ function publishStatus($: EngineInterface, isEnding = false): Promise<boolean> {
 /** Applies a Herdr look's press. False when it is for another conversation. */
 async function herdrPress($: EngineInterface, id: string, f: HerdrFile): Promise<boolean> {
   if (id !== conversation.id) return false
-  if ((await applyHerdrFile(hostOf($, currentOwner(), 'terminal'), f)).wakesAfterSettle)
-    later($, SETTLED_MS, () => wakeAfterSettle($))
+  await wakeAt($, (await applyHerdrFile(hostOf($, currentOwner(), 'terminal'), f)).wakeAt)
 
   return true
 }
@@ -1668,8 +1667,11 @@ async function pollPrs($: EngineInterface) {
  * it, since the timer a press started does not survive a reload.
  */
 async function wakeAfterSettle($: EngineInterface) {
-  const wakeAt = await wakeSessionAfterSettle(hostOf($, currentOwner()))
-  if (wakeAt !== null) later($, Math.max(0, wakeAt - (await $.clock.now())), () => wakeAfterSettle($))
+  await wakeAt($, await wakeSessionAfterSettle(hostOf($, currentOwner())))
+}
+
+async function wakeAt($: EngineInterface, at: number | null) {
+  if (at !== null) later($, Math.max(0, at - (await $.clock.now())), () => wakeAfterSettle($))
 }
 
 async function runPress($: EngineInterface, p: RowPress | PrPress, surface: UiPressArgument['surface']) {
@@ -1737,7 +1739,7 @@ async function runPress($: EngineInterface, p: RowPress | PrPress, surface: UiPr
   // way after QUEUED_AFTER_MS reads Queued from then. A fresh value is what redraws the pane at each.
   if (sends) later($, QUEUED_AFTER_MS, () => redraw($))
   const outcome = await started.finish()
-  if (outcome.wakesAfterSettle) later($, SETTLED_MS, () => wakeAfterSettle($))
+  await wakeAt($, outcome.wakeAt)
   if (effects.some(effect => effect.kind !== 'send')) later($, SETTLED_MS, () => redraw($))
   if (!isPressConfirmed(outcome)) await keepReply()
   if (!outcome.isRowFailed) return

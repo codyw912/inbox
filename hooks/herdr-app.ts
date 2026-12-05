@@ -333,7 +333,7 @@ const LOOK_OUTCOME: PressOutcome = {
   note: null,
   isUnconfirmed: false,
   isRowFailed: false,
-  wakesAfterSettle: false,
+  wakeAt: null,
 }
 
 /**

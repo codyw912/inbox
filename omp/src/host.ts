@@ -26,8 +26,8 @@ import { TOOL_FIELDS } from '../../hooks/tool-schemas'
 import type { AgentTool, ToolAnswer } from '../../hooks/tools'
 import { NEXT_BUILD_MARK } from '../../hooks/banners'
 import { NO_HOLDS, SETTLED_MS } from '../../hooks/timing'
-import { readAnswersSetting } from '../../hooks/answers-setting'
-import type { AnswersSetting } from '../../hooks/answers-setting'
+import { readAnswerSettings } from '../../hooks/answers-setting'
+import type { AnswerSettings } from '../../hooks/answers-setting'
 import { INBOX_COMMAND_TEXT } from '../../hooks/tabs'
 import { copyToClipboard } from './commands'
 import { createPanel } from './controller'
@@ -73,7 +73,7 @@ export type HostDeps = {
   newId: () => string
   settleWindowMs: number
   /** How the person's answers go, from their settings file. A host without one, as in tests, reads together. */
-  answers?: () => Promise<AnswersSetting>
+  answers?: () => Promise<AnswerSettings>
   home: string
   /** Whether the installed extension's folder holds `NEXT_BUILD_MARK`, which adds "next" to the version label and keeps Status call records. */
   isNextBuild: boolean
@@ -119,7 +119,7 @@ const defaultDeps: HostDeps = {
   now: Date.now,
   newId: randomUUID,
   settleWindowMs: SETTLED_MS,
-  answers: () => readAnswersSetting(process.env, path => readFile(path, 'utf8')),
+  answers: () => readAnswerSettings(process.env, path => readFile(path, 'utf8')),
   home: homedir(),
   isNextBuild: existsSync(join(dirname(dirname(fileURLToPath(import.meta.url))), NEXT_BUILD_MARK)),
   comparePage: join(dirname(fileURLToPath(import.meta.url)), COMPARE_PAGE_FILE),

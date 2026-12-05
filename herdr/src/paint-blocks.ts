@@ -49,7 +49,7 @@ import { noteEl, ruleEl, ruleLine } from './paint-notes'
 function buttonEl(b: Button, p: Paint, isInert = false): Element {
   const { t } = p
   const isPill = b.emphasis !== 'quiet'
-  const runsOutAt = b.runsOutAt
+  const timed = b.timed
   const left = p.timeLeft.get(b.id)
   const base = h_flex()
     .id(`button ${b.id}`)
@@ -58,16 +58,16 @@ function buttonEl(b: Button, p: Paint, isInert = false): Element {
     .items_center()
     .justify_center()
     .accessibility_label(b.label)
-    .when(runsOutAt !== undefined, e =>
+    .when(timed !== undefined, e =>
       e
         .relative()
         .w(TIMED_W)
         .rounded(BUTTON_H / 2),
     )
-    .when(left !== undefined, e => (left ? e.child(timeLeftEl(b.id, left, runsOutAt ?? 0, p.now, t)) : e))
+    .when(left !== undefined, e => (left && timed ? e.child(timeLeftEl(b.id, left, timed, p.now, t)) : e))
     .child(b.label)
   const shaped =
-    isPill && runsOutAt === undefined
+    isPill && timed === undefined
       ? base
           .px(INSET)
           .rounded(BUTTON_H / 2)

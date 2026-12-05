@@ -1,5 +1,5 @@
 import { delegatesSettled } from '../../hooks/children'
-import type { AnswersSetting } from '../../hooks/answers-setting'
+import type { AnswerSettings } from '../../hooks/answers-setting'
 import type { Run } from '../../hooks/gh'
 import { delegatesInHerdr, herdrCheckGate } from '../../hooks/herdr'
 import type { PrPress } from '../../hooks/pr-press'
@@ -63,7 +63,7 @@ export type ServerDeps = {
   /** The page template for a comparison, beside the handler's bundle. */
   comparePage: string
   /** How the person's answers go, from their settings file. Without it, as in tests, they go together. */
-  answers?: () => Promise<AnswersSetting>
+  answers?: () => Promise<AnswerSettings>
   /**
    * Where a chat the inbox has not seen is caught up from when its tab opens. Without it, the chat catches up at its
    * first hook.

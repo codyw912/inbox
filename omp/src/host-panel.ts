@@ -56,7 +56,7 @@ export type Inbox = {
 
 export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAsk: OmpHerdrAsk) {
   const { deps, dir, openPanels, prFetches, listeners, memory, sendToAgent, modelNameOf } = context
-  const { change, hostFor, fetchPrsWhenDue, checkDelegatesWhenDue, wake, wakeLater } = sessions
+  const { change, hostFor, fetchPrsWhenDue, checkDelegatesWhenDue, wake, wakeAt } = sessions
   /** When each Status subject row was last on screen in each session's look under way, by session id. */
   const shownRows = new Map<string, Map<string, number>>()
   /** The rows the session's look showed. The next look starts with none. */
@@ -129,12 +129,12 @@ export function panelCalls(context: HostContext, sessions: SessionCalls, herdrAs
     },
     press: async (ctx, p, holds) => {
       const outcome = await press(hostFor(ctx), p, false, holds)
-      if (outcome.wakesAfterSettle) wakeLater(ctx)
+      wakeAt(ctx, outcome.wakeAt)
 
       return outcome
     },
     herdrFile: async (ctx, file) => {
-      if ((await applyHerdrFile(hostFor(ctx), file)).wakesAfterSettle) wakeLater(ctx)
+      wakeAt(ctx, (await applyHerdrFile(hostFor(ctx), file)).wakeAt)
     },
     resume: ctx => sendToAgent(ctx, RESUME_TEXT),
     collapse: async (ctx, row, isCollapsed) => {

@@ -4,6 +4,7 @@ import { BUTTON_H } from './paint-theme'
 import type { Theme } from './paint-theme'
 import { TIME_LEFT_STEP_MS, timeLeftShare } from './time-left'
 import type { TimeLeft } from './time-left'
+import type { Timed } from './blocks'
 
 /** A timed button's width, fixed so the button keeps its size and place while its time runs and once it is spent. */
 export const TIMED_W = 64
@@ -17,7 +18,7 @@ export const TIMED_W = 64
  * The fill is a pill of the button's shape, cut by a rectangle as wide as the share left, so it never draws outside
  * the button. It relies only on a rectangular clip: GPUI's `overflow_hidden` is not known to clip to rounded corners.
  */
-export function timeLeftEl(id: string, left: TimeLeft, runsOutAt: number, now: number, t: Theme): Element {
+export function timeLeftEl(id: string, left: TimeLeft, timed: Timed, now: number, t: Theme): Element {
   const cut = div()
     .id(`time left ${id}`)
     .absolute()
@@ -33,7 +34,7 @@ export function timeLeftEl(id: string, left: TimeLeft, runsOutAt: number, now: n
         .bg(t.hover),
     )
   if (left.is === 'paused') return cut.w(left.share * TIMED_W)
-  const step = Math.min(TIME_LEFT_STEP_MS, Math.max(0, runsOutAt - now))
+  const step = Math.min(TIME_LEFT_STEP_MS, Math.max(0, timed.runsOutAt - now))
 
-  return cut.w(timeLeftShare(runsOutAt, now + step) * TIMED_W).transition('width', { duration: step, easing: 'linear' })
+  return cut.w(timeLeftShare(timed, now + step) * TIMED_W).transition('width', { duration: step, easing: 'linear' })
 }

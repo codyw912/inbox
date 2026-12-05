@@ -38,7 +38,7 @@ import { earlierLineText } from '../../hooks/earlier-answers'
 import type { SessionView } from '../../hooks/session-view'
 import { shownTabs, tabBadge } from '../../hooks/tabs'
 import type { ShownTab } from '../../hooks/tabs'
-import { QUEUED_AFTER_MS, SETTLED_MS, isDrawnInPlace } from '../../hooks/timing'
+import { QUEUED_AFTER_MS, isDrawnInPlace } from '../../hooks/timing'
 import { footerError } from '../../hooks/view'
 import type { PressKind } from '../../types'
 import { button, emptyBlock } from './blocks'
@@ -128,7 +128,7 @@ function rowButtons(row: RowView, isAllShown: boolean, agent: string): Button[] 
  * When a settled row's spent Undo stops keeping its place, if its message is still queued then. The host sends an
  * answer or Fix held for Undo when Undo ends, and a message still queued `QUEUED_AFTER_MS` later waits for the agent.
  */
-export const undoPlaceEndsAt = (state: SettledState): number => state.at + SETTLED_MS + QUEUED_AFTER_MS
+export const undoPlaceEndsAt = (state: SettledState): number => state.at + state.undoMs + QUEUED_AFTER_MS
 
 /**
  * A settled row's Undo, as the plan's `undo` action gives it while Undo lasts. Once it ends, the button keeps its place
@@ -139,21 +139,21 @@ export const undoPlaceEndsAt = (state: SettledState): number => state.at + SETTL
 function undoButtons(row: RowView, agent: string, now: number): Button[] {
   if (row.state.is !== 'settled') return []
   const id = `${row.id} undo`
-  const runsOutAt = row.state.at + SETTLED_MS
+  const timed = { runsOutAt: row.state.at + row.state.undoMs, lastsMs: row.state.undoMs }
   const undo = row.actions.find(a => a.press.action === 'undo')
   if (undo)
     return [
       {
         ...button(id, actionLabel(undo), undo.emphasis, rowDoes(row, undo.press, undo.kind, agent)),
         isOut: undo.isOut,
-        runsOutAt,
+        timed,
       },
     ]
 
   const isWaitingForAgent = row.state.delivery === 'queued' && now >= undoPlaceEndsAt(row.state)
 
   return row.state.offersUndo && !isWaitingForAgent
-    ? [{ ...button(id, ROW_COPY.undo, 'quiet'), isHidden: true, runsOutAt }]
+    ? [{ ...button(id, ROW_COPY.undo, 'quiet'), isHidden: true, timed }]
     : []
 }
 

@@ -120,6 +120,7 @@ test('a row Codex closes while the person types a reply stays held in place, out
       at: 70,
       canUndo: false,
       offersUndo: false,
+      undoMs: 5120,
       delivery: 'queued',
       closedAs: 'handled',
       reply: 'Fix add.js after all',

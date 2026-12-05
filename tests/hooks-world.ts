@@ -249,12 +249,16 @@ async function holdUntilStored(prompt: { text: string; origin: PromptOrigin }) {
   await new Promise<void>(release => w.held.push({ ...prompt, release }))
 }
 
-/** The settings folder `answersEachAlone` writes to. Pass `{ XDG_CONFIG_HOME: ANSWERS_EACH_HOME }` to `world`. */
+/**
+ * The settings folder every world reads, with an Undo of 5 seconds on answers, and that `answersEachAlone` writes to.
+ * A test may still pass `{ XDG_CONFIG_HOME: ANSWERS_EACH_HOME }` to `world`.
+ */
 export const ANSWERS_EACH_HOME = '/tmp/inbox-settings'
+const SETTINGS_FILE = `${ANSWERS_EACH_HOME}/inbox/config.json`
 
 /** Sets the person's answers to go each alone, as before batches, for a test about one answer's own delivery. */
 export function answersEachAlone() {
-  w.written[`${ANSWERS_EACH_HOME}/inbox/config.json`] = '{"answers":"each"}'
+  w.written[SETTINGS_FILE] = '{"answers":"each","undoSeconds":5}'
 }
 
 export function world($: Engine, on: On, prompts: string[], vars: Record<string, string> = {}) {
@@ -286,7 +290,7 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
   w.sessionId = 'session-1'
   w.surfaces = []
   w.files = []
-  w.written = {}
+  w.written = { [SETTINGS_FILE]: '{"undoSeconds":5}' }
   w.isMoveFailing = false
   w.sessionFiles = undefined
   w.endedPids = []
@@ -362,7 +366,9 @@ export function world($: Engine, on: On, prompts: string[], vars: Record<string,
   on('session.id', () => ({ value: w.sessionId }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.root', () => ({ value: w.root }))
-  on('env.get', (_$, e) => ({ value: e.name in vars || e.name !== 'CLAUDE_CONFIG_DIR' ? vars[e.name] : CONFIG_DIR }))
+  // Read `vars` at each call, since a test may set one after the world starts.
+  const defaults: Record<string, string> = { XDG_CONFIG_HOME: ANSWERS_EACH_HOME, CLAUDE_CONFIG_DIR: CONFIG_DIR }
+  on('env.get', (_$, e) => ({ value: e.name in vars ? vars[e.name] : defaults[e.name] }))
   on('command.register', (_$, e) => (w.commandRefusal ? { deny: w.commandRefusal } : { value: { command: e.name } }))
   on('tool.register', (_$, e) =>
     w.toolRefusal ? { deny: w.toolRefusal } : { value: { tool: `mcp__inbox__${e.name}` } },

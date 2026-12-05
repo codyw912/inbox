@@ -11,6 +11,7 @@ import type { Applied, PrPress } from './pr-press'
 import { actionId } from './press-labels'
 import { applyPress, withAcceptedSend, withArrival, withRewrite, withUnconfirmed } from './press-reducer'
 import type { PressTexts } from './press-messages'
+import type { PressContext } from './pressed'
 import type { RowPress } from './presses'
 import { toolAnswer } from './tools'
 import type { AgentTool, ToolAnswer } from './tools'
@@ -53,7 +54,7 @@ export function pressOn(
   p: RowPress | PrPress,
   at: number,
   drawn: DrawnWith,
-  texts: PressTexts,
+  texts: PressTexts & Pick<PressContext, 'answerHold'>,
   localPressId?: string,
 ): Pressed | { stale: true } {
   if (isRepeatWhileOut(s, p, at, drawn)) return { ledger: s.ledger, lasts: {}, drop: [], effects: [] }
@@ -68,6 +69,7 @@ export function pressOn(
     comparePage: texts.comparePage,
     compareInBackground: texts.compareInBackground,
     holdsTypedAnswers: texts.holdsTypedAnswers,
+    answerHold: texts.answerHold,
   })
   if ('stale' in r) return r
 

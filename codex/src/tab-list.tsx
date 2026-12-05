@@ -119,7 +119,7 @@ export async function undo(r: RowView) {
   } finally {
     undoing.delete(r.id)
     const at = tabState.seen.get(r.id)
-    const isTimeLeft = at !== undefined && isUndoLeft(at, Date.now())
+    const isTimeLeft = at !== undefined && r.state.is === 'settled' && isUndoLeft(at, Date.now(), r.state.undoMs)
     const error = errors.get(r.id)
     if (error && !isTimeLeft) {
       tabState.lineNote = { text: error, at: Date.now(), isError: true }
@@ -370,6 +370,7 @@ function SettledView({ settled: r, panel }: { settled: RowView; panel: Row | und
             isUndoing={undoing.has(r.id)}
             canUndo={state.canUndo}
             offersUndo={state.offersUndo}
+            undoMs={state.undoMs}
             onUndo={() => void undo(r)}
           />
         </div>

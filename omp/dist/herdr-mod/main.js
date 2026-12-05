@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-05T16:02:11.945Z. 270771 characters follow.
+// Built at 2026-12-05T17:09:25.276Z. 271808 characters follow.
 
 // src/main.ts
 import { View, div as div8 } from "gpui-kit";
@@ -1012,16 +1012,35 @@ ${asks.map((a) => `- ${a}`).join(`
 };
 
 // ../hooks/help-steps.ts
-function helpLabel(help) {
-  const label = help.kind === "open" ? `Open ${baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
+var trimmed = (path) => path.replace(/\/+$/, "");
+function fileNames(helps) {
+  const paths = [...new Set(helps.flatMap((h) => h.kind === "open" ? [trimmed(h.path)] : []))];
+  const tail = (path, n) => path.split("/").slice(-n).join("/");
+  return new Map(paths.map((path) => {
+    const others = paths.filter((p) => p !== path && baseName(p) === baseName(path));
+    const depth = path.split("/").length;
+    let n = 1;
+    while (n < depth && others.some((o) => tail(o, n) === tail(path, n)))
+      n++;
+    return [path, tail(path, n)];
+  }));
+}
+function helpLabel(help, files) {
+  const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(helps) {
+function steps(given) {
+  const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
+  const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
+  const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open = helps.find((h) => h.kind === "open");
   if (!copy || !open || copy.kind !== "copy" || open.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h), step: [h] }));
-  return helps.filter((h) => h !== copy).map((h) => h === open ? { label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${baseName(open.path)}`, 48), step: [copy, open] } : { label: helpLabel(h), step: [h] });
+    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
+  return helps.filter((h) => h !== copy).map((h) => h === open ? {
+    label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
+    step: [copy, open]
+  } : { label: helpLabel(h, files), step: [h] });
 }
 function prSteps(item, tracked) {
   const urls = new Map(tracked.map((pr) => [pr.ref, pr.url]));
@@ -1030,7 +1049,7 @@ function prSteps(item, tracked) {
     const url = urls.get(ref) ?? `https://github.com/${repo}/pull/${number}`;
     return { kind: "link", url, name: `PR #${number}` };
   }).filter((l) => !item.helps.some((h) => h.kind === "link" && h.url === l.url));
-  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0]) : `Open ${links.length} PRs`, step: links }];
+  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], new Map) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
   return [...steps(item.helps), ...extraSteps];
@@ -1708,9 +1727,6 @@ function retryOf(id, last) {
 function isRepeatOf(last, action) {
   return last?.action === action && last.kind !== "local" && last.delivery?.state !== "failed";
 }
-function isHeldSend(last) {
-  return last?.delivery?.state === "held";
-}
 function isBatchedHeld(last) {
   return last?.delivery?.state === "held" && last.delivery.isBatched === true;
 }
@@ -1832,14 +1848,14 @@ var NEEDS_YOU_GROUPS = [
   { kind: "task", title: "Tasks", list: "tasks", mark: NEEDS_YOU_MARKS.task }
 ];
 var CLOSED_SHOWN = 3;
-function closedRowState(closed, at, now, settleWindowMs, delivery, isPressedAnswer = false) {
-  const canUndoAnswer = isPressedAnswer && delivery === "held" && isUndoLeft(at, now, settleWindowMs);
+function closedRowState(closed, at, now, settleWindowMs, delivery, answer = null) {
   return {
     is: "settled",
     label: outcomeLabel(closed),
     at,
-    canUndo: canUndoAnswer || canUndoClose(closed, at, now, settleWindowMs),
-    offersUndo: isPressedAnswer || offersUndo(closed),
+    canUndo: answer?.canUndo === true || canUndoClose(closed, at, now, settleWindowMs),
+    offersUndo: answer !== null && answer.undoMs > 0 || offersUndo(closed),
+    undoMs: answer?.undoMs ?? SETTLED_MS,
     closedAs: closedState(closed),
     delivery
   };
@@ -3050,11 +3066,11 @@ function tabUndos(tab, lists, prs) {
 function listUndos(entries) {
   return entries.flatMap((x) => {
     const undo = "settled" in x ? x.settled.actions.find((a) => a.press.action === "undo") : undefined;
-    return undo && "settled" in x ? [{ press: undo.press, at: x.state.at }] : [];
+    return undo && "settled" in x ? [{ press: undo.press, at: x.state.at, undoMs: x.state.undoMs }] : [];
   });
 }
 function prUndos(prs) {
-  return prs.flatMap((d) => d.state.is === "settled" && d.state.canUndo ? [{ press: { action: "pr-undo", ref: d.pr.ref }, at: d.state.at }] : []);
+  return prs.flatMap((d) => d.state.is === "settled" && d.state.canUndo ? [{ press: { action: "pr-undo", ref: d.pr.ref }, at: d.state.at, undoMs: d.state.undoMs }] : []);
 }
 function actionsOf(row, last, state, feedback, isUndoOut = false, heldAnswers = 0) {
   const { id, item, steps } = row;
@@ -3300,7 +3316,12 @@ function inboxView({
   };
   const isPressedAnswer = (c) => c.how === "answered" && lastActions[c.id]?.kind === "mark" && lastActions[c.id]?.at === closedAt(c);
   const isOwnClose = (c) => c.how === "done" || c.how === "dismissed" || isPressedAnswer(c);
-  const isAnswerHeld = (c) => isPressedAnswer(c) && isHeldSend(lastActions[c.id]) && isUndoLeft(closedAt(c), now, settleWindowMs);
+  const answerUndo = (c) => {
+    if (!isPressedAnswer(c))
+      return null;
+    const last = lastActions[c.id];
+    return { undoMs: last.undoMs ?? SETTLED_MS, canUndo: last.delivery?.state === "held" && last.delivery.until > now };
+  };
   const isHeld = (c) => {
     const since = replies[c.id];
     return since !== undefined && since <= closedAt(c) && !isOwnClose(c);
@@ -3308,7 +3329,7 @@ function inboxView({
   const isDiscarded = (c) => (discarded[c.id] ?? -Infinity) >= closedAt(c);
   const isPlaced = (c) => {
     const at = closedAt(c);
-    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(c.id, at, isAnswerHeld(c) || canUndoClose(c, at, now, settleWindowMs), pressedSend(c)));
+    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(c.id, at, answerUndo(c)?.canUndo === true || canUndoClose(c, at, now, settleWindowMs), pressedSend(c)));
   };
   const placedItems = new Map(ledger.closed.filter((d) => d.item && !isOpen(d.id) && isPlaced(d)).map((d) => [d.id, d]));
   const isFixSettled = (id) => {
@@ -3331,13 +3352,14 @@ function inboxView({
           at: reply.at,
           canUndo: false,
           offersUndo: false,
+          undoMs: SETTLED_MS,
           delivery: pendingDeliveryAt(reply, now),
           closedAs: closedState(closed),
           ...reply.reply !== undefined ? { reply: reply.reply } : {}
         };
       if (isHeld(closed))
         return { is: "held", label: heldLabel(closed), at };
-      return closedRowState(closed, at, now, settleWindowMs, "doneNotification" in closed && closed.doneNotification?.error !== undefined ? { error: closed.doneNotification.error, canUndo: isUndoable(closed) } : pendingDeliveryAt(pressedSend(closed), now), isPressedAnswer(closed));
+      return closedRowState(closed, at, now, settleWindowMs, "doneNotification" in closed && closed.doneNotification?.error !== undefined ? { error: closed.doneNotification.error, canUndo: isUndoable(closed) } : pendingDeliveryAt(pressedSend(closed), now), answerUndo(closed));
     }
     const last = lastActions[id];
     const sent = ledger.findings.find((f) => f.id === id);
@@ -3348,6 +3370,7 @@ function inboxView({
         at: last.at,
         canUndo: isUndoLeft(last.at, now, settleWindowMs),
         offersUndo: true,
+        undoMs: SETTLED_MS,
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };
@@ -3916,7 +3939,7 @@ function settledPr(d) {
         press: { action: "pr-undo", ref: pr.ref },
         effects: []
       }),
-      runsOutAt: state.at + SETTLED_MS
+      timed: { runsOutAt: state.at + state.undoMs, lastsMs: state.undoMs }
     }
   ] : [];
   const mark = settledMark(state);
@@ -4415,23 +4438,23 @@ function rowButtons(row, isAllShown, agent) {
     return { ...button(id, actionLabel(action), action.emphasis, does, k.hotkey ?? null), isOut: action.isOut };
   });
 }
-var undoPlaceEndsAt = (state) => state.at + SETTLED_MS + QUEUED_AFTER_MS;
+var undoPlaceEndsAt = (state) => state.at + state.undoMs + QUEUED_AFTER_MS;
 function undoButtons(row, agent, now) {
   if (row.state.is !== "settled")
     return [];
   const id = `${row.id} undo`;
-  const runsOutAt = row.state.at + SETTLED_MS;
+  const timed = { runsOutAt: row.state.at + row.state.undoMs, lastsMs: row.state.undoMs };
   const undo = row.actions.find((a) => a.press.action === "undo");
   if (undo)
     return [
       {
         ...button(id, actionLabel(undo), undo.emphasis, rowDoes(row, undo.press, undo.kind, agent)),
         isOut: undo.isOut,
-        runsOutAt
+        timed
       }
     ];
   const isWaitingForAgent = row.state.delivery === "queued" && now >= undoPlaceEndsAt(row.state);
-  return row.state.offersUndo && !isWaitingForAgent ? [{ ...button(id, ROW_COPY.undo, "quiet"), isHidden: true, runsOutAt }] : [];
+  return row.state.offersUndo && !isWaitingForAgent ? [{ ...button(id, ROW_COPY.undo, "quiet"), isHidden: true, timed }] : [];
 }
 function fieldOf(rowId, isDiscard, send = ROW_COPY.send) {
   const leave = isDiscard ? ROW_COPY.discard : ROW_COPY.cancel;
@@ -5410,19 +5433,19 @@ function markTintOf(r, p) {
 }
 
 // src/time-left.ts
-function timeLeftShare(runsOutAt, now) {
-  return Math.min(1, Math.max(0, (runsOutAt - now) / SETTLED_MS));
+function timeLeftShare({ runsOutAt, lastsMs }, now) {
+  return Math.min(1, Math.max(0, (runsOutAt - now) / lastsMs));
 }
 var TIME_LEFT_STEP_MS = 250;
 function timeLeftOf(b, drawn, now) {
-  if (b.runsOutAt === undefined || b.isHidden)
+  if (b.timed === undefined || b.isHidden)
     return null;
   const was = drawn.get(b.id);
   if (b.isOut)
-    return { is: "paused", share: was?.is === "paused" ? was.share : timeLeftShare(b.runsOutAt, now) };
-  return b.runsOutAt > now ? { is: "emptying" } : null;
+    return { is: "paused", share: was?.is === "paused" ? was.share : timeLeftShare(b.timed, now) };
+  return b.timed.runsOutAt > now ? { is: "emptying" } : null;
 }
-var timedButtons = (blocks) => blocks.flatMap((b) => b.kind === "row" ? b.buttons : []).filter((b) => b.runsOutAt !== undefined && !b.isHidden);
+var timedButtons = (blocks) => blocks.flatMap((b) => b.kind === "row" ? b.buttons : []).filter((b) => b.timed !== undefined && !b.isHidden);
 function timeLeftDraws(blocks, drawn, now) {
   return new Map(timedButtons(blocks).flatMap((b) => {
     const left = timeLeftOf(b, drawn, now);
@@ -5430,7 +5453,7 @@ function timeLeftDraws(blocks, drawn, now) {
   }));
 }
 function timeLeftNextAt(blocks, now) {
-  const ends = timedButtons(blocks).filter((b) => !b.isOut && (b.runsOutAt ?? 0) > now).map((b) => Math.min(b.runsOutAt ?? 0, now + TIME_LEFT_STEP_MS));
+  const ends = timedButtons(blocks).filter((b) => !b.isOut && (b.timed?.runsOutAt ?? 0) > now).map((b) => Math.min(b.timed?.runsOutAt ?? 0, now + TIME_LEFT_STEP_MS));
   return ends.length > 0 ? Math.min(...ends) : null;
 }
 
@@ -5766,12 +5789,12 @@ function scrollFadeEl(t, edge) {
 // src/paint-timer.ts
 import { div as div5 } from "gpui-kit";
 var TIMED_W = 64;
-function timeLeftEl(id, left, runsOutAt, now, t) {
+function timeLeftEl(id, left, timed, now, t) {
   const cut = div5().id(`time left ${id}`).absolute().top(0).left(0).h(BUTTON_H).overflow_hidden().child(div5().w(TIMED_W).h(BUTTON_H).rounded(BUTTON_H / 2).bg(t.hover));
   if (left.is === "paused")
     return cut.w(left.share * TIMED_W);
-  const step = Math.min(TIME_LEFT_STEP_MS, Math.max(0, runsOutAt - now));
-  return cut.w(timeLeftShare(runsOutAt, now + step) * TIMED_W).transition("width", { duration: step, easing: "linear" });
+  const step = Math.min(TIME_LEFT_STEP_MS, Math.max(0, timed.runsOutAt - now));
+  return cut.w(timeLeftShare(timed, now + step) * TIMED_W).transition("width", { duration: step, easing: "linear" });
 }
 
 // src/paint-notes.ts
@@ -5792,10 +5815,10 @@ function noteEl(b, t, buttons = []) {
 function buttonEl(b, p, isInert = false) {
   const { t } = p;
   const isPill = b.emphasis !== "quiet";
-  const runsOutAt = b.runsOutAt;
+  const timed = b.timed;
   const left = p.timeLeft.get(b.id);
-  const base = h_flex4().id(`button ${b.id}`).flex_none().h(BUTTON_H).items_center().justify_center().accessibility_label(b.label).when(runsOutAt !== undefined, (e) => e.relative().w(TIMED_W).rounded(BUTTON_H / 2)).when(left !== undefined, (e) => left ? e.child(timeLeftEl(b.id, left, runsOutAt ?? 0, p.now, t)) : e).child(b.label);
-  const shaped = isPill && runsOutAt === undefined ? base.px(INSET).rounded(BUTTON_H / 2).border_1() : base;
+  const base = h_flex4().id(`button ${b.id}`).flex_none().h(BUTTON_H).items_center().justify_center().accessibility_label(b.label).when(timed !== undefined, (e) => e.relative().w(TIMED_W).rounded(BUTTON_H / 2)).when(left !== undefined, (e) => left && timed ? e.child(timeLeftEl(b.id, left, timed, p.now, t)) : e).child(b.label);
+  const shaped = isPill && timed === undefined ? base.px(INSET).rounded(BUTTON_H / 2).border_1() : base;
   if (b.isHidden)
     return shaped.invisible().disabled(true);
   if (b.isOut)

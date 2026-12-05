@@ -176,5 +176,5 @@ test('the Undo the u key presses is the plan’s, so it follows a kept Undo', ()
     () => true,
     r => r,
   )
-  expect(tabUndos('needsYou', lists, [])).toEqual([{ press: { action: 'undo', id: 'd8' }, at: AT }])
+  expect(tabUndos('needsYou', lists, [])).toEqual([{ press: { action: 'undo', id: 'd8' }, at: AT, undoMs: SETTLED_MS }])
 })

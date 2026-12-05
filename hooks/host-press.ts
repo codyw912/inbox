@@ -22,10 +22,14 @@ import { rerunRun } from './host-prs'
 import { refreshProblem } from './pr-refresh'
 import type { EffectHost } from './press-effects'
 import { recordPress, pendingResult, localLast, withLasts, isHeldSend, isBatchedHeld } from './pressed'
+import type { AnswerHold } from './pressed'
 import { nextHeldWakeAt, releaseHeldSendEarly, releaseHeldSends, sendHeldAnswers, withBatch } from './held-sends'
+import { DEFAULT_ANSWER_SETTINGS } from './answers-setting'
+import type { AnswerSettings } from './answers-setting'
 import type { RowPress } from './presses'
 import { completedAttempt, isRepeatWhileOut, withHolds, pressOn } from './session-presses'
 import type { Pressed, SendOutcome } from './session-presses'
+import { earliestOf } from './timing'
 import type { Holds } from './timing'
 import type { Session, RowNote, LastAction } from '../types'
 import type { SessionHost } from './session-host'
@@ -129,8 +133,11 @@ export type PressOutcome = {
   isUnconfirmed: boolean
   /** The message was refused, and the pressed row still reads that failure, since no later press replaced it. */
   isRowFailed: boolean
-  /** The press closed a row with Done or held its message for Undo. Call `wakeAfterSettle` once the settle window has passed. */
-  wakesAfterSettle: boolean
+  /**
+   * When to call `wakeAfterSettle`: when the settle window after a Done press ends, or when a message held for Undo can
+   * next leave. Null when nothing the press did waits on the clock.
+   */
+  wakeAt: number | null
 }
 
 export type PressHost<S extends Session> = Pick<
@@ -150,6 +157,7 @@ export type PressHost<S extends Session> = Pick<
   | 'compareInBackground'
   | 'settleWindowMs'
   | 'answers'
+  | 'undoLagMs'
 >
 
 /** A read-first press's check of the PR: the row's last press before it, and when its "Refreshing" result began. */
@@ -219,7 +227,7 @@ function sentAnswers<S extends Session>(host: PressHost<S>): StartedPress {
     finish: async () => {
       await sendHeldAnswers(host)
 
-      return { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakesAfterSettle: false }
+      return { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakeAt: null }
     },
   }
 }
@@ -232,7 +240,7 @@ function staleSend(): StartedPress {
     note: 'stale',
     isUnconfirmed: false,
     isRowFailed: false,
-    wakesAfterSettle: false,
+    wakeAt: null,
   }
 
   return { effects: [], finish: async () => outcome }
@@ -261,6 +269,13 @@ function withBatchedUndone<S extends Session>(
   }
 }
 
+/** How an answer waits under `settings`: its Undo, then the host's lag, with no wait at all when it has no Undo. */
+function answerHoldOf(settings: AnswerSettings, undoLagMs = 0): AnswerHold {
+  const { undoMs } = settings
+
+  return { undoMs, holdMs: undoMs === 0 ? 0 : undoMs + undoLagMs }
+}
+
 /** A press that is saved, with what it still runs. */
 type StartedPress = {
   /** The effects the press runs. Null when it was stale or could not be saved, so it runs nothing. */
@@ -285,7 +300,7 @@ export async function startPress<S extends Session>(
   const isSecondPressOnHeld = !isPrPress(p) && p.action !== 'undo' && isHeldSend((await host.read()).lastActions[rowId])
   if (isSecondPressOnHeld && !isStale) await releaseHeldSendEarly(host, rowId)
   const localPressId = host.newId()
-  const answers = (await host.answers?.()) ?? 'together'
+  const settings = (await host.answers?.()) ?? DEFAULT_ANSWER_SETTINGS
   let isUnconfirmed = false
   let isRowFailed = false
   let copy: PressOutcome['copy'] = null
@@ -357,7 +372,7 @@ export async function startPress<S extends Session>(
         note: check === 'stale' ? 'stale' : null,
         isUnconfirmed,
         isRowFailed,
-        wakesAfterSettle: false,
+        wakeAt: null,
       }),
     }
   await host
@@ -374,7 +389,8 @@ export async function startPress<S extends Session>(
         answerMessage: host.answerMessage,
         comparePage: host.comparePage,
         compareInBackground: host.compareInBackground,
-        holdsTypedAnswers: answers === 'together',
+        holdsTypedAnswers: settings.answers === 'together',
+        answerHold: answerHoldOf(settings, host.undoLagMs),
       }
       const r = pressOn(s, p, at, { settleWindowMs: host.settleWindowMs, holds }, texts, localPressId)
       if ('stale' in r) {
@@ -387,7 +403,7 @@ export async function startPress<S extends Session>(
         firstSend && deliveryId
           ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId)
           : r.lasts,
-        answers,
+        settings.answers,
       )
       const next: S = {
         ...s,
@@ -427,7 +443,7 @@ export async function startPress<S extends Session>(
   if (!r || at === undefined)
     return {
       effects: null,
-      finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakesAfterSettle: false }),
+      finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakeAt: null }),
     }
 
   return {
@@ -449,8 +465,10 @@ export async function startPress<S extends Session>(
 
       const isDone = !isPrPress(p) && p.action === 'done'
       const isHeld = Object.values(r.lasts).some(isHeldSend)
+      const heldWakeAt = isHeld ? nextHeldWakeAt(await host.read(), await host.now()) : null
+      const wakeAt = earliestOf([isDone ? at + host.settleWindowMs : null, heldWakeAt])
 
-      return { copy, error, note, isUnconfirmed, isRowFailed, wakesAfterSettle: isDone || isHeld }
+      return { copy, error, note, isUnconfirmed, isRowFailed, wakeAt }
     },
   }
 }

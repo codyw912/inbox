@@ -32,7 +32,6 @@ import { bannerOf } from '../../hooks/banners'
 import { emptyTab } from '../../hooks/empty-tab'
 import type { PrRefreshView } from '../../hooks/pr-refresh'
 import { DOT, ROW_COPY, settledLabel, settledMark, shortAgo } from '../../hooks/rows'
-import { SETTLED_MS } from '../../hooks/timing'
 import { clipLabel } from '../../hooks/text'
 import { agedText, button, emptyBlock } from './blocks'
 import type { Block, Button, LineBlock, Mark, RowBlock, Tone } from './blocks'
@@ -142,7 +141,7 @@ function settledPr(d: DrawnPr & { state: { is: 'settled' } }): RowBlock {
             press: { action: 'pr-undo', ref: pr.ref },
             effects: [],
           }),
-          runsOutAt: state.at + SETTLED_MS,
+          timed: { runsOutAt: state.at + state.undoMs, lastsMs: state.undoMs },
         },
       ]
     : []

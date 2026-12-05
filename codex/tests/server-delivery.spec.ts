@@ -27,6 +27,7 @@ test('an accepted queue survives a failed final state write as an unconfirmed pr
     },
     tabHtml: '<html></html>',
     fallbackCli: async () => 'codex',
+    answers: async () => ({ answers: 'together', undoMs: 5000 }),
   })
   const reply = (await handle({
     jsonrpc: '2.0',

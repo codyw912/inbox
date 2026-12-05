@@ -354,13 +354,12 @@ export function sessionCalls(context: HostContext) {
 
   /** Runs what waited for the settle window, then again when the next held message can come due. */
   async function wake(ctx: OmpContext): Promise<void> {
-    const wakeAt = await wakeAfterSettle(hostFor(ctx))
-    if (wakeAt !== null)
-      ctx.setTimeout(() => deps.background(wake(ctx)), Math.max(0, wakeAt - deps.now()) + WAKE_MARGIN_MS)
+    wakeAt(ctx, await wakeAfterSettle(hostFor(ctx)))
   }
 
-  function wakeLater(ctx: OmpContext): void {
-    ctx.setTimeout(() => deps.background(wake(ctx)), deps.settleWindowMs + WAKE_MARGIN_MS)
+  /** Wakes at `at`, as a press's outcome or the last wake says, or not at all when it is null. */
+  function wakeAt(ctx: OmpContext, at: number | null): void {
+    if (at !== null) ctx.setTimeout(() => deps.background(wake(ctx)), Math.max(0, at - deps.now()) + WAKE_MARGIN_MS)
   }
 
   return {
@@ -378,7 +377,7 @@ export function sessionCalls(context: HostContext) {
     fetchPrsWhenDue,
     checkDelegatesWhenDue,
     wake,
-    wakeLater,
+    wakeAt,
   }
 }
 

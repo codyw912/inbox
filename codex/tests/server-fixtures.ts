@@ -51,7 +51,7 @@ export async function setup(
     tabHtml: '<html></html>',
     fallbackCli,
     isNextBuild,
-    answers: async () => answers,
+    answers: async () => ({ answers, undoMs: 5000 }),
   })
   const call = (name: string, args: Record<string, unknown>, meta: Record<string, unknown>) =>
     handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: meta } }) as Promise<{

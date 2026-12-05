@@ -29,7 +29,7 @@ import type { HooksTrust } from './hook-trust'
 import { codexStore } from './host'
 import type { PressReply, ServerDeps } from './server'
 import { pageName } from './server-tools'
-import { SETTLE_WINDOW_MS } from './settle'
+import { SETTLE_WINDOW_MS, UNDO_LAG_MS } from './settle'
 import { readState, updateState } from './state'
 import type { SessionState } from './state'
 import { hasUserMessageSince, newestTurnEvent, turnIn, withCurrentRollout } from './transcript'
@@ -121,6 +121,7 @@ export function makeSessionHost(
       },
       settleWindowMs: SETTLE_WINDOW_MS,
       answers: deps.answers,
+      undoLagMs: UNDO_LAG_MS,
       newId: randomUUID,
       answerMessage,
       joinAnswers,
@@ -215,9 +216,9 @@ export function makeSessionHost(
     if (!isPrPress(p) && (p.action === 'answer' || p.action === 'type'))
       await linkRunningDialogs(id, p.id).catch(() => undefined)
     const outcome = await (look ? applyHerdrFile(hostFor(id), look) : press(hostFor(id), p, thread !== id, holds))
-    if (outcome.wakesAfterSettle)
-      setTimeout(() => void wakeAfterSettle(id).catch(() => undefined), SETTLE_WINDOW_MS).unref()
-    const { isUnconfirmed, wakesAfterSettle: _wakes, ...rest } = outcome
+    if (outcome.wakeAt !== null)
+      setTimeout(() => void wakeAfterSettle(id).catch(() => undefined), Math.max(0, outcome.wakeAt - now())).unref()
+    const { isUnconfirmed, wakeAt: _wakeAt, ...rest } = outcome
 
     return {
       view: await served(await readState(dir, id), id, false, holds),

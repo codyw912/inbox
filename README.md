@@ -148,9 +148,9 @@ Questions the agent asked you, and tasks only you can do.
 The agent doesn't have to do anything special to put a question here. After
 each reply, a model reads what the agent wrote and records each question in
 it, with its possible answers. The agent's recommended answer comes first.
-Press an answer and it waits a few seconds for Undo. Answers then go together
-once nothing else waits on you, or now with Send answers (`s`).
-`{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
+Answers go together once nothing else waits on you, or now with Send answers
+(`s`). `{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
+`{"undoSeconds": 5}` holds each answer 5 seconds (up to 30) for Undo.
 You can also type your
 own reply, or press Explain to have the agent say more before you decide.
 

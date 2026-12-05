@@ -68,7 +68,7 @@ test('with answers sent each alone, a typed reply to a question while its answer
   const host = {
     ...scripted,
     now: () => clock,
-    answers: async () => 'each' as const,
+    answers: async () => ({ answers: 'each' as const, undoMs: 5000 }),
     deliver: async (_s: unknown, text: string) => {
       sent.push(text)
       return { state: 'accepted' as const, queuedId: null }
@@ -93,7 +93,7 @@ test('with answers sent each alone, a typed question back goes to the agent as a
   const host = {
     ...scripted,
     now: () => clock,
-    answers: async () => 'each' as const,
+    answers: async () => ({ answers: 'each' as const, undoMs: 5000 }),
     deliver: async (_s: unknown, text: string) => {
       sent.push(text)
       return { state: 'accepted' as const, queuedId: null }

@@ -70,7 +70,7 @@ test('a press passes --resume only to a codex whose queue help lists it, and ask
       tabHtml: '<html></html>',
       fallbackCli: async () => 'codex',
       queueResumes,
-      answers: async () => 'each' as const,
+      answers: async () => ({ answers: 'each' as const, undoMs: 5000 }),
     })
     for (const id of ['i1', 'i2'])
       await handle({

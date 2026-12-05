@@ -57,6 +57,9 @@ export type Does =
   | { is: 'leave'; rowId: string; isDiscard: boolean }
   | { is: 'nothing' }
 
+/** The time a button offers, as Undo's: when it runs out, and how long it lasts in all. */
+export type Timed = { runsOutAt: number; lastsMs: number }
+
 /** A button a shared plan lists, as the look draws it. `hotkey` presses it while its row is selected. */
 export type Button = {
   id: string
@@ -65,8 +68,8 @@ export type Button = {
   isOut: boolean
   hotkey: string | null
   does: Does
-  /** When the time this button offers runs out, as Undo's does. It draws the time left as a fill that empties. */
-  runsOutAt?: number
+  /** The time this button offers, as Undo's. It draws the time left as a fill that empties. */
+  timed?: Timed
   /** A spent Undo, which keeps its place so the row does not change shape, but draws nothing and takes no press. */
   isHidden?: true
 }

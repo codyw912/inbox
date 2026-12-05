@@ -14,7 +14,7 @@ import { emptySession, upgradeSession } from './session-files'
 import type { Ask, SessionHost } from './session-host'
 import type { SendOutcome } from './session-presses'
 import { SETTLED_MS } from './timing'
-import { readAnswersSetting } from './answers-setting'
+import { readAnswerSettings } from './answers-setting'
 
 /** The engine calls the mod's SessionHost makes for one conversation, which `register.tsx` binds from `$`. */
 type HostEngine = {
@@ -77,7 +77,7 @@ export function sessionHost(
     },
     settleWindowMs: SETTLED_MS,
     answers: async () =>
-      readAnswersSetting(
+      readAnswerSettings(
         { XDG_CONFIG_HOME: (await calls.configHome()) ?? undefined, HOME: (await calls.home()) ?? undefined },
         calls.read,
       ),

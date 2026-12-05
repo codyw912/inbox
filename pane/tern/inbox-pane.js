@@ -914,16 +914,35 @@ function baseName(path) {
 }
 
 // ../hooks/help-steps.ts
-function helpLabel(help) {
-  const label = help.kind === "open" ? `Open ${baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
+var trimmed = (path) => path.replace(/\/+$/, "");
+function fileNames(helps) {
+  const paths = [...new Set(helps.flatMap((h) => h.kind === "open" ? [trimmed(h.path)] : []))];
+  const tail = (path, n) => path.split("/").slice(-n).join("/");
+  return new Map(paths.map((path) => {
+    const others = paths.filter((p) => p !== path && baseName(p) === baseName(path));
+    const depth = path.split("/").length;
+    let n = 1;
+    while (n < depth && others.some((o) => tail(o, n) === tail(path, n)))
+      n++;
+    return [path, tail(path, n)];
+  }));
+}
+function helpLabel(help, files) {
+  const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(helps) {
+function steps(given) {
+  const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
+  const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
+  const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open = helps.find((h) => h.kind === "open");
   if (!copy || !open || copy.kind !== "copy" || open.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h), step: [h] }));
-  return helps.filter((h) => h !== copy).map((h) => h === open ? { label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${baseName(open.path)}`, 48), step: [copy, open] } : { label: helpLabel(h), step: [h] });
+    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
+  return helps.filter((h) => h !== copy).map((h) => h === open ? {
+    label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
+    step: [copy, open]
+  } : { label: helpLabel(h, files), step: [h] });
 }
 function prSteps(item, tracked) {
   const urls = new Map(tracked.map((pr) => [pr.ref, pr.url]));
@@ -932,7 +951,7 @@ function prSteps(item, tracked) {
     const url = urls.get(ref) ?? `https://github.com/${repo}/pull/${number}`;
     return { kind: "link", url, name: `PR #${number}` };
   }).filter((l) => !item.helps.some((h) => h.kind === "link" && h.url === l.url));
-  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0]) : `Open ${links.length} PRs`, step: links }];
+  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], new Map) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
   return [...steps(item.helps), ...extraSteps];
@@ -1315,9 +1334,6 @@ function retryOf(id, last) {
 function isRepeatOf(last, action) {
   return last?.action === action && last.kind !== "local" && last.delivery?.state !== "failed";
 }
-function isHeldSend(last) {
-  return last?.delivery?.state === "held";
-}
 function isBatchedHeld(last) {
   return last?.delivery?.state === "held" && last.delivery.isBatched === true;
 }
@@ -1394,14 +1410,14 @@ var NEEDS_YOU_GROUPS = [
   { kind: "question", title: "Questions", list: "questions", mark: NEEDS_YOU_MARKS.question },
   { kind: "task", title: "Tasks", list: "tasks", mark: NEEDS_YOU_MARKS.task }
 ];
-function closedRowState(closed, at, now, settleWindowMs, delivery, isPressedAnswer = false) {
-  const canUndoAnswer = isPressedAnswer && delivery === "held" && isUndoLeft(at, now, settleWindowMs);
+function closedRowState(closed, at, now, settleWindowMs, delivery, answer = null) {
   return {
     is: "settled",
     label: outcomeLabel(closed),
     at,
-    canUndo: canUndoAnswer || canUndoClose(closed, at, now, settleWindowMs),
-    offersUndo: isPressedAnswer || offersUndo(closed),
+    canUndo: answer?.canUndo === true || canUndoClose(closed, at, now, settleWindowMs),
+    offersUndo: answer !== null && answer.undoMs > 0 || offersUndo(closed),
+    undoMs: answer?.undoMs ?? SETTLED_MS,
     closedAs: closedState(closed),
     delivery
   };
@@ -2587,7 +2603,12 @@ function inboxView({
   };
   const isPressedAnswer = (c) => c.how === "answered" && lastActions[c.id]?.kind === "mark" && lastActions[c.id]?.at === closedAt(c);
   const isOwnClose = (c) => c.how === "done" || c.how === "dismissed" || isPressedAnswer(c);
-  const isAnswerHeld = (c) => isPressedAnswer(c) && isHeldSend(lastActions[c.id]) && isUndoLeft(closedAt(c), now, settleWindowMs);
+  const answerUndo = (c) => {
+    if (!isPressedAnswer(c))
+      return null;
+    const last = lastActions[c.id];
+    return { undoMs: last.undoMs ?? SETTLED_MS, canUndo: last.delivery?.state === "held" && last.delivery.until > now };
+  };
   const isHeld = (c) => {
     const since = replies[c.id];
     return since !== undefined && since <= closedAt(c) && !isOwnClose(c);
@@ -2595,7 +2616,7 @@ function inboxView({
   const isDiscarded = (c) => (discarded[c.id] ?? -Infinity) >= closedAt(c);
   const isPlaced = (c) => {
     const at = closedAt(c);
-    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(c.id, at, isAnswerHeld(c) || canUndoClose(c, at, now, settleWindowMs), pressedSend(c)));
+    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(c.id, at, answerUndo(c)?.canUndo === true || canUndoClose(c, at, now, settleWindowMs), pressedSend(c)));
   };
   const placedItems = new Map(ledger.closed.filter((d) => d.item && !isOpen(d.id) && isPlaced(d)).map((d) => [d.id, d]));
   const isFixSettled = (id) => {
@@ -2618,13 +2639,14 @@ function inboxView({
           at: reply.at,
           canUndo: false,
           offersUndo: false,
+          undoMs: SETTLED_MS,
           delivery: pendingDeliveryAt(reply, now),
           closedAs: closedState(closed),
           ...reply.reply !== undefined ? { reply: reply.reply } : {}
         };
       if (isHeld(closed))
         return { is: "held", label: heldLabel(closed), at };
-      return closedRowState(closed, at, now, settleWindowMs, "doneNotification" in closed && closed.doneNotification?.error !== undefined ? { error: closed.doneNotification.error, canUndo: isUndoable(closed) } : pendingDeliveryAt(pressedSend(closed), now), isPressedAnswer(closed));
+      return closedRowState(closed, at, now, settleWindowMs, "doneNotification" in closed && closed.doneNotification?.error !== undefined ? { error: closed.doneNotification.error, canUndo: isUndoable(closed) } : pendingDeliveryAt(pressedSend(closed), now), answerUndo(closed));
     }
     const last = lastActions[id];
     const sent = ledger.findings.find((f) => f.id === id);
@@ -2635,6 +2657,7 @@ function inboxView({
         at: last.at,
         canUndo: isUndoLeft(last.at, now, settleWindowMs),
         offersUndo: true,
+        undoMs: SETTLED_MS,
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };

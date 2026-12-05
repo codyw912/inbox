@@ -4,6 +4,18 @@
  */
 export type AnswersSetting = 'each' | 'together'
 
+/**
+ * The person's answer settings: how their answers go, and `undoMs`, how long Undo can take an answer back before it
+ * may leave, from `undoSeconds`. 0 sends an answer at its press, with no Undo.
+ */
+export type AnswerSettings = { answers: AnswersSetting; undoMs: number }
+
+/** The settings with no settings file: answers go together, at their press. */
+export const DEFAULT_ANSWER_SETTINGS: AnswerSettings = { answers: 'together', undoMs: 0 }
+
+/** The longest `undoSeconds` reads as set. A longer one reads as unset. */
+const MAX_UNDO_SECONDS = 30
+
 /** The person's inbox settings file: `$XDG_CONFIG_HOME/inbox/config.json`, else `~/.config/inbox/config.json`. Null with neither. */
 function settingsPath(env: Readonly<Record<string, string | undefined>>): string | null {
   const config = env.XDG_CONFIG_HOME?.trim() || (env.HOME?.trim() ? `${env.HOME.trim()}/.config` : '')
@@ -11,25 +23,30 @@ function settingsPath(env: Readonly<Record<string, string | undefined>>): string
   return config ? `${config.replace(/\/+$/, '')}/inbox/config.json` : null
 }
 
-/** The `answers` setting in the settings file's text, or null when there is no file. Anything but `"each"` reads together. */
-function answersSettingIn(text: string | null): AnswersSetting {
-  if (text === null) return 'together'
+/**
+ * The answer settings in the settings file's text, or the defaults when there is no file. `answers` reads together
+ * unless it is `"each"`. `undoSeconds` reads 0 unless it is a number from 0 to 30.
+ */
+function answerSettingsIn(text: string | null): AnswerSettings {
+  if (text === null) return DEFAULT_ANSWER_SETTINGS
   try {
     const parsed: unknown = JSON.parse(text)
-    return parsed && typeof parsed === 'object' && 'answers' in parsed && parsed.answers === 'each'
-      ? 'each'
-      : 'together'
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_ANSWER_SETTINGS
+    const { answers, undoSeconds } = parsed as Record<string, unknown>
+    const isUndoSet = typeof undoSeconds === 'number' && undoSeconds >= 0 && undoSeconds <= MAX_UNDO_SECONDS
+
+    return { answers: answers === 'each' ? 'each' : 'together', undoMs: isUndoSet ? Math.round(undoSeconds * 1000) : 0 }
   } catch {
-    return 'together'
+    return DEFAULT_ANSWER_SETTINGS
   }
 }
 
-/** The `answers` setting from the file `settingsPath` names, read with the host's own `read`. A missing or unreadable file reads together. */
-export async function readAnswersSetting(
+/** The answer settings from the file `settingsPath` names, read with the host's own `read`. A missing or unreadable file reads the defaults. */
+export async function readAnswerSettings(
   env: Readonly<Record<string, string | undefined>>,
   read: (path: string) => Promise<string>,
-): Promise<AnswersSetting> {
+): Promise<AnswerSettings> {
   const path = settingsPath(env)
 
-  return answersSettingIn(path === null ? null : await read(path).catch(() => null))
+  return answerSettingsIn(path === null ? null : await read(path).catch(() => null))
 }

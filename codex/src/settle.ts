@@ -15,7 +15,10 @@ import type { InboxView } from '../../hooks/view'
 
 export const POLL_MS = 3000
 
-export const SETTLE_WINDOW_MS = SETTLED_MS + 2 * POLL_MS
+/** How much later than a press the tab can first list its row and start its Undo: two polls. */
+export const UNDO_LAG_MS = 2 * POLL_MS
+
+export const SETTLE_WINDOW_MS = SETTLED_MS + UNDO_LAG_MS
 
 export function settledIds(v: SessionView): string[] {
   return [
@@ -96,10 +99,10 @@ export function drawnSettled(
 
 /** The settled rows and PRs whose Undo the tab still shows, which the server keeps in place however slow a read was. */
 export function undoShownIds(seen: ReadonlyMap<string, number>, now: number): string[] {
-  return [...seen].flatMap(([id, at]) => (isUndoLeft(at, now) ? [id] : []))
+  return [...seen].flatMap(([id, at]) => (isUndoLeft(at, now, SETTLED_MS) ? [id] : []))
 }
 
-/** Whether a settled row or PR still offers Undo: for `SETTLED_MS` from the first view that listed it. */
-export function isUndoLeft(seenAt: number, now: number): boolean {
-  return now - seenAt < SETTLED_MS
+/** Whether a settled row or PR still offers Undo: for `undoMs`, the settle window or an answer's own Undo, from the first view that listed it. */
+export function isUndoLeft(seenAt: number, now: number, undoMs: number): boolean {
+  return now - seenAt < undoMs
 }

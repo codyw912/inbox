@@ -17,7 +17,7 @@ async function dialogHost(asks: string[], dialogs: number) {
     now: () => now,
     answerMessage,
     joinAnswers,
-    answers: async () => 'together' as const,
+    answers: async () => ({ answers: 'together' as const, undoMs: 5000 }),
     deliver: async (_s: unknown, text: string) => {
       sent.push(text)
       return { state: 'accepted' as const, queuedId: null }
@@ -39,7 +39,7 @@ async function dialogHost(asks: string[], dialogs: number) {
   const ids = (await host.read()).ledger.items.map(i => i.id)
   const answerAll = async () => {
     for (const id of ids) await press(host, { action: 'answer', id, option: 'A' }, false, NO_HOLDS)
-    now += host.settleWindowMs
+    now += 5000
     await wakeAfterSettle(host)
   }
 

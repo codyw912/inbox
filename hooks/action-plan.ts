@@ -46,7 +46,8 @@ const ACTION_KEYS: Partial<Record<RowPress['action'], string>> = {
   'send-answers': SEND_ANSWERS_KEY,
 }
 
-export type ShownUndo = { press: RowPress | PrPress; at: number }
+/** A drawn Undo: its press, when its row settled, and how long its Undo lasts. */
+export type ShownUndo = { press: RowPress | PrPress; at: number; undoMs: number }
 
 /** The Undo the undo key presses: the one of the shown tab's Undos whose row closed last. */
 export function latestUndo<U extends { at: number }>(undos: readonly U[]): U | null {
@@ -63,14 +64,14 @@ export function tabUndos(tab: Tab, lists: DrawnLists<unknown>, prs: readonly Dra
 function listUndos(entries: readonly DrawnEntry<unknown>[]): ShownUndo[] {
   return entries.flatMap(x => {
     const undo = 'settled' in x ? x.settled.actions.find(a => a.press.action === 'undo') : undefined
-    return undo && 'settled' in x ? [{ press: undo.press, at: x.state.at }] : []
+    return undo && 'settled' in x ? [{ press: undo.press, at: x.state.at, undoMs: x.state.undoMs }] : []
   })
 }
 
 function prUndos(prs: readonly DrawnPr[]): ShownUndo[] {
   return prs.flatMap(d =>
     d.state.is === 'settled' && d.state.canUndo
-      ? [{ press: { action: 'pr-undo', ref: d.pr.ref }, at: d.state.at }]
+      ? [{ press: { action: 'pr-undo', ref: d.pr.ref }, at: d.state.at, undoMs: d.state.undoMs }]
       : [],
   )
 }

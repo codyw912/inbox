@@ -1,9 +1,8 @@
-import { SETTLED_MS } from '../../hooks/timing'
-import type { Block, Button } from './blocks'
+import type { Block, Button, Timed } from './blocks'
 
 /** The share of a button's time left at `now`: 1 as its time starts, 0 once it has run out. */
-export function timeLeftShare(runsOutAt: number, now: number): number {
-  return Math.min(1, Math.max(0, (runsOutAt - now) / SETTLED_MS))
+export function timeLeftShare({ runsOutAt, lastsMs }: Timed, now: number): number {
+  return Math.min(1, Math.max(0, (runsOutAt - now) / lastsMs))
 }
 
 /**
@@ -19,14 +18,14 @@ export const TIME_LEFT_STEP_MS = 250
 export type TimeLeft = { is: 'emptying' } | { is: 'paused'; share: number }
 
 function timeLeftOf(b: Button, drawn: ReadonlyMap<string, TimeLeft>, now: number): TimeLeft | null {
-  if (b.runsOutAt === undefined || b.isHidden) return null
+  if (b.timed === undefined || b.isHidden) return null
   const was = drawn.get(b.id)
-  if (b.isOut) return { is: 'paused', share: was?.is === 'paused' ? was.share : timeLeftShare(b.runsOutAt, now) }
-  return b.runsOutAt > now ? { is: 'emptying' } : null
+  if (b.isOut) return { is: 'paused', share: was?.is === 'paused' ? was.share : timeLeftShare(b.timed, now) }
+  return b.timed.runsOutAt > now ? { is: 'emptying' } : null
 }
 
 const timedButtons = (blocks: Block[]): Button[] =>
-  blocks.flatMap(b => (b.kind === 'row' ? b.buttons : [])).filter(b => b.runsOutAt !== undefined && !b.isHidden)
+  blocks.flatMap(b => (b.kind === 'row' ? b.buttons : [])).filter(b => b.timed !== undefined && !b.isHidden)
 
 /** The time left of each drawn timed button that shows one, from what the last draw showed. */
 export function timeLeftDraws(
@@ -48,8 +47,8 @@ export function timeLeftDraws(
  */
 export function timeLeftNextAt(blocks: Block[], now: number): number | null {
   const ends = timedButtons(blocks)
-    .filter(b => !b.isOut && (b.runsOutAt ?? 0) > now)
-    .map(b => Math.min(b.runsOutAt ?? 0, now + TIME_LEFT_STEP_MS))
+    .filter(b => !b.isOut && (b.timed?.runsOutAt ?? 0) > now)
+    .map(b => Math.min(b.timed?.runsOutAt ?? 0, now + TIME_LEFT_STEP_MS))
 
   return ends.length > 0 ? Math.min(...ends) : null
 }

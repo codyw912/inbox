@@ -65,14 +65,8 @@ async function afterSettle() {
 test('an answer press sends one follow-up once Undo ends, and the arriving prompt matches it', async () => {
   const { inbox, id } = await withQuestion()
   const outcome = await inbox.press(makeCtx(), { action: 'answer', id, option: 'Node' }, NO_HOLDS)
-  expect(outcome).toEqual({
-    copy: null,
-    error: null,
-    note: null,
-    isUnconfirmed: false,
-    isRowFailed: false,
-    wakesAfterSettle: true,
-  })
+  expect(outcome).toMatchObject({ copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false })
+  expect(outcome.wakeAt).not.toBeNull()
   expect(w.sent).toEqual([])
   await afterSettle()
   expect(w.sent).toEqual([{ text: 'Re "Use Node or Python?": Node', options: { deliverAs: 'followUp' } }])

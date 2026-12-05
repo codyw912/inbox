@@ -51,7 +51,6 @@ import {
 } from './rows'
 import type { TreePos } from './terminal-text'
 import { clipLabel } from './text'
-import { SETTLED_MS } from './timing'
 import type { PressAreaProps } from './press-client'
 
 export function paneRowParts(
@@ -385,17 +384,17 @@ export function paneRowParts(
         ]
   }
   const svgClientElements = hasClient && 'Svg' in elements ? elements : null
-  const undoButton = (undo: RowPress | PrPress, at: number | null) => {
+  const undoButton = (undo: RowPress | PrPress, timed: Pick<SettledState, 'at' | 'undoMs'> | null) => {
     const key = `undo-${pressRowId(undo)}`
     const label = ` ↺ ${UNDO_KEY}: ${ROW_COPY.undo} `
     const onPress = (press: { surface: UiPressArgument['surface'] }) => runPress(undo, press.surface)
     if (svgClientElements) {
       followUpPresses.set(key, onPress)
-      const leftMs = at === null ? 0 : Math.max(0, SETTLED_MS - (now - at))
+      const leftMs = timed === null ? 0 : Math.max(0, timed.undoMs - (now - timed.at))
       return (
-        <Box key={`${key}-${at}`} width={UNDO_CELLS} height={UNDO_HEIGHT_PT / DESKTOP_LINE_PT}>
+        <Box key={`${key}-${timed?.at ?? null}`} width={UNDO_CELLS} height={UNDO_HEIGHT_PT / DESKTOP_LINE_PT}>
           <svgClientElements.Svg
-            source={undoSvg(leftMs / SETTLED_MS, leftMs)}
+            source={undoSvg(timed === null ? 0 : leftMs / timed.undoMs, leftMs)}
             alt={ROW_COPY.undo}
             width={UNDO_CELLS * DESKTOP_CELL_PT}
             height={UNDO_HEIGHT_PT}
@@ -412,10 +411,10 @@ export function paneRowParts(
         </Box>
       )
     }
-    if (look !== 'terminal' || at === null) return <Button key={key} label="↺ Undo" onPress={onPress} />
+    if (look !== 'terminal' || timed === null) return <Button key={key} label="↺ Undo" onPress={onPress} />
     const cells = [...label]
     const keyAt = cells.indexOf(UNDO_KEY)
-    const filled = Math.ceil((Math.max(0, SETTLED_MS - (now - at)) / SETTLED_MS) * cells.length)
+    const filled = Math.ceil((Math.max(0, timed.undoMs - (now - timed.at)) / timed.undoMs) * cells.length)
 
     return (
       <Button key={key} onPress={onPress}>
@@ -432,17 +431,21 @@ export function paneRowParts(
     )
   }
   // A desktop title wraps beside Undo, so Undo's place keeps its size after Undo ends and the title keeps its wrap.
-  const undoPlace = (id: string, undo: RowPress | PrPress | null, at: number, offersUndo: boolean) =>
-    svgClientElements && offersUndo ? (
+  const undoPlace = (
+    id: string,
+    undo: RowPress | PrPress | null,
+    state: Pick<SettledState, 'at' | 'undoMs' | 'offersUndo'>,
+  ) =>
+    svgClientElements && state.offersUndo ? (
       <Box key={`undo-place-${id}`} width={UNDO_CELLS} height={UNDO_HEIGHT_PT / DESKTOP_LINE_PT}>
-        {undo ? undoButton(undo, at) : null}
+        {undo ? undoButton(undo, state) : null}
       </Box>
     ) : undo ? (
-      undoButton(undo, at)
+      undoButton(undo, state)
     ) : null
   const settledContent = (
     what: string,
-    { label, at, delivery, closedAs, reply }: SettledState,
+    { label, at, undoMs, delivery, closedAs, reply }: SettledState,
     undo: RowPress | PrPress | null,
     mark: ResultMark | null,
     titleColor?: string,
@@ -470,7 +473,7 @@ export function paneRowParts(
             {settledLabel(label, delivery, reply)}
           </Text>,
         )}
-        {undo ? undoButton(undo, at) : null}
+        {undo ? undoButton(undo, { at, undoMs }) : null}
       </Box>
     </Box>
   )
@@ -505,7 +508,7 @@ export function paneRowParts(
       key: `settled-frame-${r.id}`,
       markCells: DESKTOP_MARK_CELLS,
       mark: markGlyph(mark, `settled-${r.id}`, titleColor ?? pal.muted),
-      side: undoPlace(r.id, undo, state.at, state.offersUndo),
+      side: undoPlace(r.id, undo, state),
       padY: space.settledPad,
       isSideCentered: true,
       children: [

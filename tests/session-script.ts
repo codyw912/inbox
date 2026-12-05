@@ -51,6 +51,7 @@ export function fakeHostWith<S extends Session>(
         noteMissing: () => {},
       },
       settleWindowMs: 1000,
+      answers: async () => ({ answers: 'together', undoMs: 1000 }),
       newId: () => `id${++ids}`,
       comparePage: '/plugin/hooks/compare-page.html',
       compareInBackground: true,
@@ -135,11 +136,9 @@ export async function runSessionScript<S extends Session>(makeHost: MakeHost<S>,
 
   const questionId = await idOf('question')
   const answered = await press(host, { action: 'answer', id: questionId, option: 'Node' }, false, holds)
-  equal(
-    answered,
-    { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakesAfterSettle: true },
-    'the answer press',
-  )
+  const { wakeAt, ...pressed } = answered
+  equal(pressed, { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false }, 'the answer press')
+  equal(wakeAt !== null, true, 'the answer press asks for a wake')
   equal(
     await snapshot(),
     {
@@ -192,7 +191,7 @@ export async function runSessionScript<S extends Session>(makeHost: MakeHost<S>,
 
   const taskId = await idOf('task')
   const done = await press(host, { action: 'done', id: taskId }, false, holds)
-  equal(done.wakesAfterSettle, true, 'Done asks for a wake')
+  equal(done.wakeAt !== null, true, 'Done asks for a wake')
   const undone = await press(host, { action: 'undo', id: taskId }, false, holds)
   equal(undone.note, null, 'Undo on the task')
   equal((await snapshot()).rows, ['Use Node or Python?: settled', 'Try the CLI by hand: open'], 'after Undo')

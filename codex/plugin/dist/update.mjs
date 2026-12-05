@@ -2072,17 +2072,37 @@ function isCompareInBackground(client) {
 }
 
 // ../hooks/help-steps.ts
-function helpLabel(help) {
-  const label = help.kind === "open" ? `Open ${baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
+var trimmed = (path) => path.replace(/\/+$/, "");
+function fileNames(helps) {
+  const paths = [...new Set(helps.flatMap((h) => h.kind === "open" ? [trimmed(h.path)] : []))];
+  const tail = (path, n) => path.split("/").slice(-n).join("/");
+  return new Map(
+    paths.map((path) => {
+      const others = paths.filter((p) => p !== path && baseName(p) === baseName(path));
+      const depth = path.split("/").length;
+      let n = 1;
+      while (n < depth && others.some((o) => tail(o, n) === tail(path, n))) n++;
+      return [path, tail(path, n)];
+    })
+  );
+}
+function helpLabel(help, files) {
+  const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(helps) {
+function steps(given) {
+  const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
+  const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
+  const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open2 = helps.find((h) => h.kind === "open");
   if (!copy || !open2 || copy.kind !== "copy" || open2.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h), step: [h] }));
+    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
   return helps.filter((h) => h !== copy).map(
-    (h) => h === open2 ? { label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${baseName(open2.path)}`, 48), step: [copy, open2] } : { label: helpLabel(h), step: [h] }
+    (h) => h === open2 ? {
+      label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open2.path))}`, 48),
+      step: [copy, open2]
+    } : { label: helpLabel(h, files), step: [h] }
   );
 }
 function prSteps(item, tracked) {
@@ -2092,7 +2112,7 @@ function prSteps(item, tracked) {
     const url = urls.get(ref) ?? `https://github.com/${repo}/pull/${number}`;
     return { kind: "link", url, name: `PR #${number}` };
   }).filter((l) => !item.helps.some((h) => h.kind === "link" && h.url === l.url));
-  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0]) : `Open ${links.length} PRs`, step: links }];
+  return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], /* @__PURE__ */ new Map()) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
   return [...steps(item.helps), ...extraSteps];
@@ -2984,8 +3004,9 @@ function recordPress(kind, action, text2, ctx, previous) {
     ...isRepeatOf(previous, action) ? { isRepeat: true } : {}
   };
 }
-function held(last, message2, by, ctx) {
-  return { ...last, delivery: { state: "held", message: message2, until: ctx.now + ctx.holdMs, by } };
+function held(last, message2, by, now, hold) {
+  const undo = hold.undoMs === void 0 ? {} : { undoMs: hold.undoMs };
+  return { ...last, ...undo, delivery: { state: "held", message: message2, until: now + hold.holdMs, by } };
 }
 var fixSentOutcome = (findingId) => `fix sent for ${findingId}`;
 function isHeldSend(last) {
@@ -3036,7 +3057,7 @@ function pressed(ledger, last, p, ctx) {
     switch (p.action) {
       case "address": {
         const text2 = messages.finding(finding, "address");
-        const sent = { ledger, last: held(record2("handoff"), text2, null, ctx), effects: [] };
+        const sent = { ledger, last: held(record2("handoff"), text2, null, ctx.now, ctx), effects: [] };
         const asker = ledger.items.find((i) => i.id === finding.askedAs);
         return asker ? {
           ...sent,
@@ -3067,7 +3088,13 @@ function pressed(ledger, last, p, ctx) {
   if (!item) return p.action === "type" ? replyToClosed(ledger, p, record2("handoff"), answerMessage2) : stale;
   const answered = (answer) => ({
     ledger: closeItem(ledger, item.id, { how: "answered", outcome: answer }, ctx.now),
-    last: held(record2("mark"), answerMessage2(item, answer), { id: item.id, action: "answer" }, ctx),
+    last: held(
+      record2("mark"),
+      answerMessage2(item, answer),
+      { id: item.id, action: "answer" },
+      ctx.now,
+      ctx.answerHold ?? ctx
+    ),
     effects: []
   });
   switch (p.action) {
@@ -3302,14 +3329,14 @@ var NEEDS_YOU_GROUPS = [
   { kind: "question", title: "Questions", list: "questions", mark: NEEDS_YOU_MARKS.question },
   { kind: "task", title: "Tasks", list: "tasks", mark: NEEDS_YOU_MARKS.task }
 ];
-function closedRowState(closed, at, now, settleWindowMs, delivery, isPressedAnswer = false) {
-  const canUndoAnswer = isPressedAnswer && delivery === "held" && isUndoLeft(at, now, settleWindowMs);
+function closedRowState(closed, at, now, settleWindowMs, delivery, answer = null) {
   return {
     is: "settled",
     label: outcomeLabel(closed),
     at,
-    canUndo: canUndoAnswer || canUndoClose(closed, at, now, settleWindowMs),
-    offersUndo: isPressedAnswer || offersUndo(closed),
+    canUndo: answer?.canUndo === true || canUndoClose(closed, at, now, settleWindowMs),
+    offersUndo: answer !== null && answer.undoMs > 0 || offersUndo(closed),
+    undoMs: answer?.undoMs ?? SETTLED_MS,
     closedAs: closedState(closed),
     delivery
   };
@@ -5084,7 +5111,11 @@ function inboxView({
   };
   const isPressedAnswer = (c) => c.how === "answered" && lastActions[c.id]?.kind === "mark" && lastActions[c.id]?.at === closedAt(c);
   const isOwnClose = (c) => c.how === "done" || c.how === "dismissed" || isPressedAnswer(c);
-  const isAnswerHeld = (c) => isPressedAnswer(c) && isHeldSend(lastActions[c.id]) && isUndoLeft(closedAt(c), now, settleWindowMs);
+  const answerUndo = (c) => {
+    if (!isPressedAnswer(c)) return null;
+    const last = lastActions[c.id];
+    return { undoMs: last.undoMs ?? SETTLED_MS, canUndo: last.delivery?.state === "held" && last.delivery.until > now };
+  };
   const isHeld = (c) => {
     const since = replies[c.id];
     return since !== void 0 && since <= closedAt(c) && !isOwnClose(c);
@@ -5092,7 +5123,12 @@ function inboxView({
   const isDiscarded = (c) => (discarded[c.id] ?? -Infinity) >= closedAt(c);
   const isPlaced = (c) => {
     const at = closedAt(c);
-    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(c.id, at, isAnswerHeld(c) || canUndoClose(c, at, now, settleWindowMs), pressedSend(c)));
+    return replyAfter(c) !== null || !isDiscarded(c) && (isHeld(c) || isInPlace(
+      c.id,
+      at,
+      answerUndo(c)?.canUndo === true || canUndoClose(c, at, now, settleWindowMs),
+      pressedSend(c)
+    ));
   };
   const placedItems = new Map(
     ledger.closed.filter((d) => d.item && !isOpen2(d.id) && isPlaced(d)).map((d) => [d.id, d])
@@ -5119,6 +5155,7 @@ function inboxView({
           at: reply.at,
           canUndo: false,
           offersUndo: false,
+          undoMs: SETTLED_MS,
           delivery: pendingDeliveryAt(reply, now),
           closedAs: closedState(closed2),
           ...reply.reply !== void 0 ? { reply: reply.reply } : {}
@@ -5130,7 +5167,7 @@ function inboxView({
         now,
         settleWindowMs,
         "doneNotification" in closed2 && closed2.doneNotification?.error !== void 0 ? { error: closed2.doneNotification.error, canUndo: isUndoable(closed2) } : pendingDeliveryAt(pressedSend(closed2), now),
-        isPressedAnswer(closed2)
+        answerUndo(closed2)
       );
     }
     const last = lastActions[id];
@@ -5142,6 +5179,7 @@ function inboxView({
         at: last.at,
         canUndo: isUndoLeft(last.at, now, settleWindowMs),
         offersUndo: true,
+        undoMs: SETTLED_MS,
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };
@@ -5619,7 +5657,8 @@ function pressOn(s, p, at, drawn, texts, localPressId) {
     answerMessage: texts.answerMessage,
     comparePage: texts.comparePage,
     compareInBackground: texts.compareInBackground,
-    holdsTypedAnswers: texts.holdsTypedAnswers
+    holdsTypedAnswers: texts.holdsTypedAnswers,
+    answerHold: texts.answerHold
   });
   if ("stale" in r) return r;
   return {
@@ -6511,7 +6550,8 @@ function appliedCatchUp(s, begun, parsed2, now) {
 
 // src/settle.ts
 var POLL_MS = 3e3;
-var SETTLE_WINDOW_MS = SETTLED_MS + 2 * POLL_MS;
+var UNDO_LAG_MS = 2 * POLL_MS;
+var SETTLE_WINDOW_MS = SETTLED_MS + UNDO_LAG_MS;
 
 // src/texts.ts
 var CODEX = {
@@ -7158,6 +7198,9 @@ async function deliverAttempt(host, sending) {
   });
 }
 
+// ../hooks/answers-setting.ts
+var DEFAULT_ANSWER_SETTINGS = { answers: "together", undoMs: 0 };
+
 // ../hooks/host-press.ts
 async function wakeAfterSettle(host, current) {
   await releaseHeldSends(host, current);
@@ -7269,7 +7312,7 @@ function sentAnswers(host) {
     effects: [],
     finish: async () => {
       await sendHeldAnswers(host);
-      return { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakesAfterSettle: false };
+      return { copy: null, error: null, note: null, isUnconfirmed: false, isRowFailed: false, wakeAt: null };
     }
   };
 }
@@ -7280,7 +7323,7 @@ function staleSend() {
     note: "stale",
     isUnconfirmed: false,
     isRowFailed: false,
-    wakesAfterSettle: false
+    wakeAt: null
   };
   return { effects: [], finish: async () => outcome };
 }
@@ -7295,13 +7338,17 @@ function withBatchedUndone(s, p, at, drawn, texts) {
     told: r.reopenedId ? { ...s.told, closed: s.told.closed.filter((id) => id !== r.reopenedId) } : s.told
   };
 }
+function answerHoldOf(settings, undoLagMs = 0) {
+  const { undoMs } = settings;
+  return { undoMs, holdMs: undoMs === 0 ? 0 : undoMs + undoLagMs };
+}
 async function startPress(host, p, isStale, holds) {
   const rowId = pressRowId(p);
   if (!isPrPress(p) && p.action === "send-answers") return isStale ? staleSend() : sentAnswers(host);
   const isSecondPressOnHeld = !isPrPress(p) && p.action !== "undo" && isHeldSend((await host.read()).lastActions[rowId]);
   if (isSecondPressOnHeld && !isStale) await releaseHeldSendEarly(host, rowId);
   const localPressId = host.newId();
-  const answers = await host.answers?.() ?? "together";
+  const settings = await host.answers?.() ?? DEFAULT_ANSWER_SETTINGS;
   let isUnconfirmed = false;
   let isRowFailed = false;
   let copy = null;
@@ -7364,7 +7411,7 @@ async function startPress(host, p, isStale, holds) {
         note: check === "stale" ? "stale" : null,
         isUnconfirmed,
         isRowFailed,
-        wakesAfterSettle: false
+        wakeAt: null
       })
     };
   await host.update(async (saved) => {
@@ -7378,7 +7425,8 @@ async function startPress(host, p, isStale, holds) {
       answerMessage: host.answerMessage,
       comparePage: host.comparePage,
       compareInBackground: host.compareInBackground,
-      holdsTypedAnswers: answers === "together"
+      holdsTypedAnswers: settings.answers === "together",
+      answerHold: answerHoldOf(settings, host.undoLagMs)
     };
     const r2 = pressOn(s, p, at2, { settleWindowMs: host.settleWindowMs, holds }, texts, localPressId);
     if ("stale" in r2) {
@@ -7389,7 +7437,7 @@ async function startPress(host, p, isStale, holds) {
     const deliveryId = firstSend ? host.newId() : void 0;
     const pressLasts = withBatch(
       firstSend && deliveryId ? withDeliveryId(r2.lasts, Object.keys(r2.lasts), at2, firstSend.text, deliveryId) : r2.lasts,
-      answers
+      settings.answers
     );
     const next = {
       ...s,
@@ -7425,7 +7473,7 @@ async function startPress(host, p, isStale, holds) {
   if (!r || at === void 0)
     return {
       effects: null,
-      finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakesAfterSettle: false })
+      finish: async () => ({ copy, error, note, isUnconfirmed, isRowFailed, wakeAt: null })
     };
   return {
     effects: r.effects,
@@ -7444,7 +7492,9 @@ async function startPress(host, p, isStale, holds) {
       await releaseHeldSends(host);
       const isDone = !isPrPress(p) && p.action === "done";
       const isHeld = Object.values(r.lasts).some(isHeldSend);
-      return { copy, error, note, isUnconfirmed, isRowFailed, wakesAfterSettle: isDone || isHeld };
+      const heldWakeAt = isHeld ? nextHeldWakeAt(await host.read(), await host.now()) : null;
+      const wakeAt = earliestOf([isDone ? at + host.settleWindowMs : null, heldWakeAt]);
+      return { copy, error, note, isUnconfirmed, isRowFailed, wakeAt };
     }
   };
 }
@@ -7483,10 +7533,10 @@ function withoutFoldedClosed(s) {
 function publishedText(source, session, log) {
   const text2 = JSON.stringify(herdrEnvelope(source, session));
   if (!isOverLimit(text2)) return text2;
-  const trimmed = JSON.stringify(herdrEnvelope(source, withoutFoldedClosed(session), true));
-  if (isOverLimit(trimmed))
+  const trimmed2 = JSON.stringify(herdrEnvelope(source, withoutFoldedClosed(session), true));
+  if (isOverLimit(trimmed2))
     log(`Herdr publish is over ${PUBLISH_LIMIT_BYTES} bytes after trimming, so the look cannot read it`);
-  return trimmed;
+  return trimmed2;
 }
 async function publishSession(files, appHome, source, session, log) {
   const path = publishedSessionPath(appHome, source.sessionId);
@@ -7578,7 +7628,7 @@ var LOOK_OUTCOME = {
   note: null,
   isUnconfirmed: false,
   isRowFailed: false,
-  wakesAfterSettle: false
+  wakeAt: null
 };
 async function applyHerdrFile(host, file) {
   if (isLookFile(file)) {
@@ -9317,6 +9367,7 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
       },
       settleWindowMs: SETTLE_WINDOW_MS,
       answers: deps.answers,
+      undoLagMs: UNDO_LAG_MS,
       newId: randomUUID3,
       answerMessage,
       joinAnswers,
@@ -9384,9 +9435,9 @@ function makeSessionHost(deps, newestTurns, hooksTrustNow, currentPage, backgrou
     if (!isPrPress(p) && (p.action === "answer" || p.action === "type"))
       await linkRunningDialogs(id, p.id).catch(() => void 0);
     const outcome = await (look ? applyHerdrFile(hostFor(id), look) : press(hostFor(id), p, thread !== id, holds));
-    if (outcome.wakesAfterSettle)
-      setTimeout(() => void wakeAfterSettle2(id).catch(() => void 0), SETTLE_WINDOW_MS).unref();
-    const { isUnconfirmed, wakesAfterSettle: _wakes, ...rest } = outcome;
+    if (outcome.wakeAt !== null)
+      setTimeout(() => void wakeAfterSettle2(id).catch(() => void 0), Math.max(0, outcome.wakeAt - now())).unref();
+    const { isUnconfirmed, wakeAt: _wakeAt, ...rest } = outcome;
     return {
       view: await served(await readState(dir, id), id, false, holds),
       ...rest,

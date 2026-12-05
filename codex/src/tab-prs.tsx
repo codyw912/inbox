@@ -77,6 +77,7 @@ function SettledPr({ pr, state }: { pr: PrView; state: SettledState }) {
             isUndoing={undoing.has(id)}
             canUndo={state.canUndo}
             offersUndo={state.offersUndo}
+            undoMs={state.undoMs}
             onUndo={() => void undoPr(id, pr.ref)}
           />
         </div>

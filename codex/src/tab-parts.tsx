@@ -186,7 +186,7 @@ export function inlineHtml(text: string) {
 }
 
 /**
- * Undo on a settled row or PR, for `SETTLED_MS` from `start` while `canUndo`, or while its Undo is out. Once Undo
+ * Undo on a settled row or PR, for `undoMs` from `start` while `canUndo`, or while its Undo is out. Once Undo
  * ends, a row that offered it keeps Undo's width, unseen, so its title keeps its wrap.
  */
 export function UndoPlace({
@@ -194,15 +194,17 @@ export function UndoPlace({
   isUndoing,
   canUndo,
   offersUndo,
+  undoMs,
   onUndo,
 }: {
   start: number
   isUndoing: boolean
   canUndo: boolean
   offersUndo: boolean
+  undoMs: number
   onUndo: () => void
 }) {
-  const isShown = isUndoing || (canUndo && isUndoLeft(start, Date.now()))
+  const isShown = isUndoing || (canUndo && isUndoLeft(start, Date.now(), undoMs))
   if (!isShown)
     return offersUndo ? (
       <button type="button" class="key undo spent" disabled tabIndex={-1} aria-hidden="true">
@@ -217,7 +219,7 @@ export function UndoPlace({
       <span
         key={start}
         class={isUndoing ? 'time-left paused' : 'time-left'}
-        style={{ animationDuration: `${SETTLED_MS}ms` }}
+        style={{ animationDuration: `${undoMs}ms` }}
         ref={el => {
           if (el && !el.style.animationDelay) el.style.animationDelay = `-${Math.max(0, Date.now() - start)}ms`
         }}

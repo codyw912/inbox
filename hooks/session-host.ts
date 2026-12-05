@@ -5,7 +5,7 @@ import type { Host } from './model-text'
 import type { GhRun, PrShared } from './pr-fetch'
 import type { Effect } from './press-reducer'
 import type { AnswerMessage } from './press-messages'
-import type { AnswersSetting } from './answers-setting'
+import type { AnswerSettings } from './answers-setting'
 import { parsedReply, applied } from './session-turns'
 import { needsCatchUp, appliedCatchUp } from './session-status'
 import type { SendOutcome } from './session-presses'
@@ -126,10 +126,18 @@ export type SessionHost<S extends Session> = {
     /** Reports whether gh was found. */
     noteMissing(isMissing: boolean): void
   }
-  /** How long a closed row stays settled before the agent is told about it. */
+  /** How long a closed row stays settled before the agent is told about it, and how long a Fix waits for Undo. */
   settleWindowMs: number
-  /** How the person's answers go, from their settings file: together as one message, or each alone. Absent reads together. */
-  answers?(): Promise<AnswersSetting>
+  /**
+   * The person's answer settings, from their settings file: whether answers go together or each alone, and how long
+   * Undo can take one back. Absent reads the defaults: together, with no Undo.
+   */
+  answers?(): Promise<AnswerSettings>
+  /**
+   * How much later than its press the look can start an answer's Undo, so a held answer waits that much past its Undo
+   * before it leaves. The Codex tab times Undo from the poll that first lists its row. Absent reads 0.
+   */
+  undoLagMs?: number
   /**
    * How a batch's held answers go, as messages each with the indexes of the answers it carries, in order. Absent, they
    * go as one message, a blank line between. Codex merges its dialog answers into the one reply its dialog reads.
