@@ -144,10 +144,20 @@ const INSPECT_ASK =
 /**
  * Whether the step at `path` is a script that `item` asks the person to run: a task whose ask says to run, execute,
  * launch or start something, and does not ask to review or read it. A script a question cites, or one a task asks to
- * review, is there to read.
+ * review, is there to read. A task that already gives a command runs that one, flags and all, so its script is there
+ * to read too.
  */
-export function runsScript(item: Pick<Item, 'kind' | 'ask'>, path: string): boolean {
-  return item.kind === 'task' && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask)
+export function runsScript(item: Pick<Item, 'kind' | 'ask' | 'helps'>, path: string): boolean {
+  return (
+    item.kind === 'task' &&
+    isScript(path) &&
+    // fish reads a backslash inside single quotes, so a path with one, or a control character, has no command that
+    // pastes the same in every shell: it only opens.
+    !/[\\\x00-\x1f\x7f]/.test(path) &&
+    RUN_ASK.test(item.ask) &&
+    !INSPECT_ASK.test(item.ask) &&
+    !item.helps.some(isCommand)
+  )
 }
 
 /**
@@ -157,10 +167,14 @@ export function runsScript(item: Pick<Item, 'kind' | 'ask'>, path: string): bool
  */
 export function tasksRunBy(ledger: Ledger, command: string): Item[] {
   const typed = squash(command)
-  const runs = (i: Item, h: Help): string[] =>
-    isCommand(h) ? [h.command] : h.kind === 'open' && runsScript(i, h.path) ? [scriptCommand(h.path)] : []
+  // A task that asks to run several scripts is not done when one of them ran, so only a lone script's command closes it.
+  const runs = (i: Item, h: Help, isLone: boolean): string[] =>
+    isCommand(h) ? [h.command] : isLone && h.kind === 'open' && runsScript(i, h.path) ? [scriptCommand(h.path)] : []
+  const scripts = (i: Item) => i.helps.filter(h => h.kind === 'open' && runsScript(i, h.path)).length
 
-  return ledger.items.filter(i => i.kind === 'task' && i.helps.flatMap(h => runs(i, h)).some(c => squash(c) === typed))
+  return ledger.items.filter(
+    i => i.kind === 'task' && i.helps.flatMap(h => runs(i, h, scripts(i) <= 1)).some(c => squash(c) === typed),
+  )
 }
 
 function squash(command: string): string {

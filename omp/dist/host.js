@@ -1213,7 +1213,7 @@ function withHelp(helps, help) {
 var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
 var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
 function runsScript(item, path) {
-  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
+  return item.kind === "task" && isScript(path) && !/[\\\x00-\x1f\x7f]/.test(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask) && !item.helps.some(isCommand);
 }
 var KEY_LINE = /^\s*[-*]?\s*(?:(NONE)(?::|\s|$)|(CLOSED|FIXED|ASKED|NEW|UPDATE|HELP|TODO)\s*:)\s*(.*)$/;
 function keyOf(line) {
@@ -13361,7 +13361,7 @@ var textNode = (tui, key, t) => tui.jsx("text", { key, spans: t.spans.length > 0
 function indented2(tui, depth, key, node) {
   if (depth === 0)
     return node;
-  const step = tui.jsx("text", { key: "indent", spans: [{ t: " ".repeat(depth * 2) }], wrap: "none", shrink: 0 });
+  const step = tui.jsx("text", { key: "indent", spans: [{ t: "" }], min: { w: `${depth * 2}ch` }, shrink: 0 });
   return tui.jsx("row", { key, children: [step, node] });
 }
 var TITLE_MIN = "24ch";
@@ -13403,7 +13403,7 @@ function rowNode(tui, r, editor) {
           truncate: isCut ? "end" : undefined,
           grow: fold ? undefined : 1,
           shrink: 1,
-          min: { w: TITLE_MIN }
+          ...fold ? {} : { min: { w: TITLE_MIN } }
         }),
         ...fold ?? [],
         ...ends
@@ -13466,8 +13466,9 @@ function blockNode(tui, b, reach) {
         jsx("text", { spans: [{ t: b.kind === "key" ? b.does : b.words, s: "muted" }], wrap: "word", grow: 1 })
       ]
     });
-  if (b.kind === "heading")
-    return indented2(tui, b.depth, b.id, jsx("row", {
+  if (b.kind === "heading") {
+    const head = b.head.map((s) => s.s === "strong" ? { ...s, s: "title" } : s);
+    const row = jsx("row", {
       key: b.id,
       motionKey: b.id,
       role: "inbox.panel.heading",
@@ -13475,12 +13476,15 @@ function blockNode(tui, b, reach) {
       align: "center",
       grow: 1,
       children: [
-        jsx("text", { key: "head", spans: b.head, wrap: "none", truncate: "end", shrink: 1 }),
+        jsx("text", { key: "head", spans: head, wrap: "none", truncate: "end", shrink: 1 }),
         ...b.count ? [jsx("badge", { key: "count", text: String(b.count) })] : [],
         jsx("spacer", { key: "gap", grow: 1 }),
         ...b.aside ? [jsx("text", { key: "aside", spans: [{ t: b.aside, s: "muted" }], shrink: 0 })] : []
       ]
-    }));
+    });
+    const spaced = b.depth === 0 ? jsx("col", { key: b.id, children: [jsx("spacer", { key: "above", size: "sm" }), row] }) : row;
+    return indented2(tui, b.depth, b.id, spaced);
+  }
   return jsx("section", {
     key: b.id,
     motionKey: b.id,
@@ -13635,7 +13639,8 @@ function panelNode(tui, isTern, columns, open) {
       return ternLines(tui, panel.render(width), width);
     }
   });
-  const node = tui.jsx("col", { ...keys, role: "omp.editor.inbox", onAction: click, children: [body] });
+  const face = tui.jsx("col", { role: "omp.ask.form", children: [body] });
+  const node = tui.jsx("col", { ...keys, role: "omp.editor.inbox", onAction: click, children: [face] });
   return { node, panel };
 }
 

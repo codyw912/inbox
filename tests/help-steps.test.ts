@@ -1,7 +1,9 @@
 import { expect } from 'claude-code/testing'
 import { test } from './test-with-timeout'
 
-import type { Help, Item } from '../types'
+import type { Help, Item, Ledger } from '../types'
+import { tasksRunBy } from '../hooks/reply-parse'
+import { scriptCommand } from '../hooks/open-targets'
 import { stepEffects, stepsOf } from '../hooks/help-steps'
 
 const labels = (helps: Help[]) => stepsOf({ helps } as Item, []).map(s => s.label)
@@ -61,4 +63,27 @@ test("a script's command is its path as written, quoted when it needs quoting, a
     'Copy beta/deploy.sh',
     'Open beta/deploy.sh',
   ])
+  // One of the two scripts ran: the task waits for the other.
+  expect(tasksRunBy({ items: [run] } as Ledger, scriptCommand('infra/alpha/deploy.sh'))).toEqual([])
+})
+
+test('a run task that gives its own command keeps it, and its script only opens', () => {
+  const command = `${CHART} --dry-run`
+  const item = itemOf('task', 'Run the sample chart script once', [
+    { kind: 'open', path: CHART },
+    { kind: 'terminal', command, name: null },
+  ])
+  expect(stepsOf(item, []).map(s => s.label)).toHaveLength(2)
+  expect(
+    effectsOf(item)
+      .flat()
+      .map(e => (e.kind === 'copy' ? e.text : e.kind)),
+  ).toEqual(['open', command])
+  expect(tasksRunBy({ items: [item] } as Ledger, CHART)).toEqual([])
+  expect(tasksRunBy({ items: [item] } as Ledger, command).map(i => i.id)).toEqual(['i1'])
+})
+
+test('a script path with a backslash has no command to copy, since fish and sh would read it differently', () => {
+  const item = itemOf('task', 'Run the sample chart script once', [{ kind: 'open', path: '/repo/odd\\name.sh' }])
+  expect(stepsOf(item, []).map(s => s.label)).toEqual(['Open odd\\name.sh'])
 })

@@ -691,10 +691,15 @@ function isOptionList(text2) {
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
 }
+function isCommand(help) {
+  return help.kind === "run" || help.kind === "terminal";
+}
 var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
 var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
 function runsScript(item, path) {
-  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
+  return item.kind === "task" && isScript(path) && // fish reads a backslash inside single quotes, so a path with one, or a control character, has no command that
+  // pastes the same in every shell: it only opens.
+  !/[\\\x00-\x1f\x7f]/.test(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask) && !item.helps.some(isCommand);
 }
 function withQuestionFromLabel(item) {
   const { label, ask } = item;
