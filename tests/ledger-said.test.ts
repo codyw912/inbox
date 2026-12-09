@@ -80,6 +80,23 @@ describe("the agent's words that asked an item", () => {
     expect(saidOf(reply, { ask: 'Rename the deploy target?', options: ['Yes', 'No'] })).toBe(null)
   })
 
+  test('a code block stays under the line that introduces it, so "run" keeps its command', () => {
+    const withCode = [
+      'The sample data is in place.',
+      '',
+      'When you get a chance, run',
+      '',
+      '```bash',
+      '/repo/scripts/render-chart.sh',
+      '```',
+      '',
+      'It renders the sample chart into the docs folder. Tell me once the chart script ran.',
+    ].join('\n')
+    expect(saidOf(withCode, { ask: 'Run the sample chart script once', options: [] })).toBe(
+      'When you get a chance, run\n/repo/scripts/render-chart.sh\n\nIt renders the sample chart into the docs folder. Tell me once the chart script ran.',
+    )
+  })
+
   test('an item caught from the reply keeps them, and the context line is the only place they show', () => {
     const exchange = {
       person: null,

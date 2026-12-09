@@ -56,8 +56,19 @@ function localPath(raw, root, home) {
 }
 var SYSTEM_PLACE = { env: {}, openFiles: "system" };
 var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
+var SCRIPT = /\.(sh|bash|zsh|fish|command)$/i;
+function isScript(path) {
+  return SCRIPT.test(path.replace(/\/+$/, ""));
+}
+function scriptCommand(path) {
+  const written = path.replace(/\/+$/, "");
+  const named = written.includes("/") ? written : `./${written}`;
+  const home = named.startsWith("~/") ? "~/" : "";
+  const rest = named.slice(home.length);
+  return /^[\w@%+=:,./-]+$/.test(rest) ? named : `${home}'${rest.replaceAll("'", `'\\''`)}'`;
+}
 function openCommands(path, isFile, isExecutable) {
-  if (!isFile || isExecutable || LAUNCHES.test(path))
+  if (!isFile || isExecutable || isScript(path) || LAUNCHES.test(path))
     return { argv: ["open", "-R", path], fallback: null };
   return { argv: ["open", path], fallback: ["open", "-t", path] };
 }
@@ -104,7 +115,8 @@ async function openTarget(run, probe, target, root, home, place) {
   const isFile = info.isFile();
   const isExecutable = isFile && await probe.isExecutable(path);
   const { argv, fallback } = openCommands(path, isFile, isExecutable);
-  const beside = fallback && besideOf(path, place, home, open);
+  const isText = isFile && (!LAUNCHES.test(path) || isScript(path));
+  const beside = isText && besideOf(path, place, home, open);
   if (beside && (await beside()).code === 0)
     return null;
   const r = await open(argv);
@@ -1117,6 +1129,231 @@ function numberList(prs) {
   return numbers.length === 0 ? last ?? "" : `${numbers.join(", ")} and ${last}`;
 }
 
+// ../hooks/reply-parse.ts
+var NL4 = `
+`;
+var MAX_HELPS = 3;
+var SLASH_LIST = /\s+\/\s+/;
+function isSentenceLabel(label) {
+  return /\s/.test(label.trim());
+}
+function isOptionList(text) {
+  return SLASH_LIST.test(text) && !/\?\s*$/.test(text);
+}
+function readKind(kind) {
+  return kind === "task" || kind === "do" ? "task" : "question";
+}
+var NEEDS_PERSON = /(?:^|[\s;&|])(?:login|logout|signin|sign-in|sudo|passwd|ssh-add|ssh-keygen)(?=[\s:]|$)|\binit --interactive\b/i;
+var PERSON_ONLY_REASON = /credential|password|passphrase|secret|\btoken|\b2fa\b|\bmfa\b|\bdevice\b|phone|android|tablet|account|sign(?:ed)?[- ]?in|log(?:ged)?[- ]?in|only you|you hold|your (?:mac|machine|laptop|computer|keychain)|\bsudo\b/i;
+function readHelp(kind, value, name, blocks, source) {
+  const isQuoted = (text) => source === null || source.includes(text);
+  const block = value.match(/^block\s+(\d+)$/i);
+  const quoted = block ? blocks[Number(block[1]) - 1] ?? "" : value.replace(/^`|`$/g, "");
+  const isFromReply = (text) => block !== null || isQuoted(text);
+  if (kind === "open") {
+    const path = value.replace(/^`|`$/g, "");
+    const isPath = /[/.~]/.test(path) && !/^[a-z]+:/i.test(path) && path.length <= 300;
+    const standsAlone = (text) => new RegExp(`(?<![\\w.~-])${escaped(path)}(?![\\w/-])`).test(text);
+    return isPath && (source === null || standsAlone(source)) ? { kind, path } : null;
+  }
+  if (kind === "copy") {
+    return quoted.trim() !== "" && quoted.length <= 8000 && isFromReply(quoted) ? { kind, text: quoted, name } : null;
+  }
+  if (kind === "run" || kind === "terminal") {
+    const command = commandText(quoted);
+    const isUsable = command !== "" && command.length <= 4000 && isFromReply(command);
+    const isTheirs = NEEDS_PERSON.test(command) || kind === "terminal" && (source === null || PERSON_ONLY_REASON.test(source));
+    return isUsable ? { kind: isTheirs ? "terminal" : "run", command, name } : null;
+  }
+  if (kind === "link") {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && isQuoted(value) ? { kind, url: url.href, name } : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function helpFields(tail, source) {
+  const whole = tail.join("|").trim();
+  if (tail.length <= 1 || source !== null && source.includes(commandText(whole.replace(/^`|`$/g, ""))))
+    return { help: whole, name: null };
+  return { help: tail.slice(0, -1).join("|").trim(), name: dash(tail.at(-1)) };
+}
+function escaped(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function commandText(text) {
+  return text.trim().replace(/^!\s*/, "");
+}
+function commandOf(help) {
+  if (isCommand(help))
+    return help.command;
+  if (help.kind === "copy")
+    return commandText(help.text);
+  return null;
+}
+function isCommand(help) {
+  return help.kind === "run" || help.kind === "terminal";
+}
+function helpTarget(help) {
+  if (help.kind === "open")
+    return `open ${help.path}`;
+  if (help.kind === "link")
+    return `link ${help.url}`;
+  return `command ${commandOf(help)}`;
+}
+function withHelp(helps, help) {
+  const command = commandOf(help);
+  const kept = isCommand(help) ? helps.filter((h) => h.kind !== "copy" || commandOf(h) !== command) : helps;
+  const isCovered = kept.some((h) => helpTarget(h) === helpTarget(help));
+  return isCovered || kept.length >= MAX_HELPS ? kept : [...kept, help];
+}
+var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
+var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
+function runsScript(item, path) {
+  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
+}
+var KEY_LINE = /^\s*[-*]?\s*(?:(NONE)(?::|\s|$)|(CLOSED|FIXED|ASKED|NEW|UPDATE|HELP|TODO)\s*:)\s*(.*)$/;
+function keyOf(line) {
+  const m = KEY_LINE.exec(line);
+  return m ? { key: m[1] ?? m[2], value: m[3] ?? "" } : null;
+}
+function lastAnswerStart(lines) {
+  let start = 0;
+  let hasKeys = false;
+  let isAfterProse = false;
+  lines.forEach((line, i) => {
+    if (keyOf(line)) {
+      if (hasKeys && isAfterProse)
+        start = i;
+      hasKeys = true;
+      isAfterProse = false;
+    } else if (line.trim() !== "")
+      isAfterProse = true;
+  });
+  return start;
+}
+function parseReply(text, source = null) {
+  const blocks = source === null ? [] : codeBlocks(source);
+  const closed = [];
+  const added = [];
+  const helped = [];
+  const updated = [];
+  const helps = [];
+  const asks = [];
+  const todos = [];
+  let seen = 0;
+  const lines = text.split(NL4);
+  const newLines = [];
+  for (const raw of lines.slice(lastAnswerStart(lines))) {
+    const parsed = keyOf(raw);
+    if (!parsed)
+      continue;
+    seen += 1;
+    const key = parsed.key;
+    const value = dash(parsed.value) ?? "";
+    if (key === "NONE")
+      continue;
+    if (key === "CLOSED" || key === "FIXED") {
+      const [id, outcome] = value.split("|").map((s) => s.trim());
+      if (id && /^f\d/.test(id) === (key === "FIXED"))
+        closed.push({ id, outcome: outcome ?? "" });
+    } else if (key === "ASKED") {
+      const [id, target] = value.split("|").map((s) => s.trim());
+      if (id && /^f\d+$/.test(id) && target)
+        asks.push({ id, target });
+    } else if (key === "NEW") {
+      const fields = value.split("|");
+      const second = dash(fields[2]);
+      const isLabelSkipped = isSentenceLabel(fields[1] ?? "") && (!second || isOptionList(second));
+      const [kind, label, ask, ...rest] = (isLabelSkipped ? [fields[0], "-", ...fields.slice(1)] : fields).map(dash);
+      const last = rest.at(-1);
+      const isDesignField = rest.length > 2 && (last === null || /^design$/i.test(last ?? ""));
+      if (isDesignField)
+        rest.pop();
+      const rec = rest.length > 1 ? rest.pop() : null;
+      if (!ask) {
+        newLines.push(undefined);
+        continue;
+      }
+      const options = [...new Set(rest.flatMap((o) => o?.split(SLASH_LIST) ?? []).filter(Boolean))];
+      const isDesignChoice = isDesignField && last !== null && readKind(kind) === "question";
+      const item = {
+        kind: readKind(kind),
+        label: label ?? null,
+        ask,
+        options,
+        rec: recommendedOption(options, rec && !SLASH_LIST.test(rec) ? rec : null),
+        helps: [],
+        ...isDesignChoice ? { isDesignChoice } : {}
+      };
+      added.push(item);
+      newLines.push(item);
+    } else if (key === "TODO" && value && !isTakenUp(value, source)) {
+      todos.push(value);
+    } else if (key === "UPDATE") {
+      const [target, options, rec] = value.split("|").map(dash);
+      const id = target?.match(/\b(i\d+)\b/)?.[1];
+      if (id)
+        updated.push({ id, options: options ? options.split(SLASH_LIST).filter(Boolean) : null, rec: rec ?? null });
+    } else if (key === "HELP") {
+      const [target, kind, ...tail] = value.split("|");
+      const { help, name } = helpFields(tail, source);
+      const parsed = readHelp((kind ?? "").trim(), help, name, blocks, source);
+      if (parsed && target)
+        helps.push({ target: target.trim(), help: parsed });
+    }
+  }
+  for (const { target, help } of helps) {
+    const n = target.match(/\bnew\s*(\d+)\b/i);
+    const id = target.match(/\b(i\d+)\b/)?.[1];
+    const item = n ? newLines[Number(n[1]) - 1] : undefined;
+    if (item)
+      item.helps = withHelp(item.helps, help);
+    else if (!n && id)
+      helped.push({ id, help });
+  }
+  const asked = [];
+  for (const { id, target } of asks) {
+    const n = target.match(/\bnew\s*(\d+)\b/i);
+    const item = n ? added.indexOf(newLines[Number(n[1]) - 1]) : target.match(/\b(i\d+)\b/)?.[1];
+    if (item !== undefined && item !== -1)
+      asked.push({ id, item });
+  }
+  return seen === 0 ? null : { closed, added, helped, updated, asked, todos };
+}
+function isTakenUp(work, reply) {
+  const key = [...keyWords(work)];
+  const said = new Set(words2(reply ?? ""));
+  return key.length > 0 && key.filter((w) => said.has(w)).length * 2 >= key.length;
+}
+function withQuestionFromLabel(item) {
+  const { label, ask } = item;
+  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask))
+    return item;
+  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
+  return {
+    ...item,
+    label: null,
+    ask: label.trim(),
+    options: [...new Set([...listed, ...item.options].filter(Boolean))]
+  };
+}
+function todoAsk(work) {
+  return `Ready to start on ${work.replace(/[.?!\s]+$/, "")}?`;
+}
+function stepHelp(step) {
+  const value = step.trim();
+  if (/^https?:\/\//i.test(value))
+    return readHelp("link", value, null, [], null);
+  if (/^(?:\/|~\/|\.{1,2}\/)\S*$/.test(value))
+    return readHelp("open", value, null, [], null);
+  const isSentence = /^[A-Z][a-z]+\s+[a-z]/.test(value) || /[.!?]$/.test(value);
+  return value !== "" && !isSentence ? readHelp("terminal", value, null, [], null) : null;
+}
+
 // ../hooks/help-steps.ts
 var trimmed = (path) => path.replace(/\/+$/, "");
 function fileNames(helps) {
@@ -1135,18 +1372,31 @@ function helpLabel(help, files) {
   const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(given) {
+function steps(item) {
+  const given = item.helps;
   const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
   const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
   const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open = helps.find((h) => h.kind === "open");
+  const single = (h) => {
+    if (h.kind !== "open" || !runsScript(item, h.path))
+      return [{ label: helpLabel(h, files), step: [h] }];
+    const name = files.get(trimmed(h.path)) ?? baseName(h.path);
+    const run = { kind: "terminal", command: scriptCommand(h.path), name };
+    return [
+      { label: helpLabel(run, files), step: [run] },
+      { label: helpLabel(h, files), step: [h] }
+    ];
+  };
   if (!copy || !open || copy.kind !== "copy" || open.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
-  return helps.filter((h) => h !== copy).map((h) => h === open ? {
-    label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
-    step: [copy, open]
-  } : { label: helpLabel(h, files), step: [h] });
+    return helps.flatMap(single);
+  return helps.filter((h) => h !== copy).flatMap((h) => h === open ? [
+    {
+      label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
+      step: [copy, open]
+    }
+  ] : single(h));
 }
 function prSteps(item, tracked) {
   const urls = new Map(tracked.map((pr) => [pr.ref, pr.url]));
@@ -1158,7 +1408,7 @@ function prSteps(item, tracked) {
   return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], new Map) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
-  return [...steps(item.helps), ...extraSteps];
+  return [...steps(item), ...extraSteps];
 }
 function stepIconKind(step) {
   if (!step)
@@ -2131,235 +2381,16 @@ function isLapsed(d) {
   return closedState(d) !== "handled";
 }
 
-// ../hooks/reply-parse.ts
-var NL4 = `
-`;
-var MAX_HELPS = 3;
-var SLASH_LIST = /\s+\/\s+/;
-function isSentenceLabel(label) {
-  return /\s/.test(label.trim());
-}
-function isOptionList(text) {
-  return SLASH_LIST.test(text) && !/\?\s*$/.test(text);
-}
-function readKind(kind) {
-  return kind === "task" || kind === "do" ? "task" : "question";
-}
-var NEEDS_PERSON = /(?:^|[\s;&|])(?:login|logout|signin|sign-in|sudo|passwd|ssh-add|ssh-keygen)(?=[\s:]|$)|\binit --interactive\b/i;
-var PERSON_ONLY_REASON = /credential|password|passphrase|secret|\btoken|\b2fa\b|\bmfa\b|\bdevice\b|phone|android|tablet|account|sign(?:ed)?[- ]?in|log(?:ged)?[- ]?in|only you|you hold|your (?:mac|machine|laptop|computer|keychain)|\bsudo\b/i;
-function readHelp(kind, value, name, blocks, source) {
-  const isQuoted = (text) => source === null || source.includes(text);
-  const block = value.match(/^block\s+(\d+)$/i);
-  const quoted = block ? blocks[Number(block[1]) - 1] ?? "" : value.replace(/^`|`$/g, "");
-  const isFromReply = (text) => block !== null || isQuoted(text);
-  if (kind === "open") {
-    const path = value.replace(/^`|`$/g, "");
-    const isPath = /[/.~]/.test(path) && !/^[a-z]+:/i.test(path) && path.length <= 300;
-    const standsAlone = (text) => new RegExp(`(?<![\\w.~-])${escaped(path)}(?![\\w/-])`).test(text);
-    return isPath && (source === null || standsAlone(source)) ? { kind, path } : null;
-  }
-  if (kind === "copy") {
-    return quoted.trim() !== "" && quoted.length <= 8000 && isFromReply(quoted) ? { kind, text: quoted, name } : null;
-  }
-  if (kind === "run" || kind === "terminal") {
-    const command = commandText(quoted);
-    const isUsable = command !== "" && command.length <= 4000 && isFromReply(command);
-    const isTheirs = NEEDS_PERSON.test(command) || kind === "terminal" && (source === null || PERSON_ONLY_REASON.test(source));
-    return isUsable ? { kind: isTheirs ? "terminal" : "run", command, name } : null;
-  }
-  if (kind === "link") {
-    try {
-      const url = new URL(value);
-      return url.protocol === "https:" && isQuoted(value) ? { kind, url: url.href, name } : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-function helpFields(tail, source) {
-  const whole = tail.join("|").trim();
-  if (tail.length <= 1 || source !== null && source.includes(commandText(whole.replace(/^`|`$/g, ""))))
-    return { help: whole, name: null };
-  return { help: tail.slice(0, -1).join("|").trim(), name: dash(tail.at(-1)) };
-}
-function escaped(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function commandText(text) {
-  return text.trim().replace(/^!\s*/, "");
-}
-function commandOf(help) {
-  if (isCommand(help))
-    return help.command;
-  if (help.kind === "copy")
-    return commandText(help.text);
-  return null;
-}
-function isCommand(help) {
-  return help.kind === "run" || help.kind === "terminal";
-}
-function helpTarget(help) {
-  if (help.kind === "open")
-    return `open ${help.path}`;
-  if (help.kind === "link")
-    return `link ${help.url}`;
-  return `command ${commandOf(help)}`;
-}
-function withHelp(helps, help) {
-  const command = commandOf(help);
-  const kept = isCommand(help) ? helps.filter((h) => h.kind !== "copy" || commandOf(h) !== command) : helps;
-  const isCovered = kept.some((h) => helpTarget(h) === helpTarget(help));
-  return isCovered || kept.length >= MAX_HELPS ? kept : [...kept, help];
-}
-var KEY_LINE = /^\s*[-*]?\s*(?:(NONE)(?::|\s|$)|(CLOSED|FIXED|ASKED|NEW|UPDATE|HELP|TODO)\s*:)\s*(.*)$/;
-function keyOf(line) {
-  const m = KEY_LINE.exec(line);
-  return m ? { key: m[1] ?? m[2], value: m[3] ?? "" } : null;
-}
-function lastAnswerStart(lines) {
-  let start = 0;
-  let hasKeys = false;
-  let isAfterProse = false;
-  lines.forEach((line, i) => {
-    if (keyOf(line)) {
-      if (hasKeys && isAfterProse)
-        start = i;
-      hasKeys = true;
-      isAfterProse = false;
-    } else if (line.trim() !== "")
-      isAfterProse = true;
-  });
-  return start;
-}
-function parseReply(text, source = null) {
-  const blocks = source === null ? [] : codeBlocks(source);
-  const closed = [];
-  const added = [];
-  const helped = [];
-  const updated = [];
-  const helps = [];
-  const asks = [];
-  const todos = [];
-  let seen = 0;
-  const lines = text.split(NL4);
-  const newLines = [];
-  for (const raw of lines.slice(lastAnswerStart(lines))) {
-    const parsed = keyOf(raw);
-    if (!parsed)
-      continue;
-    seen += 1;
-    const key = parsed.key;
-    const value = dash(parsed.value) ?? "";
-    if (key === "NONE")
-      continue;
-    if (key === "CLOSED" || key === "FIXED") {
-      const [id, outcome] = value.split("|").map((s) => s.trim());
-      if (id && /^f\d/.test(id) === (key === "FIXED"))
-        closed.push({ id, outcome: outcome ?? "" });
-    } else if (key === "ASKED") {
-      const [id, target] = value.split("|").map((s) => s.trim());
-      if (id && /^f\d+$/.test(id) && target)
-        asks.push({ id, target });
-    } else if (key === "NEW") {
-      const fields = value.split("|");
-      const second = dash(fields[2]);
-      const isLabelSkipped = isSentenceLabel(fields[1] ?? "") && (!second || isOptionList(second));
-      const [kind, label, ask, ...rest] = (isLabelSkipped ? [fields[0], "-", ...fields.slice(1)] : fields).map(dash);
-      const last = rest.at(-1);
-      const isDesignField = rest.length > 2 && (last === null || /^design$/i.test(last ?? ""));
-      if (isDesignField)
-        rest.pop();
-      const rec = rest.length > 1 ? rest.pop() : null;
-      if (!ask) {
-        newLines.push(undefined);
-        continue;
-      }
-      const options = [...new Set(rest.flatMap((o) => o?.split(SLASH_LIST) ?? []).filter(Boolean))];
-      const isDesignChoice = isDesignField && last !== null && readKind(kind) === "question";
-      const item = {
-        kind: readKind(kind),
-        label: label ?? null,
-        ask,
-        options,
-        rec: recommendedOption(options, rec && !SLASH_LIST.test(rec) ? rec : null),
-        helps: [],
-        ...isDesignChoice ? { isDesignChoice } : {}
-      };
-      added.push(item);
-      newLines.push(item);
-    } else if (key === "TODO" && value && !isTakenUp(value, source)) {
-      todos.push(value);
-    } else if (key === "UPDATE") {
-      const [target, options, rec] = value.split("|").map(dash);
-      const id = target?.match(/\b(i\d+)\b/)?.[1];
-      if (id)
-        updated.push({ id, options: options ? options.split(SLASH_LIST).filter(Boolean) : null, rec: rec ?? null });
-    } else if (key === "HELP") {
-      const [target, kind, ...tail] = value.split("|");
-      const { help, name } = helpFields(tail, source);
-      const parsed = readHelp((kind ?? "").trim(), help, name, blocks, source);
-      if (parsed && target)
-        helps.push({ target: target.trim(), help: parsed });
-    }
-  }
-  for (const { target, help } of helps) {
-    const n = target.match(/\bnew\s*(\d+)\b/i);
-    const id = target.match(/\b(i\d+)\b/)?.[1];
-    const item = n ? newLines[Number(n[1]) - 1] : undefined;
-    if (item)
-      item.helps = withHelp(item.helps, help);
-    else if (!n && id)
-      helped.push({ id, help });
-  }
-  const asked = [];
-  for (const { id, target } of asks) {
-    const n = target.match(/\bnew\s*(\d+)\b/i);
-    const item = n ? added.indexOf(newLines[Number(n[1]) - 1]) : target.match(/\b(i\d+)\b/)?.[1];
-    if (item !== undefined && item !== -1)
-      asked.push({ id, item });
-  }
-  return seen === 0 ? null : { closed, added, helped, updated, asked, todos };
-}
-function isTakenUp(work, reply) {
-  const key = [...keyWords(work)];
-  const said = new Set(words2(reply ?? ""));
-  return key.length > 0 && key.filter((w) => said.has(w)).length * 2 >= key.length;
-}
-function withQuestionFromLabel(item) {
-  const { label, ask } = item;
-  if (item.from === "record" || !label || !isSentenceLabel(label) || !isOptionList(ask))
-    return item;
-  const listed = ask.split(SLASH_LIST).map((o) => o.trim());
-  return {
-    ...item,
-    label: null,
-    ask: label.trim(),
-    options: [...new Set([...listed, ...item.options].filter(Boolean))]
-  };
-}
-function todoAsk(work) {
-  return `Ready to start on ${work.replace(/[.?!\s]+$/, "")}?`;
-}
-function stepHelp(step) {
-  const value = step.trim();
-  if (/^https?:\/\//i.test(value))
-    return readHelp("link", value, null, [], null);
-  if (/^(?:\/|~\/|\.{1,2}\/)\S*$/.test(value))
-    return readHelp("open", value, null, [], null);
-  const isSentence = /^[A-Z][a-z]+\s+[a-z]/.test(value) || /[.!?]$/.test(value);
-  return value !== "" && !isSentence ? readHelp("terminal", value, null, [], null) : null;
-}
-
 // ../hooks/said.ts
 var SAID_CHARS = 600;
 var LEAD_CHARS = 240;
 var MIN_SHARED = 2;
 var MIN_ASK_SHARE = 0.4;
-var FENCE2 = /```[\s\S]*?(?:```|$)/g;
+var FENCE2 = /^[ \t]*```/;
+var CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 var keyStems = (text) => new Set([...keyWords(text)].map(stem));
 function plain(block) {
-  return block.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").split(`
+  return block.replace(CONTROL, "").split(`
 `).map((line) => line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/^\s*>\s?/, "").replace(/^(\s*)[-*+]\s+/, "$1\u2022 ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(^|[^\p{L}\p{N}*_])[*_]([^*_\n]+?)[*_](?![\p{L}\p{N}])/gu, "$1$2").trimEnd()).join(`
 `).trim();
 }
@@ -2369,14 +2400,49 @@ function clipped(text) {
   const cut = text.slice(0, SAID_CHARS - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2)).trimEnd()}\u2026`;
 }
+function blocksOf(reply) {
+  const out = [];
+  let prose = [];
+  let code = null;
+  const endProse = () => {
+    for (const b of prose.join(`
+`).split(/\n\s*\n/).map(plain))
+      if (b !== "")
+        out.push({ prose: b, text: b });
+    prose = [];
+  };
+  const endCode = (lines) => {
+    const text = lines.map((l) => l.replace(CONTROL, "").trimEnd()).join(`
+`).replace(/^\n+|\n+$/g, "");
+    const last = out.at(-1);
+    if (text && last)
+      last.text += `
+${text}`;
+  };
+  for (const line of reply.split(`
+`)) {
+    if (FENCE2.test(line) && code) {
+      endCode(code);
+      code = null;
+    } else if (FENCE2.test(line)) {
+      endProse();
+      code = [];
+    } else
+      (code ?? prose).push(line);
+  }
+  endProse();
+  if (code)
+    endCode(code);
+  return out;
+}
 function saidOf(reply, item) {
   const ask = keyStems(item.ask);
   const wanted = new Set([...ask, ...keyStems(item.options.join(" "))]);
-  const blocks = reply.replace(FENCE2, "").split(/\n\s*\n/).map(plain).filter((b) => b !== "");
+  const blocks = blocksOf(reply);
   let best = -1;
   let bestShared = 0;
   blocks.forEach((b, n) => {
-    const has = keyStems(b);
+    const has = keyStems(b.prose);
     const shared = [...wanted].filter((w) => has.has(w)).length;
     const askShare = ask.size === 0 ? 1 : [...ask].filter((w) => has.has(w)).length / ask.size;
     if (shared >= MIN_SHARED && askShare >= MIN_ASK_SHARE && shared > bestShared) {
@@ -2386,10 +2452,10 @@ function saidOf(reply, item) {
   });
   if (best < 0)
     return null;
-  const lead = blocks[best - 1];
+  const lead = blocks[best - 1]?.text;
   const passage = lead && lead.length <= LEAD_CHARS ? `${lead}
 
-${blocks[best]}` : blocks[best];
+${blocks[best].text}` : blocks[best].text;
   return clipped(passage);
 }
 function withSaid(items, reply, turn) {
@@ -10539,7 +10605,7 @@ function foldOf(line, isOpen, isSelected) {
     children: []
   };
 }
-function blocksOf(entries, d) {
+function blocksOf2(entries, d) {
   const { ui } = d;
   const selected = resolveSelected(linesOf(entries), ui.selectedId);
   const out = [];
@@ -10805,7 +10871,7 @@ function describePanel(screen, ui, now, size) {
     active: ui.tab,
     close: ui.isHelpShown ? null : { label: "Close", keys: ["esc"], variant: "quiet", isFocused: false, isOut: false, target: CLOSE_TARGET },
     banners: banners.map((b) => ({ tone: BANNER_TONES2[b.tone], lead: b.lead, body: b.body })),
-    body: page ? page.blocks : blocksOf(entries, { screen, ui, now }),
+    body: page ? page.blocks : blocksOf2(entries, { screen, ui, now }),
     actions,
     hints: footerHints(screen, ui, false).map((h) => ({
       keys: keycaps(h.key),

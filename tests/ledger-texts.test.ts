@@ -165,6 +165,26 @@ describe("the person's own commands", () => {
     expect(tasksRunBy(ledger, '  npm   login ').map(i => i.ask)).toEqual(['Sign in to npm'])
     expect(tasksRunBy(ledger, 'npm login --scope=@me')).toEqual([])
   })
+
+  test("a script's command closes a task that asks to run it, never one that asks to review it", () => {
+    const ledger = applyUpdate(
+      EMPTY,
+      parseReply(
+        [
+          'NEW: do | - | Run the sample chart script once | - | -',
+          'HELP: new 1 | open | scripts/render-chart.sh',
+          'NEW: do | - | Review render-chart.sh | - | -',
+          'HELP: new 2 | open | scripts/render-chart.sh',
+          'NEW: question | - | Should render-chart.sh run nightly? | Yes / No | -',
+          'HELP: new 3 | open | scripts/render-chart.sh',
+        ].join('\n'),
+      )!,
+      1,
+      1,
+    )
+    expect(tasksRunBy(ledger, 'scripts/render-chart.sh').map(i => i.ask)).toEqual(['Run the sample chart script once'])
+    expect(tasksRunBy(ledger, 'scripts/render-chart.sh --force')).toEqual([])
+  })
 })
 
 describe('the Herdr status line', () => {

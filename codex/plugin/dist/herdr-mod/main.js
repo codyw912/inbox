@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-05T18:58:13.384Z. 275708 characters follow.
+// Built at 2026-12-09T16:52:29.196Z. 277066 characters follow.
 
 // src/main.ts
 import { View, div as div9 } from "gpui-kit";
@@ -249,6 +249,84 @@ function closedAt(c) {
   return "closedAt" in c ? c.closedAt : c.at;
 }
 
+// ../hooks/gh.ts
+var GH_TIMEOUT_MS = 20000;
+var UNSTARTABLE_CODE = -1;
+
+// ../hooks/open-targets.ts
+function baseName(path) {
+  return path.replace(/\/+$/, "").split("/").pop() ?? path;
+}
+function localPath(raw, root, home) {
+  if (raw.startsWith("~/"))
+    return home + raw.slice(1);
+  if (raw.startsWith("/"))
+    return raw;
+  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
+}
+var SYSTEM_PLACE = { env: {}, openFiles: "system" };
+var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
+var SCRIPT = /\.(sh|bash|zsh|fish|command)$/i;
+function isScript(path) {
+  return SCRIPT.test(path.replace(/\/+$/, ""));
+}
+function scriptCommand(path) {
+  const written = path.replace(/\/+$/, "");
+  const named = written.includes("/") ? written : `./${written}`;
+  const home = named.startsWith("~/") ? "~/" : "";
+  const rest = named.slice(home.length);
+  return /^[\w@%+=:,./-]+$/.test(rest) ? named : `${home}'${rest.replaceAll("'", `'\\''`)}'`;
+}
+function openCommands(path, isFile, isExecutable) {
+  if (!isFile || isExecutable || isScript(path) || LAUNCHES.test(path))
+    return { argv: ["open", "-R", path], fallback: null };
+  return { argv: ["open", path], fallback: ["open", "-t", path] };
+}
+async function inTern(open, home, args) {
+  const r = await open(["tern", ...args]);
+  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
+  return isUnstarted ? open([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
+}
+function besideOf(path, { env, openFiles }, home, open) {
+  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
+  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
+  if (openFiles === "system")
+    return null;
+  if (block && openFiles !== "editor")
+    return () => inTern(open, home, ["open", "--preview", path]);
+  if (openFiles === "tern" || editor.length === 0)
+    return null;
+  const command = [...editor, path];
+  if (block)
+    return () => inTern(open, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
+  if (env.TMUX?.trim())
+    return () => open(["tmux", "split-window", "-h", "--", ...command]);
+  return null;
+}
+var OPEN_TIMEOUT_MS = 1e4;
+async function openTarget(run, probe, target, root, home, place) {
+  const open = (argv) => run(argv, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
+  const failure = (r) => r.stderr.trim() || `open exited ${r.code}`;
+  if (/^https?:\/\//.test(target)) {
+    const r = await open(["open", target]);
+    return r.code === 0 ? null : failure(r);
+  }
+  const path = localPath(target, root || "/", home);
+  const info = await probe.stat(path);
+  if (!info)
+    return "it no longer exists";
+  const isFile = info.isFile();
+  const isExecutable = isFile && await probe.isExecutable(path);
+  const { argv, fallback } = openCommands(path, isFile, isExecutable);
+  const isText = isFile && (!LAUNCHES.test(path) || isScript(path));
+  const beside = isText && besideOf(path, place, home, open);
+  if (beside && (await beside()).code === 0)
+    return null;
+  const r = await open(argv);
+  const retry = r.code !== 0 && fallback ? await open(fallback) : r;
+  return retry.code === 0 ? null : failure(retry);
+}
+
 // ../hooks/text.ts
 function clipLabel(text, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -313,6 +391,11 @@ function isOptionList(text) {
 }
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
+}
+var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
+var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
+function runsScript(item, path) {
+  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
 }
 function withQuestionFromLabel(item) {
   const { label, ask } = item;
@@ -925,72 +1008,6 @@ function took(ms) {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-// ../hooks/gh.ts
-var GH_TIMEOUT_MS = 20000;
-var UNSTARTABLE_CODE = -1;
-
-// ../hooks/open-targets.ts
-function baseName(path) {
-  return path.replace(/\/+$/, "").split("/").pop() ?? path;
-}
-function localPath(raw, root, home) {
-  if (raw.startsWith("~/"))
-    return home + raw.slice(1);
-  if (raw.startsWith("/"))
-    return raw;
-  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
-}
-var SYSTEM_PLACE = { env: {}, openFiles: "system" };
-var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
-function openCommands(path, isFile, isExecutable) {
-  if (!isFile || isExecutable || LAUNCHES.test(path))
-    return { argv: ["open", "-R", path], fallback: null };
-  return { argv: ["open", path], fallback: ["open", "-t", path] };
-}
-async function inTern(open, home, args) {
-  const r = await open(["tern", ...args]);
-  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
-  return isUnstarted ? open([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
-}
-function besideOf(path, { env, openFiles }, home, open) {
-  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
-  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
-  if (openFiles === "system")
-    return null;
-  if (block && openFiles !== "editor")
-    return () => inTern(open, home, ["open", "--preview", path]);
-  if (openFiles === "tern" || editor.length === 0)
-    return null;
-  const command = [...editor, path];
-  if (block)
-    return () => inTern(open, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
-  if (env.TMUX?.trim())
-    return () => open(["tmux", "split-window", "-h", "--", ...command]);
-  return null;
-}
-var OPEN_TIMEOUT_MS = 1e4;
-async function openTarget(run, probe, target, root, home, place) {
-  const open = (argv) => run(argv, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
-  const failure = (r) => r.stderr.trim() || `open exited ${r.code}`;
-  if (/^https?:\/\//.test(target)) {
-    const r = await open(["open", target]);
-    return r.code === 0 ? null : failure(r);
-  }
-  const path = localPath(target, root || "/", home);
-  const info = await probe.stat(path);
-  if (!info)
-    return "it no longer exists";
-  const isFile = info.isFile();
-  const isExecutable = isFile && await probe.isExecutable(path);
-  const { argv, fallback } = openCommands(path, isFile, isExecutable);
-  const beside = fallback && besideOf(path, place, home, open);
-  if (beside && (await beside()).code === 0)
-    return null;
-  const r = await open(argv);
-  const retry = r.code !== 0 && fallback ? await open(fallback) : r;
-  return retry.code === 0 ? null : failure(retry);
-}
-
 // ../hooks/press-messages.ts
 function findingBody(finding) {
   return [
@@ -1059,18 +1076,31 @@ function helpLabel(help, files) {
   const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(given) {
+function steps(item) {
+  const given = item.helps;
   const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
   const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
   const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open = helps.find((h) => h.kind === "open");
+  const single = (h) => {
+    if (h.kind !== "open" || !runsScript(item, h.path))
+      return [{ label: helpLabel(h, files), step: [h] }];
+    const name = files.get(trimmed(h.path)) ?? baseName(h.path);
+    const run = { kind: "terminal", command: scriptCommand(h.path), name };
+    return [
+      { label: helpLabel(run, files), step: [run] },
+      { label: helpLabel(h, files), step: [h] }
+    ];
+  };
   if (!copy || !open || copy.kind !== "copy" || open.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
-  return helps.filter((h) => h !== copy).map((h) => h === open ? {
-    label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
-    step: [copy, open]
-  } : { label: helpLabel(h, files), step: [h] });
+    return helps.flatMap(single);
+  return helps.filter((h) => h !== copy).flatMap((h) => h === open ? [
+    {
+      label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
+      step: [copy, open]
+    }
+  ] : single(h));
 }
 function prSteps(item, tracked) {
   const urls = new Map(tracked.map((pr) => [pr.ref, pr.url]));
@@ -1082,7 +1112,7 @@ function prSteps(item, tracked) {
   return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], new Map) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
-  return [...steps(item.helps), ...extraSteps];
+  return [...steps(item), ...extraSteps];
 }
 function stepIconKind(step) {
   if (!step)

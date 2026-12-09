@@ -33,17 +33,39 @@ export const SYSTEM_PLACE: OpenPlace = { env: {}, openFiles: 'system' }
 const LAUNCHES =
   /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i
 
+// Shell scripts, by name alone, so a step can offer the command that runs one without reading the disk.
+const SCRIPT = /\.(sh|bash|zsh|fish|command)$/i
+
+export function isScript(path: string): boolean {
+  return SCRIPT.test(path.replace(/\/+$/, ''))
+}
+
 /**
- * The system's commands that open a local path. A folder, an executable, or anything `open` would launch is shown in
- * Finder instead, with no `fallback`. A file opens in the app macOS assigns to its type, and `fallback` opens one with
- * no assigned app in the default text editor.
+ * The shell command that runs the script at `path`, as written: quoted when it needs quoting, with a leading `~/` left
+ * outside the quotes so the shell still expands it, and `./` before a bare name, which the shell would look up on
+ * `PATH`.
+ */
+export function scriptCommand(path: string): string {
+  const written = path.replace(/\/+$/, '')
+  const named = written.includes('/') ? written : `./${written}`
+  const home = named.startsWith('~/') ? '~/' : ''
+  const rest = named.slice(home.length)
+
+  return /^[\w@%+=:,./-]+$/.test(rest) ? named : `${home}'${rest.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * The system's commands that open a local path. A folder, an executable, a script, or anything `open` would launch is
+ * shown in Finder instead, with no `fallback`, since the app macOS assigns a script may run it. A file opens in the app
+ * macOS assigns to its type, and `fallback` opens one with no assigned app in the default text editor.
  */
 function openCommands(
   path: string,
   isFile: boolean,
   isExecutable: boolean,
 ): { argv: string[]; fallback: string[] | null } {
-  if (!isFile || isExecutable || LAUNCHES.test(path)) return { argv: ['open', '-R', path], fallback: null }
+  if (!isFile || isExecutable || isScript(path) || LAUNCHES.test(path))
+    return { argv: ['open', '-R', path], fallback: null }
 
   return { argv: ['open', path], fallback: ['open', '-t', path] }
 }
@@ -108,8 +130,10 @@ export async function fileStamp(
 const OPEN_TIMEOUT_MS = 10_000
 
 /**
- * Opens a link in the browser, or a path. A file opens beside the session as `place` says, and with the system's app
- * as `openCommands` decides when that fails or `place` names no way. Returns why it could not, or null.
+ * Opens a link in the browser, or a path. A file opens beside the session as `place` says, and with the system's app as
+ * `openCommands` decides when that fails or `place` names no way. A bundle or another file `open` would launch never
+ * opens beside, but an executable or a script does: a Tern block or an editor only shows it. Returns why it could not,
+ * or null.
  */
 export async function openTarget(
   run: Run,
@@ -131,7 +155,8 @@ export async function openTarget(
   const isFile = info.isFile()
   const isExecutable = isFile && (await probe.isExecutable(path))
   const { argv, fallback } = openCommands(path, isFile, isExecutable)
-  const beside = fallback && besideOf(path, place, home, open)
+  const isText = isFile && (!LAUNCHES.test(path) || isScript(path))
+  const beside = isText && besideOf(path, place, home, open)
   if (beside && (await beside()).code === 0) return null
   const r = await open(argv)
   const retry = r.code !== 0 && fallback ? await open(fallback) : r

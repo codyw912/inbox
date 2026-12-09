@@ -1,5 +1,6 @@
 import type { Help, Item, Ledger } from '../types'
 import { keyWords, recommendedOption, words } from './ask-match'
+import { isScript, scriptCommand } from './open-targets'
 import { codeBlocks, dash } from './text'
 
 const NL = '\n'
@@ -135,14 +136,31 @@ export function withHelp(helps: Help[], help: Help): Help[] {
   return isCovered || kept.length >= MAX_HELPS ? kept : [...kept, help]
 }
 
+// A task that asks the person to run something, and one that asks them to read or review a script instead.
+const RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i
+const INSPECT_ASK =
+  /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i
+
+/**
+ * Whether the step at `path` is a script that `item` asks the person to run: a task whose ask says to run, execute,
+ * launch or start something, and does not ask to review or read it. A script a question cites, or one a task asks to
+ * review, is there to read.
+ */
+export function runsScript(item: Pick<Item, 'kind' | 'ask'>, path: string): boolean {
+  return item.kind === 'task' && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask)
+}
+
 /**
  * The open tasks a shell command the person ran completes: those whose run or
- * sign-in step is that exact command, so nothing closes on a guess.
+ * sign-in step is that exact command, or whose script's Copy step copies it,
+ * so nothing closes on a guess.
  */
 export function tasksRunBy(ledger: Ledger, command: string): Item[] {
   const typed = squash(command)
+  const runs = (i: Item, h: Help): string[] =>
+    isCommand(h) ? [h.command] : h.kind === 'open' && runsScript(i, h.path) ? [scriptCommand(h.path)] : []
 
-  return ledger.items.filter(i => i.kind === 'task' && i.helps.some(h => isCommand(h) && squash(h.command) === typed))
+  return ledger.items.filter(i => i.kind === 'task' && i.helps.flatMap(h => runs(i, h)).some(c => squash(c) === typed))
 }
 
 function squash(command: string): string {

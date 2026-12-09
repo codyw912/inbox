@@ -310,6 +310,22 @@ function closedAt(c) {
   return "closedAt" in c ? c.closedAt : c.at;
 }
 
+// ../hooks/open-targets.ts
+function baseName(path) {
+  return path.replace(/\/+$/, "").split("/").pop() ?? path;
+}
+var SCRIPT = /\.(sh|bash|zsh|fish|command)$/i;
+function isScript(path) {
+  return SCRIPT.test(path.replace(/\/+$/, ""));
+}
+function scriptCommand(path) {
+  const written = path.replace(/\/+$/, "");
+  const named = written.includes("/") ? written : `./${written}`;
+  const home = named.startsWith("~/") ? "~/" : "";
+  const rest = named.slice(home.length);
+  return /^[\w@%+=:,./-]+$/.test(rest) ? named : `${home}'${rest.replaceAll("'", `'\\''`)}'`;
+}
+
 // ../hooks/reply-parse.ts
 var SLASH_LIST = /\s+\/\s+/;
 function isSentenceLabel(label) {
@@ -320,6 +336,11 @@ function isOptionList(text) {
 }
 function readKind(kind) {
   return kind === "task" || kind === "do" ? "task" : "question";
+}
+var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
+var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
+function runsScript(item, path) {
+  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
 }
 function withQuestionFromLabel(item) {
   const { label, ask } = item;
@@ -909,11 +930,6 @@ function inPrOrder(prs, ranked = []) {
   return [...prs].sort((a, b) => byPlace(a, b) || status.get(a) - status.get(b) || b.number - a.number || a.ref.localeCompare(b.ref));
 }
 
-// ../hooks/open-targets.ts
-function baseName(path) {
-  return path.replace(/\/+$/, "").split("/").pop() ?? path;
-}
-
 // ../hooks/help-steps.ts
 var trimmed = (path) => path.replace(/\/+$/, "");
 function fileNames(helps) {
@@ -932,18 +948,31 @@ function helpLabel(help, files) {
   const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(given) {
+function steps(item) {
+  const given = item.helps;
   const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
   const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
   const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open = helps.find((h) => h.kind === "open");
+  const single = (h) => {
+    if (h.kind !== "open" || !runsScript(item, h.path))
+      return [{ label: helpLabel(h, files), step: [h] }];
+    const name = files.get(trimmed(h.path)) ?? baseName(h.path);
+    const run = { kind: "terminal", command: scriptCommand(h.path), name };
+    return [
+      { label: helpLabel(run, files), step: [run] },
+      { label: helpLabel(h, files), step: [h] }
+    ];
+  };
   if (!copy || !open || copy.kind !== "copy" || open.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
-  return helps.filter((h) => h !== copy).map((h) => h === open ? {
-    label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
-    step: [copy, open]
-  } : { label: helpLabel(h, files), step: [h] });
+    return helps.flatMap(single);
+  return helps.filter((h) => h !== copy).flatMap((h) => h === open ? [
+    {
+      label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open.path))}`, 48),
+      step: [copy, open]
+    }
+  ] : single(h));
 }
 function prSteps(item, tracked) {
   const urls = new Map(tracked.map((pr) => [pr.ref, pr.url]));
@@ -955,7 +984,7 @@ function prSteps(item, tracked) {
   return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], new Map) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
-  return [...steps(item.helps), ...extraSteps];
+  return [...steps(item), ...extraSteps];
 }
 function stepIconKind(step) {
   if (!step)

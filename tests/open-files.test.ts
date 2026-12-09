@@ -11,15 +11,21 @@ const FOLDER: PathProbe = { stat: async () => ({ isFile: () => false }), isExecu
 const TERN = { TERN_PANE: '42' }
 const TMUX = { TMUX: '/tmp/tmux-1/default,1,0', EDITOR: 'nvim -p' }
 
-/** Opens `main.tf` in /repo, each command ending with the code `codes` gives its program, and returns the commands run. */
-async function opened(env: OpenPlace['env'], openFiles: OpenFiles, codes: Record<string, number> = {}, probe = FILE) {
+/** Opens `target` in /repo, each command ending with the code `codes` gives its program, and returns the commands run. */
+async function opened(
+  env: OpenPlace['env'],
+  openFiles: OpenFiles,
+  codes: Record<string, number> = {},
+  probe = FILE,
+  target = 'main.tf',
+) {
   const ran: string[][] = []
   const run: Run = async args => {
     ran.push(args)
     const code = codes[args.slice(0, 2).join(' ')] ?? codes[args[0]!] ?? 0
     return { code, stdout: '', stderr: code === 0 ? '' : `${args[0]} failed` }
   }
-  const error = await openTarget(run, probe, 'main.tf', '/repo', '/home/me', { env, openFiles })
+  const error = await openTarget(run, probe, target, '/repo', '/home/me', { env, openFiles })
 
   return { ran, error }
 }
@@ -79,6 +85,39 @@ test('a folder is still revealed in Finder', async () => {
     ran: [['open', '-R', '/repo/main.tf']],
     error: null,
   })
+})
+
+test('an executable or a script opens beside the session as text, and is revealed in Finder with no way there', async () => {
+  const RUNS: PathProbe = { ...FILE, isExecutable: async () => true }
+  expect((await opened(TERN, 'auto', {}, RUNS, 'render-chart.sh')).ran).toEqual([
+    ['tern', 'open', '--preview', '/repo/render-chart.sh'],
+  ])
+  expect((await opened(TERN, 'auto', {}, RUNS, 'bin/render-chart')).ran).toEqual([
+    ['tern', 'open', '--preview', '/repo/bin/render-chart'],
+  ])
+  expect((await opened(TMUX, 'auto', {}, FILE, 'deploy.command')).ran).toEqual([
+    ['tmux', 'split-window', '-h', '--', 'nvim', '-p', '/repo/deploy.command'],
+  ])
+  expect((await opened({ ...TERN, ...TMUX }, 'system', {}, RUNS, 'render-chart.sh')).ran).toEqual([
+    ['open', '-R', '/repo/render-chart.sh'],
+  ])
+  expect((await opened({}, 'auto', {}, RUNS, 'render-chart.sh')).ran).toEqual([['open', '-R', '/repo/render-chart.sh']])
+})
+
+test('a script that is not executable is still revealed, never opened in its app, when its Tern block fails', async () => {
+  expect(await opened(TERN, 'auto', { tern: 1 }, FILE, 'render-chart.sh')).toEqual({
+    ran: [
+      ['tern', 'open', '--preview', '/repo/render-chart.sh'],
+      ['open', '-R', '/repo/render-chart.sh'],
+    ],
+    error: null,
+  })
+  expect((await opened({}, 'auto', {}, FILE, 'render-chart.sh')).ran).toEqual([['open', '-R', '/repo/render-chart.sh']])
+})
+
+test('a file open would install or launch is still revealed in Finder, beside or not', async () => {
+  expect((await opened(TERN, 'auto', {}, FILE, 'Setup.pkg')).ran).toEqual([['open', '-R', '/repo/Setup.pkg']])
+  expect((await opened(TERN, 'auto', {}, FOLDER, 'Tool.app')).ran).toEqual([['open', '-R', '/repo/Tool.app']])
 })
 
 test('a failed Tern or tmux call falls back to the macOS app once, and its failure is the one reported', async () => {

@@ -438,6 +438,109 @@ function isLapsed(d) {
   return closedState(d) !== "handled";
 }
 
+// ../hooks/gh.ts
+var CANDIDATES = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+var GH_TIMEOUT_MS = 2e4;
+var UNSTARTABLE_CODE = -1;
+var TIMED_OUT_CODE = -2;
+function ghFinder(exec) {
+  let found = null;
+  return {
+    find: async () => {
+      if (found) return found;
+      for (const candidate of CANDIDATES) {
+        const r = await exec([candidate, "--version"], { cwd: "/", timeoutMs: 5e3 });
+        if (r.code !== UNSTARTABLE_CODE) {
+          found = candidate;
+          return found;
+        }
+      }
+      return null;
+    },
+    forget: () => {
+      found = null;
+    }
+  };
+}
+function ghIn(exec, bin, cwd, onUnstartable) {
+  return async (args) => {
+    const r = await exec([bin, ...args], { cwd: cwd || "/", timeoutMs: GH_TIMEOUT_MS });
+    if (r.code === UNSTARTABLE_CODE) onUnstartable();
+    return { exitCode: r.code, stdout: r.stdout, stderr: r.stderr };
+  };
+}
+
+// ../hooks/open-targets.ts
+function baseName(path) {
+  return path.replace(/\/+$/, "").split("/").pop() ?? path;
+}
+function localPath(raw, root, home) {
+  if (raw.startsWith("~/")) return home + raw.slice(1);
+  if (raw.startsWith("/")) return raw;
+  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
+}
+var SYSTEM_PLACE = { env: {}, openFiles: "system" };
+var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
+var SCRIPT = /\.(sh|bash|zsh|fish|command)$/i;
+function isScript(path) {
+  return SCRIPT.test(path.replace(/\/+$/, ""));
+}
+function scriptCommand(path) {
+  const written = path.replace(/\/+$/, "");
+  const named = written.includes("/") ? written : `./${written}`;
+  const home = named.startsWith("~/") ? "~/" : "";
+  const rest = named.slice(home.length);
+  return /^[\w@%+=:,./-]+$/.test(rest) ? named : `${home}'${rest.replaceAll("'", `'\\''`)}'`;
+}
+function openCommands(path, isFile, isExecutable) {
+  if (!isFile || isExecutable || isScript(path) || LAUNCHES.test(path))
+    return { argv: ["open", "-R", path], fallback: null };
+  return { argv: ["open", path], fallback: ["open", "-t", path] };
+}
+async function inTern(open2, home, args) {
+  const r = await open2(["tern", ...args]);
+  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
+  return isUnstarted ? open2([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
+}
+function besideOf(path, { env, openFiles }, home, open2) {
+  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
+  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
+  if (openFiles === "system") return null;
+  if (block && openFiles !== "editor") return () => inTern(open2, home, ["open", "--preview", path]);
+  if (openFiles === "tern" || editor.length === 0) return null;
+  const command = [...editor, path];
+  if (block) return () => inTern(open2, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
+  if (env.TMUX?.trim()) return () => open2(["tmux", "split-window", "-h", "--", ...command]);
+  return null;
+}
+async function fileStamp(stat9, target, root, home) {
+  if (/^https?:\/\//.test(target)) return null;
+  const path = localPath(target, root || "/", home);
+  const info = await stat9(path).catch(() => null);
+  return info?.isFile() ? { path, mtimeMs: info.mtimeMs } : null;
+}
+var OPEN_TIMEOUT_MS = 1e4;
+async function openTarget(run2, probe, target, root, home, place) {
+  const open2 = (argv2) => run2(argv2, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
+  const failure = (r2) => r2.stderr.trim() || `open exited ${r2.code}`;
+  if (/^https?:\/\//.test(target)) {
+    const r2 = await open2(["open", target]);
+    return r2.code === 0 ? null : failure(r2);
+  }
+  const path = localPath(target, root || "/", home);
+  const info = await probe.stat(path);
+  if (!info) return "it no longer exists";
+  const isFile = info.isFile();
+  const isExecutable = isFile && await probe.isExecutable(path);
+  const { argv, fallback } = openCommands(path, isFile, isExecutable);
+  const isText2 = isFile && (!LAUNCHES.test(path) || isScript(path));
+  const beside = isText2 && besideOf(path, place, home, open2);
+  if (beside && (await beside()).code === 0) return null;
+  const r = await open2(argv);
+  const retry = r.code !== 0 && fallback ? await open2(fallback) : r;
+  return retry.code === 0 ? null : failure(retry);
+}
+
 // ../hooks/text.ts
 var NL2 = "\n";
 var FENCE = /```[^\n]*\n([\s\S]*?)```/g;
@@ -566,6 +669,11 @@ function withHelp(helps, help) {
   const isCovered = kept.some((h) => helpTarget(h) === helpTarget(help));
   return isCovered || kept.length >= MAX_HELPS ? kept : [...kept, help];
 }
+var RUN_ASK = /\b(?:re-?run|run(?:s|ning)?|execut(?:e|es|ing)|launch(?:es|ing)?|start(?:s|ing)?)\b/i;
+var INSPECT_ASK = /\b(?:review(?:s|ing)?|re-?read(?:s|ing)?|read(?:s|ing)?|inspect(?:s|ing)?|audit(?:s|ing)?|proofread|look (?:at|over|through)|go (?:over|through)|check (?:the|this|that) script)\b/i;
+function runsScript(item, path) {
+  return item.kind === "task" && isScript(path) && RUN_ASK.test(item.ask) && !INSPECT_ASK.test(item.ask);
+}
 var KEY_LINE = /^\s*[-*]?\s*(?:(NONE)(?::|\s|$)|(CLOSED|FIXED|ASKED|NEW|UPDATE|HELP|TODO)\s*:)\s*(.*)$/;
 function keyOf(line) {
   const m = KEY_LINE.exec(line);
@@ -690,10 +798,11 @@ var SAID_CHARS = 600;
 var LEAD_CHARS = 240;
 var MIN_SHARED = 2;
 var MIN_ASK_SHARE = 0.4;
-var FENCE2 = /```[\s\S]*?(?:```|$)/g;
+var FENCE2 = /^[ \t]*```/;
+var CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 var keyStems = (text2) => new Set([...keyWords(text2)].map(stem));
 function plain(block) {
-  return block.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").split("\n").map(
+  return block.replace(CONTROL, "").split("\n").map(
     (line) => line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/^\s*>\s?/, "").replace(/^(\s*)[-*+]\s+/, "$1\u2022 ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/`([^`]*)`/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(^|[^\p{L}\p{N}*_])[*_]([^*_\n]+?)[*_](?![\p{L}\p{N}])/gu, "$1$2").trimEnd()
   ).join("\n").trim();
 }
@@ -702,14 +811,42 @@ function clipped(text2) {
   const cut = text2.slice(0, SAID_CHARS - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2)).trimEnd()}\u2026`;
 }
+function blocksOf(reply) {
+  const out = [];
+  let prose = [];
+  let code = null;
+  const endProse = () => {
+    for (const b of prose.join("\n").split(/\n\s*\n/).map(plain))
+      if (b !== "") out.push({ prose: b, text: b });
+    prose = [];
+  };
+  const endCode = (lines) => {
+    const text2 = lines.map((l) => l.replace(CONTROL, "").trimEnd()).join("\n").replace(/^\n+|\n+$/g, "");
+    const last = out.at(-1);
+    if (text2 && last) last.text += `
+${text2}`;
+  };
+  for (const line of reply.split("\n")) {
+    if (FENCE2.test(line) && code) {
+      endCode(code);
+      code = null;
+    } else if (FENCE2.test(line)) {
+      endProse();
+      code = [];
+    } else (code ?? prose).push(line);
+  }
+  endProse();
+  if (code) endCode(code);
+  return out;
+}
 function saidOf(reply, item) {
   const ask = keyStems(item.ask);
   const wanted = /* @__PURE__ */ new Set([...ask, ...keyStems(item.options.join(" "))]);
-  const blocks = reply.replace(FENCE2, "").split(/\n\s*\n/).map(plain).filter((b) => b !== "");
+  const blocks = blocksOf(reply);
   let best = -1;
   let bestShared = 0;
   blocks.forEach((b, n) => {
-    const has = keyStems(b);
+    const has = keyStems(b.prose);
     const shared = [...wanted].filter((w) => has.has(w)).length;
     const askShare = ask.size === 0 ? 1 : [...ask].filter((w) => has.has(w)).length / ask.size;
     if (shared >= MIN_SHARED && askShare >= MIN_ASK_SHARE && shared > bestShared) {
@@ -718,10 +855,10 @@ function saidOf(reply, item) {
     }
   });
   if (best < 0) return null;
-  const lead = blocks[best - 1];
+  const lead = blocks[best - 1]?.text;
   const passage = lead && lead.length <= LEAD_CHARS ? `${lead}
 
-${blocks[best]}` : blocks[best];
+${blocks[best].text}` : blocks[best].text;
   return clipped(passage);
 }
 function withSaid(items, reply, turn) {
@@ -1629,96 +1766,6 @@ function numberList(prs) {
   return numbers.length === 0 ? last ?? "" : `${numbers.join(", ")} and ${last}`;
 }
 
-// ../hooks/gh.ts
-var CANDIDATES = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
-var GH_TIMEOUT_MS = 2e4;
-var UNSTARTABLE_CODE = -1;
-var TIMED_OUT_CODE = -2;
-function ghFinder(exec) {
-  let found = null;
-  return {
-    find: async () => {
-      if (found) return found;
-      for (const candidate of CANDIDATES) {
-        const r = await exec([candidate, "--version"], { cwd: "/", timeoutMs: 5e3 });
-        if (r.code !== UNSTARTABLE_CODE) {
-          found = candidate;
-          return found;
-        }
-      }
-      return null;
-    },
-    forget: () => {
-      found = null;
-    }
-  };
-}
-function ghIn(exec, bin, cwd, onUnstartable) {
-  return async (args) => {
-    const r = await exec([bin, ...args], { cwd: cwd || "/", timeoutMs: GH_TIMEOUT_MS });
-    if (r.code === UNSTARTABLE_CODE) onUnstartable();
-    return { exitCode: r.code, stdout: r.stdout, stderr: r.stderr };
-  };
-}
-
-// ../hooks/open-targets.ts
-function baseName(path) {
-  return path.replace(/\/+$/, "").split("/").pop() ?? path;
-}
-function localPath(raw, root, home) {
-  if (raw.startsWith("~/")) return home + raw.slice(1);
-  if (raw.startsWith("/")) return raw;
-  return `${root.replace(/\/$/, "")}/${raw.replace(/^\.\//, "")}`;
-}
-var SYSTEM_PLACE = { env: {}, openFiles: "system" };
-var LAUNCHES = /\.(app|command|tool|terminal|workflow|scpt|scptd|applescript|pkg|mpkg|dmg|webloc|inetloc|fileloc|prefpane|kext)$/i;
-function openCommands(path, isFile, isExecutable) {
-  if (!isFile || isExecutable || LAUNCHES.test(path)) return { argv: ["open", "-R", path], fallback: null };
-  return { argv: ["open", path], fallback: ["open", "-t", path] };
-}
-async function inTern(open2, home, args) {
-  const r = await open2(["tern", ...args]);
-  const isUnstarted = r.code === UNSTARTABLE_CODE || r.code === 127;
-  return isUnstarted ? open2([`${home.replace(/\/+$/, "")}/.local/bin/tern`, ...args]) : r;
-}
-function besideOf(path, { env, openFiles }, home, open2) {
-  const block = env.TERN_PANE?.trim() || env.TERN_WINDOW_PANE?.trim();
-  const editor = (env.VISUAL?.trim() || env.EDITOR?.trim() || "").split(/\s+/).filter(Boolean);
-  if (openFiles === "system") return null;
-  if (block && openFiles !== "editor") return () => inTern(open2, home, ["open", "--preview", path]);
-  if (openFiles === "tern" || editor.length === 0) return null;
-  const command = [...editor, path];
-  if (block) return () => inTern(open2, home, ["split", env.TERN_PANE?.trim() || "@focused", "right", "--", ...command]);
-  if (env.TMUX?.trim()) return () => open2(["tmux", "split-window", "-h", "--", ...command]);
-  return null;
-}
-async function fileStamp(stat9, target, root, home) {
-  if (/^https?:\/\//.test(target)) return null;
-  const path = localPath(target, root || "/", home);
-  const info = await stat9(path).catch(() => null);
-  return info?.isFile() ? { path, mtimeMs: info.mtimeMs } : null;
-}
-var OPEN_TIMEOUT_MS = 1e4;
-async function openTarget(run2, probe, target, root, home, place) {
-  const open2 = (argv2) => run2(argv2, { cwd: "/", timeoutMs: OPEN_TIMEOUT_MS });
-  const failure = (r2) => r2.stderr.trim() || `open exited ${r2.code}`;
-  if (/^https?:\/\//.test(target)) {
-    const r2 = await open2(["open", target]);
-    return r2.code === 0 ? null : failure(r2);
-  }
-  const path = localPath(target, root || "/", home);
-  const info = await probe.stat(path);
-  if (!info) return "it no longer exists";
-  const isFile = info.isFile();
-  const isExecutable = isFile && await probe.isExecutable(path);
-  const { argv, fallback } = openCommands(path, isFile, isExecutable);
-  const beside = fallback && besideOf(path, place, home, open2);
-  if (beside && (await beside()).code === 0) return null;
-  const r = await open2(argv);
-  const retry = r.code !== 0 && fallback ? await open2(fallback) : r;
-  return retry.code === 0 ? null : failure(retry);
-}
-
 // ../hooks/clients-omp.ts
 var OMP_SUPPORT = {
   "catch-up": { kind: "full" },
@@ -2167,19 +2214,30 @@ function helpLabel(help, files) {
   const label = help.kind === "open" ? `Open ${files.get(trimmed(help.path)) ?? baseName(help.path)}` : help.kind === "copy" ? `Copy ${help.name ?? "snippet"}` : help.kind === "run" ? `Run ${help.name ?? help.command}` : help.kind === "terminal" ? `Copy ${help.name ?? help.command}` : `Open ${help.name ?? new URL(help.url).host}`;
   return clipLabel(label, 32);
 }
-function steps(given) {
+function steps(item) {
+  const given = item.helps;
   const keys = given.map((h) => JSON.stringify(h.kind === "open" ? { kind: h.kind, path: trimmed(h.path) } : h));
   const helps = given.filter((_, n) => keys.indexOf(keys[n]) === n);
   const files = fileNames(helps);
   const copy = helps.find((h) => h.kind === "copy");
   const open2 = helps.find((h) => h.kind === "open");
-  if (!copy || !open2 || copy.kind !== "copy" || open2.kind !== "open")
-    return helps.map((h) => ({ label: helpLabel(h, files), step: [h] }));
-  return helps.filter((h) => h !== copy).map(
-    (h) => h === open2 ? {
-      label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open2.path))}`, 48),
-      step: [copy, open2]
-    } : { label: helpLabel(h, files), step: [h] }
+  const single = (h) => {
+    if (h.kind !== "open" || !runsScript(item, h.path)) return [{ label: helpLabel(h, files), step: [h] }];
+    const name = files.get(trimmed(h.path)) ?? baseName(h.path);
+    const run2 = { kind: "terminal", command: scriptCommand(h.path), name };
+    return [
+      { label: helpLabel(run2, files), step: [run2] },
+      { label: helpLabel(h, files), step: [h] }
+    ];
+  };
+  if (!copy || !open2 || copy.kind !== "copy" || open2.kind !== "open") return helps.flatMap(single);
+  return helps.filter((h) => h !== copy).flatMap(
+    (h) => h === open2 ? [
+      {
+        label: clipLabel(`Copy ${copy.name ?? "snippet"} and open ${files.get(trimmed(open2.path))}`, 48),
+        step: [copy, open2]
+      }
+    ] : single(h)
   );
 }
 function prSteps(item, tracked) {
@@ -2192,7 +2250,7 @@ function prSteps(item, tracked) {
   return links.length === 0 ? [] : [{ label: links.length === 1 ? helpLabel(links[0], /* @__PURE__ */ new Map()) : `Open ${links.length} PRs`, step: links }];
 }
 function stepsOf(item, extraSteps) {
-  return [...steps(item.helps), ...extraSteps];
+  return [...steps(item), ...extraSteps];
 }
 function stepIconKind(step) {
   if (!step) return void 0;
@@ -8269,7 +8327,7 @@ var literalValue = (literal) => {
 };
 var PATCH_ARGUMENT = /tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*")/;
 var COMMAND_ARGUMENT = /\bcmd:\s*("(?:[^"\\]|\\.)*")(?=\s*[,})])/;
-var scriptCommand = (input) => literalValue(COMMAND_ARGUMENT.exec(input)?.[1]) ?? "";
+var scriptCommand2 = (input) => literalValue(COMMAND_ARGUMENT.exec(input)?.[1]) ?? "";
 var COMMAND_CALL = /\bexec_command\b/g;
 var COMMAND_ARGUMENTS = new RegExp(COMMAND_ARGUMENT.source, "g");
 var STRING_LITERALS = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
@@ -8292,7 +8350,7 @@ function callLines(p, hasCommandRows, cwd) {
   if (p.type === "custom_tool_call" && name === "exec") {
     const input = textOf2(p.input);
     const patch = literalValue(PATCH_ARGUMENT.exec(input)?.[1]);
-    const command = scriptCommand(input);
+    const command = scriptCommand2(input);
     return [...patch ? editLines(patch, cwd) : [], ...command && !hasCommandRows ? shellLines(command) : []];
   }
   if (p.type !== "function_call") return [];
@@ -8377,14 +8435,14 @@ function unranCalls(rows) {
     if (row.type !== "response_item") continue;
     const callId = textOf2(p.call_id);
     let block = { commands: [], lines: [] };
-    const isScript = p.type === "custom_tool_call" && p.name === "exec";
+    const isScript2 = p.type === "custom_tool_call" && p.name === "exec";
     if (p.type === "function_call" || p.type === "local_shell_call" || p.type === "custom_tool_call") {
       if (openCalls.size > 0) scripts.forEach((script) => script.isShared = true);
-      if (isScript) {
+      if (isScript2) {
         const commands = scriptCommands(textOf2(p.input));
         scripts.set(callId, { commands, recorded: /* @__PURE__ */ new Set(), declined: /* @__PURE__ */ new Set(), isShared: openCalls.size > 0 });
       }
-      const command = isScript ? "" : callCommand(p);
+      const command = isScript2 ? "" : callCommand(p);
       if (command !== "" && callId !== "") callCommands.set(callId, command);
       openCalls.add(callId);
     } else if (p.type === "function_call_output") {

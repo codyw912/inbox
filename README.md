@@ -333,7 +333,7 @@ uses, and holds the same things as the Claude Code request.
 |---|---|
 | `gh` | To fill the PRs tab |
 | `open` | When you press a button that opens a link, file or folder |
-| `test -x` | Before opening a file. An executable file is shown in Finder, not run. |
+| `test -x` | Before opening a file. An executable shows as text or in Finder, never run. |
 | `herdr pane report-metadata` | Only inside a Herdr pane, to show what waits on you and each tab's count in Herdr's sidebar |
 
 **Messages it sends as you.** When you press an answer or action button, the

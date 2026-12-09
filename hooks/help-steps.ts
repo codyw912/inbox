@@ -1,8 +1,9 @@
 import type { Help, Item } from '../types'
-import { baseName } from './open-targets'
+import { baseName, scriptCommand } from './open-targets'
 import { messages } from './press-messages'
 import type { Effect } from './press-reducer'
 import { namedPrs, parseRef } from './prs'
+import { runsScript } from './reply-parse'
 import { clipLabel } from './text'
 
 const trimmed = (path: string) => path.replace(/\/+$/, '')
@@ -40,25 +41,40 @@ function helpLabel(help: Help, files: Map<string, string>): string {
 
 export type HelpStep = { label: string; step: Help[] }
 
-/** One step for each help, with a help the agent gave twice shown once. */
-function steps(given: Help[]): HelpStep[] {
+/**
+ * One step for each of `item`'s helps, with a help the agent gave twice shown once. A script the task asks the person to
+ * run gives two: Copy, which copies the command that runs it, first, then Open, to read it.
+ */
+function steps(item: Item): HelpStep[] {
+  const given = item.helps
   const keys = given.map(h => JSON.stringify(h.kind === 'open' ? { kind: h.kind, path: trimmed(h.path) } : h))
   const helps = given.filter((_, n) => keys.indexOf(keys[n]!) === n)
   const files = fileNames(helps)
   const copy = helps.find(h => h.kind === 'copy')
   const open = helps.find(h => h.kind === 'open')
-  if (!copy || !open || copy.kind !== 'copy' || open.kind !== 'open')
-    return helps.map(h => ({ label: helpLabel(h, files), step: [h] }))
+  const single = (h: Help): HelpStep[] => {
+    if (h.kind !== 'open' || !runsScript(item, h.path)) return [{ label: helpLabel(h, files), step: [h] }]
+    const name = files.get(trimmed(h.path)) ?? baseName(h.path)
+    const run: Help = { kind: 'terminal', command: scriptCommand(h.path), name }
+
+    return [
+      { label: helpLabel(run, files), step: [run] },
+      { label: helpLabel(h, files), step: [h] },
+    ]
+  }
+  if (!copy || !open || copy.kind !== 'copy' || open.kind !== 'open') return helps.flatMap(single)
 
   return helps
     .filter(h => h !== copy)
-    .map(h =>
+    .flatMap(h =>
       h === open
-        ? {
-            label: clipLabel(`Copy ${copy.name ?? 'snippet'} and open ${files.get(trimmed(open.path))}`, 48),
-            step: [copy, open],
-          }
-        : { label: helpLabel(h, files), step: [h] },
+        ? [
+            {
+              label: clipLabel(`Copy ${copy.name ?? 'snippet'} and open ${files.get(trimmed(open.path))}`, 48),
+              step: [copy, open],
+            },
+          ]
+        : single(h),
     )
 }
 
@@ -80,7 +96,7 @@ export function prSteps(item: Item, tracked: TrackedPr[]): HelpStep[] {
 }
 
 export function stepsOf(item: Item, extraSteps: HelpStep[]): HelpStep[] {
-  return [...steps(item.helps), ...extraSteps]
+  return [...steps(item), ...extraSteps]
 }
 
 export function stepIconKind(step: HelpStep | undefined): 'run' | 'copy' | 'open' | undefined {
