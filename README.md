@@ -147,8 +147,8 @@ Questions the agent asked you, and tasks only you can do.
 
 After each reply, a model records each question the agent asked, with its
 possible answers, the agent's recommended answer first.
-Answers go together once nothing else waits on you, or now with Send answers
-(`s`). `{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
+Answers and replies go together once nothing waits on you, or with Send
+answers (`s`). `{"answers": "each"}` in `~/.config/inbox/config.json` sends each alone.
 `{"undoSeconds": 5}` gives each answer 5 s of Undo.
 `{"openFiles": "auto"}` opens an Open step's file in a Tern block, else `$EDITOR`
 in tmux, else its app; `"tern"`, `"editor"` or `"system"` picks one. Once you

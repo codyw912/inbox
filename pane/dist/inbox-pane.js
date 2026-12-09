@@ -1570,7 +1570,7 @@ function feedbackOf(id, last, note, turns, now, reportedAt) {
   if (!last || last.kind === "local")
     return null;
   const delivery = last.delivery;
-  const pending = pendingDeliveryAt(last, now);
+  const pending = last.kind === "handoff" && isBatchedHeld(last) ? "batched" : pendingDeliveryAt(last, now);
   if (pending === "queued" || pending === "unconfirmed" || pending === "batched")
     return {
       is: pending === "batched" ? "queued" : pending,
@@ -2718,6 +2718,22 @@ function inboxView({
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };
+    if (last?.delivery?.state === "held" && ledger.items.some((i) => i.id === id)) {
+      const canUndo = last.delivery.until > now;
+      if (!last.undoMs || !isInPlace(id, last.at, canUndo, last))
+        return { is: "handedOff" };
+      return {
+        is: "settled",
+        label: last.reply === undefined ? last.text : doneLabel(last),
+        at: last.at,
+        canUndo,
+        offersUndo: true,
+        undoMs: last.undoMs,
+        delivery: pendingDeliveryAt(last, now),
+        closedAs: "handled",
+        ...last.reply !== undefined ? { reply: last.reply } : {}
+      };
+    }
     return isHandedOff(last, turns) ? { is: "handedOff" } : { is: "open" };
   };
   const heldAnswers = heldAnswerCount(lastActions);

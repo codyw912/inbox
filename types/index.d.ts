@@ -330,10 +330,11 @@ export type LastAction = {
  * queued after sending, unconfirmed when an identical arrival cannot identify its press, arrived when identified,
  * or failed when it will not enter. A held answer with `isBatched` goes with the session's other answers as one
  * message, once every Undo in it has ended and nothing else waits on the person, or when the person sends the answers.
- * One without it, as a Fix or an answer a build before batches saved, goes alone when its Undo ends.
+ * One without it, as a Fix or an answer a build before batches saved, goes alone when its Undo ends. A task's held
+ * Send edits keeps the `edits` it names, which count as read once it reaches the agent.
  */
 export type Delivery =
-  | { state: 'held'; message: string; until: number; by: Press | null; isBatched?: true }
+  | { state: 'held'; message: string; until: number; by: Press | null; isBatched?: true; edits?: OpenedFile[] }
   | { state: 'queued'; message: string; id?: string }
   | { state: 'unconfirmed'; message: string; id?: string }
   | { state: 'arrived' }

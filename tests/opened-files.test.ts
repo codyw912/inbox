@@ -104,12 +104,15 @@ test("on a question, Send edits closes it as answered and its message waits in t
   expect(sent[0]).toContain(`\`${PLAN}\``)
 })
 
-test('on a task, Send edits sends at once, the task stays open, and its edits clear once delivery is accepted', async () => {
-  const { host, times, sent, id, row, pressOf, run } = await filesHost('task')
+test('on a task, Send edits goes once its Undo ends, the task stays open, and its edits clear once delivery is accepted', async () => {
+  const { host, clock, times, sent, id, row, pressOf, run } = await filesHost('task')
   await run('step')
   times.set(PLAN, 9_000)
   await checkOpenedFiles(host)
   await run('send-edits')
+  expect(sent).toEqual([])
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
 
   expect(sent).toHaveLength(1)
   expect(sent[0]).toContain(`\`${PLAN}\``)
@@ -129,11 +132,13 @@ test('on a task, Send edits sends at once, the task stays open, and its edits cl
 })
 
 test("on a task, a refused Send edits keeps the file's edits to send again", async () => {
-  const { host, times, sent, pressOf, run } = await filesHost('task', 'rejected')
+  const { host, clock, times, sent, pressOf, run } = await filesHost('task', 'rejected')
   await run('step')
   times.set(PLAN, 9_000)
   await checkOpenedFiles(host)
   await run('send-edits')
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
 
   expect(sent).toHaveLength(1)
   expect(await pressOf('send-edits')).toBeDefined()

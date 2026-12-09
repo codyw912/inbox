@@ -113,7 +113,7 @@ export type PressContext = PressTexts & {
   answerHold?: AnswerHold
   localPressId?: string
   /** The pressed row's files the person edited since they opened them, which Send edits names. */
-  edited?: readonly Pick<OpenedFile, 'path' | 'name'>[]
+  edited?: readonly OpenedFile[]
 }
 
 /** How long Undo can take an answer back, from the person's `undoSeconds`, and how long its message waits to leave. */
@@ -121,7 +121,8 @@ export type AnswerHold = { undoMs: number; holdMs: number }
 
 /**
  * `last` with its message held for `holdMs`, until Undo ends. Nothing leaves until the host releases it. An answer
- * keeps how long its Undo lasts, which its delivery no longer says once it leaves.
+ * keeps how long its Undo lasts, which its delivery no longer says once it leaves. A task's Send edits keeps the
+ * `edits` it names, which count as read once it reaches the agent.
  */
 function held(
   last: LastAction,
@@ -129,10 +130,12 @@ function held(
   by: Press | null,
   now: number,
   hold: { holdMs: number; undoMs?: number },
+  edits?: readonly OpenedFile[],
 ): LastAction {
   const undo = hold.undoMs === undefined ? {} : { undoMs: hold.undoMs }
+  const named = edits === undefined ? {} : { edits: [...edits] }
 
-  return { ...last, ...undo, delivery: { state: 'held', message, until: now + hold.holdMs, by } }
+  return { ...last, ...undo, delivery: { state: 'held', message, until: now + hold.holdMs, by, ...named } }
 }
 
 /** How the question that asked for a finding closes when the person presses the finding's Fix. */
@@ -145,6 +148,14 @@ export function isHeldSend(last: LastAction | undefined): boolean {
 /** Whether row `last`'s answer waits to go with the session's other answers as one message. */
 export function isBatchedHeld(last: LastAction | undefined): boolean {
   return last?.delivery?.state === 'held' && last.delivery.isBatched === true
+}
+
+/**
+ * Whether a second press on row `last` takes its message's place in the batch, as Undo and then that press would: an
+ * answer to a question's does. A task's held reply does not, so a second press on the task sends the reply first.
+ */
+export function isReplacedInBatch(last: LastAction | undefined): boolean {
+  return isBatchedHeld(last) && last?.kind === 'mark'
 }
 
 /** How many answers wait to go together, which the band and the Send answers button count. */
@@ -173,7 +184,10 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
     }
     if (isOpenFinding && last?.action === 'address' && !last.isKept)
       return { ...unchanged, last: { ...last, isKept: true } }
-    if (ledger.items.some(i => i.id === p.id) || isOpenFinding) return stale
+    // A task's reply held to go with the answers leaves the task open, so its Undo drops only the reply.
+    const isOpenItem = ledger.items.some(i => i.id === p.id)
+    if (isOpenItem && isHeldSend(last)) return { ...unchanged, dropLast: true }
+    if (isOpenItem || isOpenFinding) return stale
     const closed = ledger.closed.findLast(c => c.id === p.id)
     const isHeldAnswer = closed?.how === 'answered' && isHeldSend(last) && last?.at === closed.at
     if (closed?.item && isHeldAnswer)
@@ -239,15 +253,29 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
     ),
     effects: [],
   })
+  // In the together mode a reply to a task, and its Send edits, wait with the person's answers. The task stays open.
+  const heldReply = (message: string, label?: string, edits?: readonly OpenedFile[]): PressResult => ({
+    ledger,
+    last: held(
+      label === undefined ? record('handoff') : { ...record('handoff'), text: label },
+      message,
+      null,
+      ctx.now,
+      ctx.answerHold ?? ctx,
+      edits,
+    ),
+    effects: [],
+  })
   switch (p.action) {
     case 'answer':
       return item.options.includes(p.option) ? answered(p.option) : stale
     case 'type': {
       const words = p.text.trim()
       if (!words) return unchanged
-      // A typed answer to a question waits with the person's other answers, as a pressed one does.
-      if (item.kind === 'question' && ctx.holdsTypedAnswers && !isQuestionBack(words, item.options))
-        return answered(words)
+      // A typed answer to a question waits with the person's other answers, as a pressed one does, and so does a reply
+      // to a task. A question back goes at once.
+      if (ctx.holdsTypedAnswers && !isQuestionBack(words, item.options))
+        return item.kind === 'question' ? answered(words) : heldReply(messages.taskReply(item, words))
       const text = item.kind === 'question' ? answerMessage(item, words) : messages.taskReply(item, words)
       return { ledger, last: record('handoff'), effects: [{ kind: 'send', text, by: null }] }
     }
@@ -271,11 +299,10 @@ export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPres
         edited.map(f => f.path),
       )
       // Edits answer a question, so they wait with the person's other answers. A task stays open for the agent to close.
-      if (item.kind === 'question') {
-        const outcome = `Edited ${edited.map(f => f.name).join(', ')}`
-        return answered(outcome, answerMessage(item, words), outcome)
-      }
+      const outcome = `Edited ${edited.map(f => f.name).join(', ')}`
+      if (item.kind === 'question') return answered(outcome, answerMessage(item, words), outcome)
       const text = messages.taskReply(item, words)
+      if (ctx.holdsTypedAnswers) return heldReply(text, outcome, edited)
       return { ledger, last: record('handoff'), effects: [{ kind: 'send', text, by: null }] }
     }
     case 'done':

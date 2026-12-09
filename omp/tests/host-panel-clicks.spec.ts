@@ -45,7 +45,7 @@ test("in Tern, a long reply's label is cut beside its row's title, so the title 
   const reply = 'The ferns need less water than the basil, so give them half and check the soil after two days'
   press(panel, 't', ...reply.split(''), 'enter')
   const all = (n: DrawnNode): DrawnNode[] => [n, ...n.children().flatMap(all)]
-  const head = () => all(panel).find(n => n.children().some(c => /reply:/i.test(spansText(c))))
+  const head = () => all(panel).find(n => n.children().some(c => /repl(?:y|ied):/i.test(spansText(c))))
   await until(() => head() !== undefined)
   const [title, tail] = head()!.children()
   expect(spansText(title!)).toContain('Water the plants')

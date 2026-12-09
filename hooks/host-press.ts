@@ -21,7 +21,7 @@ import { finishedResult, withResult, runSends, runLocalEffects } from './press-e
 import { rerunRun } from './host-prs'
 import { refreshProblem } from './pr-refresh'
 import type { EffectHost } from './press-effects'
-import { recordPress, pendingResult, localLast, withLasts, isHeldSend, isBatchedHeld } from './pressed'
+import { recordPress, pendingResult, localLast, withLasts, isHeldSend, isReplacedInBatch } from './pressed'
 import type { AnswerHold } from './pressed'
 import { nextHeldWakeAt, releaseHeldSendEarly, releaseHeldSends, sendHeldAnswers, withBatch } from './held-sends'
 import { DEFAULT_ANSWER_SETTINGS } from './answers-setting'
@@ -250,7 +250,8 @@ function staleSend(): StartedPress {
 
 /**
  * `s` with row `p`'s answer taken back as Undo takes it, while it waits to go with the session's other answers, so
- * `p` replaces it in the batch and nothing leaves. A press on a row held alone sends its message first instead.
+ * `p` replaces it in the batch and nothing leaves. A press on a row held alone, or on a task whose reply waits, sends
+ * its message first instead.
  */
 function withBatchedUndone<S extends Session>(
   s: S,
@@ -259,7 +260,7 @@ function withBatchedUndone<S extends Session>(
   drawn: { settleWindowMs: number; holds: Holds },
   texts: PressHost<S>,
 ): S {
-  if (isPrPress(p) || p.action === 'undo' || !isBatchedHeld(s.lastActions[p.id])) return s
+  if (isPrPress(p) || p.action === 'undo' || !isReplacedInBatch(s.lastActions[p.id])) return s
   const r = pressOn(s, { action: 'undo', id: p.id }, at, drawn, texts)
   if ('stale' in r) return s
 
@@ -466,12 +467,12 @@ export async function startPress<S extends Session>(
       } catch {
         isUnconfirmed = true
       }
-      // A task's edits count as read once they reached the agent. A question's wait with its answer, which Undo takes back.
+      // A task's edits sent at once count as read once they reached the agent. Held ones count once their release does.
       if (isSendEdits && isSent) await host.update(s => withEditsSent(s, rowId, pressed.edits ?? []))
       const stamps = isStep ? await stampOpens(host, r.effects) : []
       const local = await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result)
       await recordOpened(host, rowId, stamps, local)
-      // A press that closed the last question or task left open sends the answers that waited for it.
+      // A press that closed or replied to the last question or task left open sends the answers that waited for it.
       await releaseHeldSends(host)
 
       const isDone = !isPrPress(p) && p.action === 'done'

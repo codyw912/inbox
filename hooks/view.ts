@@ -267,6 +267,24 @@ export function inboxView({
         delivery: pendingDeliveryAt(last, now),
         closedAs: 'handled',
       }
+    // A task's reply waiting to go with the answers reads in place as a typed answer does while it offers Undo. With no
+    // Undo it stays where it was, reading that it waits for the answers.
+    if (last?.delivery?.state === 'held' && ledger.items.some(i => i.id === id)) {
+      const canUndo = last.delivery.until > now
+      if (!last.undoMs || !isInPlace(id, last.at, canUndo, last)) return { is: 'handedOff' }
+
+      return {
+        is: 'settled',
+        label: last.reply === undefined ? last.text : doneLabel(last),
+        at: last.at,
+        canUndo,
+        offersUndo: true,
+        undoMs: last.undoMs,
+        delivery: pendingDeliveryAt(last, now),
+        closedAs: 'handled',
+        ...(last.reply !== undefined ? { reply: last.reply } : {}),
+      }
+    }
 
     return isHandedOff(last, turns) ? { is: 'handedOff' } : { is: 'open' }
   }

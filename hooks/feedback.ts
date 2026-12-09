@@ -2,7 +2,7 @@ import type { LocalResult, RowNote, LastAction, Turns, Finding } from '../types'
 import { isAwaitingReply, isFoldingPress } from './last-actions'
 import { isPrRowId } from './presses'
 import type { RowPress } from './presses'
-import { retryOf, isRepeatOf } from './pressed'
+import { retryOf, isRepeatOf, isBatchedHeld } from './pressed'
 import { noteText } from './press-reducer'
 import { SETTLED_MS, pendingDeliveryAt, COMPARE_LIMIT_MS } from './timing'
 import { isHandedOffDone, isTerminalLike, DOT, deliveryLabel } from './rows'
@@ -75,7 +75,8 @@ export function feedbackOf(
   if (result && (result.state !== 'done' || now - result.at < SETTLED_MS)) return { is: 'local', result }
   if (!last || last.kind === 'local') return null
   const delivery = last.delivery
-  const pending = pendingDeliveryAt(last, now)
+  // A task's reply that waits with the answers reads so from its press, as its row may not draw it with its Undo.
+  const pending = last.kind === 'handoff' && isBatchedHeld(last) ? 'batched' : pendingDeliveryAt(last, now)
   if (pending === 'queued' || pending === 'unconfirmed' || pending === 'batched')
     return {
       is: pending === 'batched' ? 'queued' : pending,

@@ -1,7 +1,8 @@
-import type { Delivery, LastAction, Session } from '../types'
+import type { Delivery, LastAction, OpenedFile, Session } from '../types'
 import type { AnswersSetting } from './answers-setting'
 import { isHandedOff } from './last-actions'
-import { isBatchedHeld } from './pressed'
+import { isBatchedHeld, isReplacedInBatch } from './pressed'
+import { withEditsSent } from './opened-files'
 import { reopenOnFailure, withFailure, withUnconfirmed } from './press-reducer'
 import { completedAttempt } from './session-presses'
 import type { SendOutcome } from './session-presses'
@@ -30,14 +31,15 @@ function batchRows(s: Session): HeldRow[] {
 }
 
 /**
- * Whether the session's batch goes now: every Undo in it has ended, and no question or task waits on the person, as
- * each one left open is handed off to the agent. Only the person's Send answers sends it sooner.
+ * Whether the session's batch goes now: every Undo in it has ended, and no open question or task waits on the person.
+ * One whose reply or answer waits in the batch counts as answered, and one handed off to the agent does not wait on
+ * the person either. Only the person's Send answers sends it sooner.
  */
 function isBatchDue(s: Session, now: number): boolean {
   const rows = batchRows(s)
   if (rows.length === 0 || rows.some(r => r.held.until > now)) return false
 
-  return s.ledger.items.every(i => isHandedOff(s.lastActions[i.id], s.presence))
+  return s.ledger.items.every(i => isBatchedHeld(s.lastActions[i.id]) || isHandedOff(s.lastActions[i.id], s.presence))
 }
 
 /**
@@ -55,8 +57,8 @@ export function nextHeldWakeAt(s: Session, now: number): number | null {
 }
 
 /**
- * `lasts` with each answer a press just held set to go with the session's other answers, unless the setting is `each`.
- * A Fix and any other held message still goes alone.
+ * `lasts` with each message a press just held set to go with the session's other answers, unless the setting is
+ * `each`: an answer, and a reply or Send edits on a task. A Fix still goes alone.
  */
 export function withBatch(lasts: Record<string, LastAction>, setting: AnswersSetting): Record<string, LastAction> {
   if (setting === 'each') return lasts
@@ -64,7 +66,8 @@ export function withBatch(lasts: Record<string, LastAction>, setting: AnswersSet
   return Object.fromEntries(
     Object.entries(lasts).map(([id, last]) => [
       id,
-      last.delivery?.state === 'held' && last.delivery.by?.action === 'answer'
+      last.delivery?.state === 'held' &&
+      (last.delivery.by?.action === 'answer' || last.action === 'type' || last.action === 'send-edits')
         ? { ...last, delivery: { ...last.delivery, isBatched: true as const } }
         : last,
     ]),
@@ -86,10 +89,11 @@ export async function releaseHeldSends<S extends Session>(host: ReleaseHost<S>, 
 
 /**
  * Sends row `id`'s message, held alone, now, before Undo's window ends. A second press on the row replaces its last
- * press, so the held message goes first or it would never go. A batched answer stays: its second press replaces it.
+ * press, so the held message goes first or it would never go. A batched answer to a question stays: its second press
+ * replaces it. A task's batched reply goes first too, since a second press on the task adds to it.
  */
 export async function releaseHeldSendEarly<S extends Session>(host: ReleaseHost<S>, id: string): Promise<void> {
-  if (!isBatchedHeld((await host.read()).lastActions[id])) await releaseOne(host, id, true)
+  if (!isReplacedInBatch((await host.read()).lastActions[id])) await releaseOne(host, id, true)
 }
 
 /** The person's Send answers: the session's batch goes now, whatever still waits on them and whatever Undo is left. */
@@ -109,8 +113,11 @@ function refusedHeld<S extends Session>(s: S, id: string, reason: string): S {
   }
 }
 
-/** A held send that left: its delivery id, its text, and each of its rows with when it was pressed. */
-type Attempt = { deliveryId: string; text: string; rows: { id: string; at: number }[] }
+/**
+ * A held send that left: its delivery id, its text, and each of its rows with when it was pressed and the edits a
+ * task's Send edits named.
+ */
+type Attempt = { deliveryId: string; text: string; rows: { id: string; at: number; edits?: OpenedFile[] }[] }
 
 /** The batch's held messages as one message, a blank line between, unless the host words them its own way. */
 const joinedAnswers = (messages: string[]) => [{ text: messages.join('\n\n'), indexes: messages.map((_m, n) => n) }]
@@ -152,7 +159,11 @@ async function release<S extends Session>(
     const parts = (host.joinAnswers ?? joinedAnswers)(rows.map(r => r.held.message))
     attempts = parts.map(part => {
       const of = part.indexes.map(n => rows[n]!)
-      return { deliveryId: host.newId(), text: part.text, rows: of.map(r => ({ id: r.id, at: r.last.at })) }
+      return {
+        deliveryId: host.newId(),
+        text: part.text,
+        rows: of.map(r => ({ id: r.id, at: r.last.at, ...(r.held.edits ? { edits: r.held.edits } : {}) })),
+      }
     })
     const sending = attempts.flatMap(a =>
       a.rows.map(({ id }) => {
@@ -197,7 +208,9 @@ async function deliverAttempt<S extends Session>(host: ReleaseHost<S>, sending: 
     const after = completedAttempt(s, sending.deliveryId, outcome)
     if (outcome.state === 'unconfirmed')
       return { ...after, lastActions: withUnconfirmed(after.lastActions, sending.text, undefined, sending.deliveryId) }
-    if (outcome.state !== 'rejected') return after
+    // A task's edits count as read once they reached the agent.
+    if (outcome.state !== 'rejected')
+      return sending.rows.reduce((next, { id, edits }) => (edits ? withEditsSent(next, id, edits) : next), after)
 
     return sending.rows.reduce((next, { id, at }) => {
       const lastActions = withFailure(next.lastActions, [id], at, outcome.reason, sending.deliveryId)

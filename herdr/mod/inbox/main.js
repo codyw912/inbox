@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-09T17:02:35.508Z. 277219 characters follow.
+// Built at 2026-12-09T19:08:20.868Z. 277875 characters follow.
 
 // src/main.ts
 import { View, div as div9 } from "gpui-kit";
@@ -2142,7 +2142,7 @@ function feedbackOf(id, last, note, turns, now, reportedAt) {
   if (!last || last.kind === "local")
     return null;
   const delivery = last.delivery;
-  const pending = pendingDeliveryAt(last, now);
+  const pending = last.kind === "handoff" && isBatchedHeld(last) ? "batched" : pendingDeliveryAt(last, now);
   if (pending === "queued" || pending === "unconfirmed" || pending === "batched")
     return {
       is: pending === "batched" ? "queued" : pending,
@@ -3474,6 +3474,22 @@ function inboxView({
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };
+    if (last?.delivery?.state === "held" && ledger.items.some((i) => i.id === id)) {
+      const canUndo = last.delivery.until > now;
+      if (!last.undoMs || !isInPlace(id, last.at, canUndo, last))
+        return { is: "handedOff" };
+      return {
+        is: "settled",
+        label: last.reply === undefined ? last.text : doneLabel(last),
+        at: last.at,
+        canUndo,
+        offersUndo: true,
+        undoMs: last.undoMs,
+        delivery: pendingDeliveryAt(last, now),
+        closedAs: "handled",
+        ...last.reply !== undefined ? { reply: last.reply } : {}
+      };
+    }
     return isHandedOff(last, turns) ? { is: "handedOff" } : { is: "open" };
   };
   const heldAnswers = heldAnswerCount(lastActions);

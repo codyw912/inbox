@@ -2492,9 +2492,10 @@ function recordPress(kind, action, text2, ctx, previous) {
     ...isRepeatOf(previous, action) ? { isRepeat: true } : {}
   };
 }
-function held(last, message2, by, now, hold) {
+function held(last, message2, by, now, hold, edits) {
   const undo = hold.undoMs === void 0 ? {} : { undoMs: hold.undoMs };
-  return { ...last, ...undo, delivery: { state: "held", message: message2, until: now + hold.holdMs, by } };
+  const named = edits === void 0 ? {} : { edits: [...edits] };
+  return { ...last, ...undo, delivery: { state: "held", message: message2, until: now + hold.holdMs, by, ...named } };
 }
 var fixSentOutcome = (findingId) => `fix sent for ${findingId}`;
 function isHeldSend(last) {
@@ -2502,6 +2503,9 @@ function isHeldSend(last) {
 }
 function isBatchedHeld(last) {
   return last?.delivery?.state === "held" && last.delivery.isBatched === true;
+}
+function isReplacedInBatch(last) {
+  return isBatchedHeld(last) && last?.kind === "mark";
 }
 function heldAnswerCount(lastActions) {
   return Object.values(lastActions).filter(isBatchedHeld).length;
@@ -2524,7 +2528,9 @@ function pressed(ledger, last, p, ctx) {
     }
     if (isOpenFinding && last?.action === "address" && !last.isKept)
       return { ...unchanged, last: { ...last, isKept: true } };
-    if (ledger.items.some((i) => i.id === p.id) || isOpenFinding) return stale;
+    const isOpenItem = ledger.items.some((i) => i.id === p.id);
+    if (isOpenItem && isHeldSend(last)) return { ...unchanged, dropLast: true };
+    if (isOpenItem || isOpenFinding) return stale;
     const closed = ledger.closed.findLast((c) => c.id === p.id);
     const isHeldAnswer = closed?.how === "answered" && isHeldSend(last) && last?.at === closed.at;
     if (closed?.item && isHeldAnswer)
@@ -2585,14 +2591,26 @@ function pressed(ledger, last, p, ctx) {
     ),
     effects: []
   });
+  const heldReply = (message2, label, edits) => ({
+    ledger,
+    last: held(
+      label === void 0 ? record2("handoff") : { ...record2("handoff"), text: label },
+      message2,
+      null,
+      ctx.now,
+      ctx.answerHold ?? ctx,
+      edits
+    ),
+    effects: []
+  });
   switch (p.action) {
     case "answer":
       return item.options.includes(p.option) ? answered(p.option) : stale;
     case "type": {
       const words3 = p.text.trim();
       if (!words3) return unchanged;
-      if (item.kind === "question" && ctx.holdsTypedAnswers && !isQuestionBack(words3, item.options))
-        return answered(words3);
+      if (ctx.holdsTypedAnswers && !isQuestionBack(words3, item.options))
+        return item.kind === "question" ? answered(words3) : heldReply(messages.taskReply(item, words3));
       const text2 = item.kind === "question" ? answerMessage2(item, words3) : messages.taskReply(item, words3);
       return { ledger, last: record2("handoff"), effects: [{ kind: "send", text: text2, by: null }] };
     }
@@ -2615,11 +2633,10 @@ function pressed(ledger, last, p, ctx) {
         item,
         edited.map((f) => f.path)
       );
-      if (item.kind === "question") {
-        const outcome = `Edited ${edited.map((f) => f.name).join(", ")}`;
-        return answered(outcome, answerMessage2(item, words3), outcome);
-      }
+      const outcome = `Edited ${edited.map((f) => f.name).join(", ")}`;
+      if (item.kind === "question") return answered(outcome, answerMessage2(item, words3), outcome);
       const text2 = messages.taskReply(item, words3);
+      if (ctx.holdsTypedAnswers) return heldReply(text2, outcome, edited);
       return { ledger, last: record2("handoff"), effects: [{ kind: "send", text: text2, by: null }] };
     }
     case "done":
@@ -2929,7 +2946,7 @@ function feedbackOf(id, last, note, turns, now, reportedAt) {
   if (result && (result.state !== "done" || now - result.at < SETTLED_MS)) return { is: "local", result };
   if (!last || last.kind === "local") return null;
   const delivery = last.delivery;
-  const pending = pendingDeliveryAt(last, now);
+  const pending = last.kind === "handoff" && isBatchedHeld(last) ? "batched" : pendingDeliveryAt(last, now);
   if (pending === "queued" || pending === "unconfirmed" || pending === "batched")
     return {
       is: pending === "batched" ? "queued" : pending,
@@ -5226,6 +5243,21 @@ function inboxView({
         delivery: pendingDeliveryAt(last, now),
         closedAs: "handled"
       };
+    if (last?.delivery?.state === "held" && ledger.items.some((i) => i.id === id)) {
+      const canUndo = last.delivery.until > now;
+      if (!last.undoMs || !isInPlace(id, last.at, canUndo, last)) return { is: "handedOff" };
+      return {
+        is: "settled",
+        label: last.reply === void 0 ? last.text : doneLabel(last),
+        at: last.at,
+        canUndo,
+        offersUndo: true,
+        undoMs: last.undoMs,
+        delivery: pendingDeliveryAt(last, now),
+        closedAs: "handled",
+        ...last.reply !== void 0 ? { reply: last.reply } : {}
+      };
+    }
     return isHandedOff(last, turns) ? { is: "handedOff" } : { is: "open" };
   };
   const heldAnswers = heldAnswerCount(lastActions);
@@ -6571,7 +6603,7 @@ function batchRows(s) {
 function isBatchDue(s, now) {
   const rows = batchRows(s);
   if (rows.length === 0 || rows.some((r) => r.held.until > now)) return false;
-  return s.ledger.items.every((i) => isHandedOff(s.lastActions[i.id], s.presence));
+  return s.ledger.items.every((i) => isBatchedHeld(s.lastActions[i.id]) || isHandedOff(s.lastActions[i.id], s.presence));
 }
 function nextHeldWakeAt(s, now) {
   const times = heldRows(s).filter((r) => r.held.isBatched !== true).map((r) => r.held.until);
@@ -6584,7 +6616,7 @@ function withBatch(lasts, setting) {
   return Object.fromEntries(
     Object.entries(lasts).map(([id, last]) => [
       id,
-      last.delivery?.state === "held" && last.delivery.by?.action === "answer" ? { ...last, delivery: { ...last.delivery, isBatched: true } } : last
+      last.delivery?.state === "held" && (last.delivery.by?.action === "answer" || last.action === "type" || last.action === "send-edits") ? { ...last, delivery: { ...last.delivery, isBatched: true } } : last
     ])
   );
 }
@@ -6596,7 +6628,7 @@ async function releaseHeldSends(host, current) {
   if (isBatchDue(s, now)) await releaseBatch(host, false);
 }
 async function releaseHeldSendEarly(host, id) {
-  if (!isBatchedHeld((await host.read()).lastActions[id])) await releaseOne(host, id, true);
+  if (!isReplacedInBatch((await host.read()).lastActions[id])) await releaseOne(host, id, true);
 }
 async function sendHeldAnswers(host) {
   await releaseBatch(host, true);
@@ -6634,7 +6666,11 @@ async function release(host, ids, pick) {
     const parts = (host.joinAnswers ?? joinedAnswers)(rows.map((r) => r.held.message));
     attempts = parts.map((part) => {
       const of = part.indexes.map((n) => rows[n]);
-      return { deliveryId: host.newId(), text: part.text, rows: of.map((r) => ({ id: r.id, at: r.last.at })) };
+      return {
+        deliveryId: host.newId(),
+        text: part.text,
+        rows: of.map((r) => ({ id: r.id, at: r.last.at, ...r.held.edits ? { edits: r.held.edits } : {} }))
+      };
     });
     const sending = attempts.flatMap(
       (a) => a.rows.map(({ id }) => {
@@ -6673,7 +6709,8 @@ async function deliverAttempt(host, sending) {
     const after = completedAttempt(s, sending.deliveryId, outcome);
     if (outcome.state === "unconfirmed")
       return { ...after, lastActions: withUnconfirmed(after.lastActions, sending.text, void 0, sending.deliveryId) };
-    if (outcome.state !== "rejected") return after;
+    if (outcome.state !== "rejected")
+      return sending.rows.reduce((next, { id, edits }) => edits ? withEditsSent(next, id, edits) : next, after);
     return sending.rows.reduce((next, { id, at }) => {
       const lastActions = withFailure(next.lastActions, [id], at, outcome.reason, sending.deliveryId);
       const last = lastActions[id];
@@ -6817,7 +6854,7 @@ function staleSend() {
   return { effects: [], finish: async () => outcome };
 }
 function withBatchedUndone(s, p, at, drawn, texts) {
-  if (isPrPress(p) || p.action === "undo" || !isBatchedHeld(s.lastActions[p.id])) return s;
+  if (isPrPress(p) || p.action === "undo" || !isReplacedInBatch(s.lastActions[p.id])) return s;
   const r = pressOn(s, { action: "undo", id: p.id }, at, drawn, texts);
   if ("stale" in r) return s;
   return {
