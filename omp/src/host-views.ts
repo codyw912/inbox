@@ -427,11 +427,9 @@ export function panelNode<Node>(
     sync()
     redraw()
   }
-  const node = tui.jsx('col', {
-    ...keys,
+  const body = tui.jsx('col', {
     role: 'inbox.panel',
     gap: 'sm',
-    onAction: click,
     children: () => {
       frame()
       const width = ternColumns(columns())
@@ -440,6 +438,9 @@ export function panelNode<Node>(
       return ternLines(tui, panel.render(width), width)
     },
   })
+  // Tern draws a dock column whose role starts `omp.editor` as omp's composer: its surface hides the transcript that
+  // scrolls under it, as omp's own ask form does. The panel takes the composer's place, so it wears that surface.
+  const node = tui.jsx('col', { ...keys, role: 'omp.editor.inbox', onAction: click, children: [body] })
 
   return { node, panel }
 }

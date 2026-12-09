@@ -18,7 +18,9 @@ test('in Tern, the panel draws native tabs, a click on a tab shows it, and a cli
   const panel: DrawnNode = components[0]
   await until(() => painted(panel).includes('Try the CLI by hand'))
   expect(painted(panel)).not.toMatch(/\x1b/)
-  const [bar] = panel.children()
+  // The panel wears the composer's surface, so the transcript scrolled under it does not show through.
+  expect(panel.props().role).toBe('omp.editor.inbox')
+  const [bar] = panel.children()[0]!.children()
   expect(bar!.children()[0]!.props().active).toBe('needsYou')
 
   selectTab(panel, 'findings')
@@ -84,9 +86,9 @@ function ternSession() {
       .then(() => (closing.isClosed = true))
     await until(() => components.length > at)
     const panel: DrawnNode = components[at]
-    await until(() => panel.children().length > 0)
+    await until(() => (panel.children()[0]?.children().length ?? 0) > 0)
 
-    return { panel, closing, tab: () => panel.children()[0]!.children()[0]!.props().active }
+    return { panel, closing, tab: () => panel.children()[0]!.children()[0]!.children()[0]!.props().active }
   }
   /** Runs the live timers that wait the settle window, as if it passed. */
   const settleWindowPasses = () => {

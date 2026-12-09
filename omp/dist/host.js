@@ -13557,11 +13557,9 @@ function panelNode(tui, isTern, columns, open) {
     sync();
     redraw();
   };
-  const node = tui.jsx("col", {
-    ...keys,
+  const body = tui.jsx("col", {
     role: "inbox.panel",
     gap: "sm",
-    onAction: click,
     children: () => {
       frame();
       const width = ternColumns(columns());
@@ -13571,6 +13569,7 @@ function panelNode(tui, isTern, columns, open) {
       return ternLines(tui, panel.render(width), width);
     }
   });
+  const node = tui.jsx("col", { ...keys, role: "omp.editor.inbox", onAction: click, children: [body] });
   return { node, panel };
 }
 
