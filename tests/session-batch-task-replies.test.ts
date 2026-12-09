@@ -249,3 +249,20 @@ test('a refused batch marks a parked task reply Not sent', async () => {
   })
   expect((await taskRow()).feedback).toMatchObject({ is: 'notSent' })
 })
+
+test('a task reply joined by a later one keeps its place in the batch, before an answer given between them', async () => {
+  const { host, clock, sent, ids, taskId, reply, heldMessage } = await taskHost(['Which cache?', 'Which queue?'])
+  await reply(taskId, 'Rotate them tonight')
+  clock.now += 10
+  await press(host, { action: 'answer', id: ids[0]!, option: 'A' }, false, NO_HOLDS)
+  const answer = await heldMessage(ids[0]!)
+  clock.now += 10
+  await reply(taskId, 'Also the prod ones')
+  const joined = await heldMessage(taskId)
+  expect(sent).toEqual([])
+
+  await press(host, { action: 'send-answers', id: ids[1]! }, false, NO_HOLDS)
+  expect(sent).toEqual([[joined, answer].join('\n\n')])
+  const order = ['Rotate them tonight', 'Also the prod ones', answer!].map(part => sent[0]!.indexOf(part))
+  expect(order.every((at, n) => at >= 0 && (n === 0 || at > order[n - 1]!))).toBe(true)
+})

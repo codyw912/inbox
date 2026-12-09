@@ -83,9 +83,10 @@ export function withBatch(lasts: Record<string, LastAction>, setting: AnswersSet
 
 /**
  * `lasts` with row `id`'s task reply that waited in the batch before its press, `before`, still in it. A second reply
- * held for the batch joins it, the earlier message first with a blank line between, so nothing typed is lost. A press
- * that sends its own message, as Explain, parks it on the new last press. A press that keeps the row's last press, as
- * Open file, keeps it as it was.
+ * held for the batch joins it, the earlier message first with a blank line between, so nothing typed is lost. The
+ * joined reply keeps the first reply's time, so it goes in the batch where the row was first answered. A press that
+ * sends its own message, as Explain, parks it on the new last press. A press that keeps the row's last press, as Open
+ * file, keeps it as it was.
  */
 export function withBatchedReplyKept(
   lasts: Record<string, LastAction>,
@@ -108,6 +109,7 @@ export function withBatchedReplyKept(
     ...lasts,
     [id]: {
       ...next,
+      at: reply.at,
       ...(words === undefined ? {} : { reply: words }),
       delivery: {
         ...held,

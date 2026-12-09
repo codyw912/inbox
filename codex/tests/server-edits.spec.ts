@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setImmediate } from 'node:timers/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { OPENED_CHECK_MS } from '../../hooks/opened-files'
 import { readState, updateState } from '../src/state'
@@ -58,8 +58,10 @@ test('a file opened from a task’s Open step that then changes gives the task S
 
   utimesSync(notes, 2_000, 2_000)
   t.mock.timers.tick(OPENED_CHECK_MS)
-  for (let i = 0; i < 100 && (await readState(dir, 's1')).openedFiles.i2?.[0]?.editedMs === undefined; i++)
-    await setImmediate()
+  // The check reads the file and saves on the event loop; under check.sh's load that takes longer than a few ticks,
+  // so wait on real time, up to a deadline, rather than a count of turns.
+  const until = Date.now() + 10_000
+  while (Date.now() < until && (await readState(dir, 's1')).openedFiles.i2?.[0]?.editedMs === undefined) await sleep(10)
   const edited = await task()
   assert.deepEqual(edited.feedback, { is: 'edited', names: ['notes.md'] })
   assert.deepEqual(edited.actions[0] && { label: edited.actions[0].label, hotkey: edited.actions[0].hotkey }, {
