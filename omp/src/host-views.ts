@@ -107,10 +107,13 @@ function buttonNode<Node>(tui: Tui<Node>, b: NativeButton, key: string): Node {
 const textNode = <Node>(tui: Tui<Node>, key: string | undefined, t: NativeText) =>
   tui.jsx('text', { key, spans: t.spans.length > 0 ? t.spans : [{ t: ' ' }], wrap: 'word', lines: t.max })
 
-/** `node` set in `depth` steps of two cells, as a PR's threads sit under the PR and a Status row under its parent. */
+/**
+ * `node` set in `depth` steps of two character widths, as a PR's threads sit under the PR and a Status row under its
+ * parent. The step is a width, not spaces, so it keeps its size in the panel's proportional face.
+ */
 function indented<Node>(tui: Tui<Node>, depth: number, key: string, node: Node): Node {
   if (depth === 0) return node
-  const step = tui.jsx('text', { key: 'indent', spans: [{ t: ' '.repeat(depth * 2) }], wrap: 'none', shrink: 0 })
+  const step = tui.jsx('text', { key: 'indent', spans: [{ t: '' }], min: { w: `${depth * 2}ch` }, shrink: 0 })
 
   return tui.jsx('row', { key, children: [step, node] })
 }
@@ -175,7 +178,8 @@ function rowNode<Node>(tui: Tui<Node>, r: NativeRow, editor: Node): Node {
                 truncate: isCut ? 'end' : undefined,
                 grow: fold ? undefined : 1,
                 shrink: 1,
-                min: { w: TITLE_MIN },
+                // A fold's chevron sits right after its title, so only a row with a tail keeps its title's width.
+                ...(fold ? {} : { min: { w: TITLE_MIN } }),
               }),
               ...(fold ?? []),
               ...ends,
@@ -239,26 +243,29 @@ function blockNode<Node>(tui: Tui<Node>, b: NativeBlock, reach: Reach<Node>): No
         jsx('text', { spans: [{ t: b.kind === 'key' ? b.does : b.words, s: 'muted' }], wrap: 'word', grow: 1 }),
       ],
     })
-  if (b.kind === 'heading')
-    return indented(
-      tui,
-      b.depth,
-      b.id,
-      jsx('row', {
-        key: b.id,
-        motionKey: b.id,
-        role: 'inbox.panel.heading',
-        gap: 'sm',
-        align: 'center',
-        grow: 1,
-        children: [
-          jsx('text', { key: 'head', spans: b.head, wrap: 'none', truncate: 'end', shrink: 1 }),
-          ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
-          jsx('spacer', { key: 'gap', grow: 1 }),
-          ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
-        ],
-      }),
-    )
+  if (b.kind === 'heading') {
+    // A group's name draws in Tern's title face, larger than its rows, with room above it, so the groups read as
+    // sections and the rows under them as what to look at. A muted heading stays a quiet label.
+    const head = b.head.map(s => (s.s === 'strong' ? { ...s, s: 'title' } : s))
+    const row = jsx('row', {
+      key: b.id,
+      motionKey: b.id,
+      role: 'inbox.panel.heading',
+      gap: 'sm',
+      align: 'center',
+      grow: 1,
+      children: [
+        jsx('text', { key: 'head', spans: head, wrap: 'none', truncate: 'end', shrink: 1 }),
+        ...(b.count ? [jsx('badge', { key: 'count', text: String(b.count) })] : []),
+        jsx('spacer', { key: 'gap', grow: 1 }),
+        ...(b.aside ? [jsx('text', { key: 'aside', spans: [{ t: b.aside, s: 'muted' }], shrink: 0 })] : []),
+      ],
+    })
+    const spaced =
+      b.depth === 0 ? jsx('col', { key: b.id, children: [jsx('spacer', { key: 'above', size: 'sm' }), row] }) : row
+
+    return indented(tui, b.depth, b.id, spaced)
+  }
 
   return jsx('section', {
     key: b.id,
@@ -439,8 +446,10 @@ export function panelNode<Node>(
     },
   })
   // Tern draws a dock column whose role starts `omp.editor` as omp's composer: its surface hides the transcript that
-  // scrolls under it, as omp's own ask form does. The panel takes the composer's place, so it wears that surface.
-  const node = tui.jsx('col', { ...keys, role: 'omp.editor.inbox', onAction: click, children: [body] })
+  // scrolls under it, as omp's own ask form does. The panel takes the composer's place, so it wears that surface. Its
+  // text takes the ask form's face, the sans one omp's tabs, buttons and transcript use, through `omp.ask.form`.
+  const face = tui.jsx('col', { role: 'omp.ask.form', children: [body] })
+  const node = tui.jsx('col', { ...keys, role: 'omp.editor.inbox', onAction: click, children: [face] })
 
   return { node, panel }
 }
