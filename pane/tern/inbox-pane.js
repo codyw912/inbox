@@ -1371,8 +1371,11 @@ function isRepeatOf(last, action) {
 function isBatchedHeld(last) {
   return last?.delivery?.state === "held" && last.delivery.isBatched === true;
 }
+function isInBatch(last) {
+  return isBatchedHeld(last) || last?.parked !== undefined;
+}
 function heldAnswerCount(lastActions) {
-  return Object.values(lastActions).filter(isBatchedHeld).length;
+  return Object.values(lastActions).filter(isInBatch).length;
 }
 
 // ../hooks/press-reducer.ts

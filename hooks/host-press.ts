@@ -23,7 +23,14 @@ import { refreshProblem } from './pr-refresh'
 import type { EffectHost } from './press-effects'
 import { recordPress, pendingResult, localLast, withLasts, isHeldSend, isReplacedInBatch } from './pressed'
 import type { AnswerHold } from './pressed'
-import { nextHeldWakeAt, releaseHeldSendEarly, releaseHeldSends, sendHeldAnswers, withBatch } from './held-sends'
+import {
+  nextHeldWakeAt,
+  releaseHeldSendEarly,
+  releaseHeldSends,
+  sendHeldAnswers,
+  withBatch,
+  withBatchedReplyKept,
+} from './held-sends'
 import { DEFAULT_ANSWER_SETTINGS } from './answers-setting'
 import type { AnswerSettings } from './answers-setting'
 import type { RowPress } from './presses'
@@ -250,8 +257,7 @@ function staleSend(): StartedPress {
 
 /**
  * `s` with row `p`'s answer taken back as Undo takes it, while it waits to go with the session's other answers, so
- * `p` replaces it in the batch and nothing leaves. A press on a row held alone, or on a task whose reply waits, sends
- * its message first instead.
+ * `p` replaces it in the batch and nothing leaves. A press on a row held alone sends its message first instead.
  */
 function withBatchedUndone<S extends Session>(
   s: S,
@@ -402,11 +408,15 @@ export async function startPress<S extends Session>(
       }
       const firstSend = r.effects.find(e => e.kind === 'send')
       const deliveryId = firstSend ? host.newId() : undefined
-      const pressLasts = withBatch(
-        firstSend && deliveryId
-          ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId)
-          : r.lasts,
-        settings.answers,
+      const pressLasts = withBatchedReplyKept(
+        withBatch(
+          firstSend && deliveryId
+            ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId)
+            : r.lasts,
+          settings.answers,
+        ),
+        rowId,
+        s.lastActions[rowId],
       )
       const next: S = {
         ...s,
@@ -473,7 +483,10 @@ export async function startPress<S extends Session>(
       const local = await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result)
       await recordOpened(host, rowId, stamps, local)
       // A press that closed or replied to the last question or task left open sends the answers that waited for it.
-      await releaseHeldSends(host)
+      // A message of the pressed row's that went then reads as the press's own would.
+      const released = (await releaseHeldSends(host))[rowId]
+      if (released?.state === 'unconfirmed') isUnconfirmed = true
+      if (released?.state === 'rejected') [error, isRowFailed] = [`Not sent: ${released.reason}`, true]
 
       const isDone = !isPrPress(p) && p.action === 'done'
       const isHeld = Object.values(r.lasts).some(isHeldSend)

@@ -1,5 +1,5 @@
 // Built by herdr/build.ts with Bun 1.4.4 from herdr/src and hooks/. Do not edit.
-// Built at 2026-12-09T19:08:20.868Z. 277875 characters follow.
+// Built at 2026-12-09T19:20:01.764Z. 277960 characters follow.
 
 // src/main.ts
 import { View, div as div9 } from "gpui-kit";
@@ -1810,8 +1810,11 @@ function isRepeatOf(last, action) {
 function isBatchedHeld(last) {
   return last?.delivery?.state === "held" && last.delivery.isBatched === true;
 }
+function isInBatch(last) {
+  return isBatchedHeld(last) || last?.parked !== undefined;
+}
 function heldAnswerCount(lastActions) {
-  return Object.values(lastActions).filter(isBatchedHeld).length;
+  return Object.values(lastActions).filter(isInBatch).length;
 }
 
 // ../hooks/press-reducer.ts

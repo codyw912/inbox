@@ -11,7 +11,7 @@ import { actionId } from '../../hooks/press-labels'
 import { stepEffects } from '../../hooks/help-steps'
 import { isPressConfirmed, noteText } from '../../hooks/press-reducer'
 import type { Effect } from '../../hooks/press-reducer'
-import { pendingResult } from '../../hooks/pressed'
+import { batchedReplyOf, pendingResult } from '../../hooks/pressed'
 import type { RowPress } from '../../hooks/presses'
 import { checkActions, threadActions } from '../../hooks/pr-tab'
 import {
@@ -113,7 +113,10 @@ export async function act(
     const isConfirmed = isPressConfirmed({ error: r.error, note: r.note, isUnconfirmed: r.delivery === 'unconfirmed' })
     // After the view, so `onSent` reads the rows as they are after the press.
     if (isConfirmed) onSent?.()
-    if (isConfirmed && r.view && wasWaiting && tabState.typing !== rowId) openAfterClose(r.view, rowId)
+    // A task whose reply waits to go with the answers stays selected, as it is still open.
+    const isReplyWaiting = batchedReplyOf(r.view?.lastActions[rowId]) !== undefined
+    if (isConfirmed && r.view && wasWaiting && tabState.typing !== rowId && !isReplyWaiting)
+      openAfterClose(r.view, rowId)
     const { note } = r
     if (note && tabState.view && isListed(tabState.view, rowId)) {
       notes.set(rowId, { text: noteText(), at: Date.now() })

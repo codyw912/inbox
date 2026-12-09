@@ -9,6 +9,7 @@ import { notePrompt, startContext } from '../hooks/session-turns'
 import type { AnswersSetting } from '../hooks/answers-setting'
 import { settledLabel } from '../hooks/rows'
 import { NO_HOLDS } from '../hooks/timing'
+import { heldAnswerCount } from '../hooks/pressed'
 import { fakeHost } from './session-fake-host'
 import { TOOL_FIELDS } from '../hooks/tool-schemas'
 
@@ -157,4 +158,94 @@ test('the note beside a typed message and the resume summary leave out a held ta
   })
   expect(notes.join('\n')).not.toContain('Rotate them tonight')
   expect(startContext(CLAUDE_CODE, await host.read(), 'resume') ?? '').not.toContain('Rotate them tonight')
+})
+
+test('a task reply stays held when the task opens a file, and goes with the answer pressed after it', async () => {
+  const { host, clock, sent, ids, taskId, reply, heldMessage } = await taskHost(['Which cache?', 'Which queue?'])
+  await host.update(s => ({
+    ...s,
+    ledger: {
+      ...s.ledger,
+      items: s.ledger.items.map(i =>
+        i.id === taskId ? { ...i, helps: [{ kind: 'open', path: '/repo/keys.md' }] } : i,
+      ),
+    },
+  }))
+  await press(host, { action: 'answer', id: ids[0]!, option: 'A' }, false, NO_HOLDS)
+  clock.now += 10
+  await reply(taskId, 'Rotate them tonight')
+  const held = [await heldMessage(ids[0]!), await heldMessage(taskId)]
+  clock.now += 10
+  await press(host, { action: 'step', id: taskId, step: 0, label: 'Open keys.md' }, false, NO_HOLDS)
+  expect(await heldMessage(taskId)).toBe(held[1])
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect(sent).toEqual([])
+
+  await press(host, { action: 'answer', id: ids[1]!, option: 'B' }, false, NO_HOLDS)
+  const last = await heldMessage(ids[1]!)
+  expect(sent).toEqual([])
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect(sent).toEqual([[...held, last].join('\n\n')])
+})
+
+test('Explain on a task sends at once while its reply stays parked, and the reply goes with the batch later', async () => {
+  const { host, clock, sent, ids, taskId, reply, heldMessage } = await taskHost(['Which cache?'])
+  await reply(taskId, 'Rotate them tonight')
+  const parked = await heldMessage(taskId)
+  clock.now += 10
+  await press(host, { action: 'explain', id: taskId }, false, NO_HOLDS)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).not.toContain('Rotate them tonight')
+  expect((await host.read()).lastActions[taskId]).toMatchObject({ action: 'explain', parked: { action: 'type' } })
+  expect(heldAnswerCount((await host.read()).lastActions)).toBe(1)
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect(sent).toHaveLength(1)
+
+  clock.now += 10
+  await press(host, { action: 'answer', id: ids[0]!, option: 'A' }, false, NO_HOLDS)
+  const answer = await heldMessage(ids[0]!)
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect(sent).toEqual([sent[0], [parked, answer].join('\n\n')])
+  expect((await host.read()).lastActions[taskId]).toMatchObject({ action: 'explain' })
+  expect((await host.read()).lastActions[taskId]!.parked).toBeUndefined()
+})
+
+test('a second reply on a task joins the first in the batch, the earlier one first', async () => {
+  const { host, clock, sent, ids, taskId, reply, heldMessage } = await taskHost(['Which cache?'])
+  await reply(taskId, 'Rotate them tonight')
+  const first = await heldMessage(taskId)
+  clock.now += 10
+  await reply(taskId, 'Also the prod ones')
+  const joined = await heldMessage(taskId)
+  expect(joined?.startsWith(`${first}\n\n`)).toBe(true)
+  expect(joined).toContain('Also the prod ones')
+  expect((await host.read()).lastActions[taskId]!.reply).toBe('Rotate them tonight\n\nAlso the prod ones')
+  expect(sent).toEqual([])
+
+  await press(host, { action: 'answer', id: ids[0]!, option: 'A' }, false, NO_HOLDS)
+  const answer = await heldMessage(ids[0]!)
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect(sent).toEqual([[joined, answer].join('\n\n')])
+})
+
+test('a refused batch marks a parked task reply Not sent', async () => {
+  const { host, clock, ids, taskId, reply, taskRow } = await taskHost(['Which cache?'])
+  await reply(taskId, 'Rotate them tonight')
+  clock.now += 10
+  await press(host, { action: 'explain', id: taskId }, false, NO_HOLDS)
+  Object.assign(host, { deliver: async () => ({ state: 'rejected', reason: 'The agent refused it' }) })
+  clock.now += 10
+  await press(host, { action: 'answer', id: ids[0]!, option: 'A' }, false, NO_HOLDS)
+  clock.now += host.settleWindowMs
+  await wakeAfterSettle(host)
+  expect((await host.read()).lastActions[taskId]).toMatchObject({
+    action: 'type',
+    delivery: { state: 'failed', reason: 'The agent refused it' },
+  })
+  expect((await taskRow()).feedback).toMatchObject({ is: 'notSent' })
 })

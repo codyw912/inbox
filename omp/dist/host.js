@@ -4470,8 +4470,16 @@ function isBatchedHeld(last) {
 function isReplacedInBatch(last) {
   return isBatchedHeld(last) && last?.kind === "mark";
 }
+function batchedReplyOf(last) {
+  if (last?.parked)
+    return last.parked;
+  return isBatchedHeld(last) && last?.kind !== "mark" ? last : undefined;
+}
+function isInBatch(last) {
+  return isBatchedHeld(last) || last?.parked !== undefined;
+}
 function heldAnswerCount(lastActions) {
-  return Object.values(lastActions).filter(isBatchedHeld).length;
+  return Object.values(lastActions).filter(isInBatch).length;
 }
 function pressed(ledger, last, p, ctx) {
   const stale = { stale: true };
@@ -14776,16 +14784,21 @@ async function sweepShared(files, home, isAlive, now) {
 
 // ../hooks/held-sends.ts
 function heldRows(s) {
-  return Object.entries(s.lastActions).flatMap(([id, last]) => last.delivery?.state === "held" ? [{ id, last, held: last.delivery }] : []);
+  return Object.entries(s.lastActions).flatMap(([id, last]) => {
+    const { parked } = last;
+    if (parked?.delivery?.state === "held")
+      return [{ id, at: parked.at, held: parked.delivery, parked }];
+    return last.delivery?.state === "held" ? [{ id, at: last.at, held: last.delivery }] : [];
+  });
 }
 function batchRows(s) {
-  return heldRows(s).filter((r) => r.held.isBatched === true).sort((a, b) => a.last.at - b.last.at);
+  return heldRows(s).filter((r) => r.held.isBatched === true).sort((a, b) => a.at - b.at);
 }
 function isBatchDue(s, now) {
   const rows = batchRows(s);
   if (rows.length === 0 || rows.some((r) => r.held.until > now))
     return false;
-  return s.ledger.items.every((i) => isBatchedHeld(s.lastActions[i.id]) || isHandedOff(s.lastActions[i.id], s.presence));
+  return s.ledger.items.every((i) => isInBatch(s.lastActions[i.id]) || isHandedOff(s.lastActions[i.id], s.presence));
 }
 function nextHeldWakeAt(s, now) {
   const times = heldRows(s).filter((r) => r.held.isBatched !== true).map((r) => r.held.until);
@@ -14802,17 +14815,47 @@ function withBatch(lasts, setting) {
     last.delivery?.state === "held" && (last.delivery.by?.action === "answer" || last.action === "type" || last.action === "send-edits") ? { ...last, delivery: { ...last.delivery, isBatched: true } } : last
   ]));
 }
+function withBatchedReplyKept(lasts, id, before) {
+  const next = lasts[id];
+  const reply = batchedReplyOf(before);
+  if (!next || reply?.delivery?.state !== "held" || next.parked)
+    return lasts;
+  const held = next.delivery;
+  if (held?.state !== "held")
+    return { ...lasts, [id]: { ...next, parked: reply } };
+  if (next.at === reply.at && held.message === reply.delivery.message && held.until === reply.delivery.until)
+    return lasts;
+  const joined = (a, b) => a === undefined ? b : b === undefined ? a : `${a}
+
+${b}`;
+  const edits = [...new Map([...reply.delivery.edits ?? [], ...held.edits ?? []].map((f) => [f.path, f])).values()];
+  const words = joined(reply.reply, next.reply);
+  return {
+    ...lasts,
+    [id]: {
+      ...next,
+      ...words === undefined ? {} : { reply: words },
+      delivery: {
+        ...held,
+        message: `${reply.delivery.message}
+
+${held.message}`,
+        ...edits.length > 0 ? { edits } : {}
+      }
+    }
+  };
+}
 async function releaseHeldSends(host, current) {
   const s = current ?? await host.read();
   const now = await host.now();
   const dueAlone = heldRows(s).filter((r) => r.held.isBatched !== true && r.held.until <= now);
+  let released = {};
   for (const { id } of dueAlone)
-    await releaseOne(host, id, false);
-  if (isBatchDue(s, now))
-    await releaseBatch(host, false);
+    released = { ...released, ...await releaseOne(host, id, false) };
+  return isBatchDue(s, now) ? { ...released, ...await releaseBatch(host, false) } : released;
 }
 async function releaseHeldSendEarly(host, id) {
-  if (!isReplacedInBatch((await host.read()).lastActions[id]))
+  if (!isBatchedHeld((await host.read()).lastActions[id]))
     await releaseOne(host, id, true);
 }
 async function sendHeldAnswers(host) {
@@ -14820,19 +14863,20 @@ async function sendHeldAnswers(host) {
 }
 function refusedHeld(s, id, reason) {
   const last = s.lastActions[id];
-  if (last?.delivery?.state !== "held")
+  const held = last?.parked ?? last;
+  if (held?.delivery?.state !== "held")
     return s;
   return {
     ...s,
-    lastActions: { ...s.lastActions, [id]: { ...last, delivery: { state: "failed", reason } } },
-    ledger: last.kind === "mark" ? reopenOnFailure(s.ledger, id, last.at) : s.ledger
+    lastActions: { ...s.lastActions, [id]: { ...held, delivery: { state: "failed", reason } } },
+    ledger: held.kind === "mark" ? reopenOnFailure(s.ledger, id, held.at) : s.ledger
   };
 }
 var joinedAnswers = (messages) => [{ text: messages.join(`
 
 `), indexes: messages.map((_m, n) => n) }];
 async function releaseOne(host, id, isEarly) {
-  await release(host, [id], async (s) => {
+  return release(host, [id], async (s) => {
     const held = s.lastActions[id]?.delivery;
     const now = await host.now();
     return held?.state === "held" && (held.until <= now || isEarly) ? heldRows(s).filter((r) => r.id === id) : [];
@@ -14840,7 +14884,7 @@ async function releaseOne(host, id, isEarly) {
 }
 async function releaseBatch(host, isEarly) {
   const ids = batchRows(await host.read()).map((r) => r.id);
-  await release(host, ids, async (s) => isEarly || isBatchDue(s, await host.now()) ? batchRows(s) : []);
+  return release(host, ids, async (s) => isEarly || isBatchDue(s, await host.now()) ? batchRows(s) : []);
 }
 async function release(host, ids, pick) {
   let attempts = [];
@@ -14858,12 +14902,17 @@ async function release(host, ids, pick) {
       return {
         deliveryId: host.newId(),
         text: part.text,
-        rows: of.map((r) => ({ id: r.id, at: r.last.at, ...r.held.edits ? { edits: r.held.edits } : {} }))
+        rows: of.map((r) => ({
+          id: r.id,
+          at: r.at,
+          ...r.held.edits ? { edits: r.held.edits } : {},
+          ...r.parked ? { parked: r.parked } : {}
+        }))
       };
     });
-    const sending = attempts.flatMap((a) => a.rows.map(({ id }) => {
-      const last = s.lastActions[id];
-      return [id, { ...last, delivery: { state, message: a.text, id: a.deliveryId } }];
+    const sending = attempts.flatMap((a) => a.rows.map(({ id, parked }) => {
+      const { parked: _sent, ...last } = s.lastActions[id];
+      return [id, parked ? last : { ...last, delivery: { state, message: a.text, id: a.deliveryId } }];
     }));
     const sent = attempts.map((a) => {
       const first = rows.find((r) => r.id === a.rows[0].id);
@@ -14873,7 +14922,7 @@ async function release(host, ids, pick) {
         at: now,
         row: first.id,
         queuedId: null,
-        pressedAt: first.last.at,
+        pressedAt: first.at,
         deliveryId: a.deliveryId,
         phase: "attempting"
       };
@@ -14883,10 +14932,15 @@ async function release(host, ids, pick) {
   const why = await started.then(() => null, (err) => err instanceof Error ? err.message : String(err));
   if (why !== null) {
     await host.update((s) => ids.reduce((next, id) => refusedHeld(next, id, why), s));
-    return;
+    return Object.fromEntries(ids.map((id) => [id, { state: "rejected", reason: why }]));
   }
-  for (const sending of attempts)
-    await deliverAttempt(host, sending);
+  const released = {};
+  for (const sending of attempts) {
+    const outcome = await deliverAttempt(host, sending);
+    for (const { id } of sending.rows)
+      released[id] = outcome;
+  }
+  return released;
 }
 async function deliverAttempt(host, sending) {
   const outcome = await host.deliver(await host.read(), sending.text, sending.deliveryId).catch((err) => ({ state: "unconfirmed", reason: err instanceof Error ? err.message : String(err) }));
@@ -14896,7 +14950,14 @@ async function deliverAttempt(host, sending) {
       return { ...after, lastActions: withUnconfirmed(after.lastActions, sending.text, undefined, sending.deliveryId) };
     if (outcome.state !== "rejected")
       return sending.rows.reduce((next, { id, edits }) => edits ? withEditsSent(next, id, edits) : next, after);
-    return sending.rows.reduce((next, { id, at }) => {
+    return sending.rows.reduce((next, { id, at, parked }) => {
+      if (parked) {
+        const current = next.lastActions[id];
+        if (isInBatch(current) || current?.delivery?.state === "held")
+          return next;
+        const failed = { state: "failed", reason: outcome.reason, id: sending.deliveryId };
+        return { ...next, lastActions: { ...next.lastActions, [id]: { ...parked, delivery: failed } } };
+      }
       const lastActions = withFailure(next.lastActions, [id], at, outcome.reason, sending.deliveryId);
       const last = lastActions[id];
       const isRowFailed = last?.delivery?.state === "failed" && last.delivery.id === sending.deliveryId;
@@ -14907,6 +14968,7 @@ async function deliverAttempt(host, sending) {
       };
     }, after);
   });
+  return outcome;
 }
 
 // ../hooks/host-press.ts
@@ -15158,7 +15220,7 @@ async function startPress(host, p, isStale, holds) {
     }
     const firstSend = r.effects.find((e) => e.kind === "send");
     const deliveryId = firstSend ? host.newId() : undefined;
-    const pressLasts = withBatch(firstSend && deliveryId ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId) : r.lasts, settings.answers);
+    const pressLasts = withBatchedReplyKept(withBatch(firstSend && deliveryId ? withDeliveryId(r.lasts, Object.keys(r.lasts), at, firstSend.text, deliveryId) : r.lasts, settings.answers), rowId, s.lastActions[rowId]);
     const next = {
       ...s,
       ledger: r.ledger,
@@ -15219,7 +15281,11 @@ async function startPress(host, p, isStale, holds) {
       const stamps = isStep ? await stampOpens(host, r.effects) : [];
       const local = await runLocalEffects(effectHost, r.effects, Object.keys(r.lasts), r.lasts[rowId]?.result);
       await recordOpened(host, rowId, stamps, local);
-      await releaseHeldSends(host);
+      const released = (await releaseHeldSends(host))[rowId];
+      if (released?.state === "unconfirmed")
+        isUnconfirmed = true;
+      if (released?.state === "rejected")
+        [error, isRowFailed] = [`Not sent: ${released.reason}`, true];
       const isDone = !isPrPress(p) && p.action === "done";
       const isHeld = Object.values(r.lasts).some(isHeldSend);
       const heldWakeAt = isHeld ? nextHeldWakeAt(await host.read(), await host.now()) : null;

@@ -323,6 +323,11 @@ export type LastAction = {
   isRepeat?: true
   /** A PR's Dismiss on a PR only the agent's order showed, so its Undo does not link it. Missing on a Dismiss of a linked PR. */
   isUnlinked?: true
+  /**
+   * A task's reply held to go with the session's other answers, kept here when a later press on the task, as Explain,
+   * sent its own message. It goes with the batch as the reply would have. Missing on any other press.
+   */
+  parked?: LastAction
 }
 
 /**

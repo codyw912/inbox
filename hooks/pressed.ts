@@ -152,15 +152,30 @@ export function isBatchedHeld(last: LastAction | undefined): boolean {
 
 /**
  * Whether a second press on row `last` takes its message's place in the batch, as Undo and then that press would: an
- * answer to a question's does. A task's held reply does not, so a second press on the task sends the reply first.
+ * answer to a question's does. A task's held reply does not: it stays in the batch, as `batchedReplyOf` keeps it.
  */
 export function isReplacedInBatch(last: LastAction | undefined): boolean {
   return isBatchedHeld(last) && last?.kind === 'mark'
 }
 
+/**
+ * Row `last`'s task reply waiting to go with the session's other answers: the press itself, or the reply it parked
+ * when it sent its own message. Undefined when the row's last press holds no task reply in the batch.
+ */
+export function batchedReplyOf(last: LastAction | undefined): LastAction | undefined {
+  if (last?.parked) return last.parked
+
+  return isBatchedHeld(last) && last?.kind !== 'mark' ? last : undefined
+}
+
+/** Whether row `last` has a message waiting to go with the session's other answers, its own or a parked reply. */
+export function isInBatch(last: LastAction | undefined): boolean {
+  return isBatchedHeld(last) || last?.parked !== undefined
+}
+
 /** How many answers wait to go together, which the band and the Send answers button count. */
 export function heldAnswerCount(lastActions: Record<string, LastAction>): number {
-  return Object.values(lastActions).filter(isBatchedHeld).length
+  return Object.values(lastActions).filter(isInBatch).length
 }
 
 export function pressed(ledger: Ledger, last: LastAction | undefined, p: RowPress, ctx: PressContext): PressResult {
